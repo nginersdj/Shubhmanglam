@@ -1,0 +1,169 @@
+openapi: 3.1.0
+info:
+  title: Astrology & Kundli Service API
+  version: "1.0.0"
+  description: User-agnostic Vedic astrology engine, bundled India gazetteer, Prokerala + pyswisseph backup, and North Indian parchment chart rendering.
+servers:
+  - url: http://astrology-kundli:8005
+security:
+  - InternalApiKey: []
+paths:
+  /v1/locations/resolve:
+    post:
+      summary: Resolve Indian birthplace using bundled local gazetteer (zero external API calls)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string }
+                state_hint: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Matched Indian city or ranked disambiguation candidates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AstrologyEnvelope"
+        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "422": { description: Needs Location / Boundary Review, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+  /v1/kundlis:
+    post:
+      summary: Get or create immutable birth chart by normalized birth fingerprint (Prokerala primary + pyswisseph backup)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [birth_date, birth_time, time_accuracy, latitude, longitude, timezone]
+              properties:
+                birth_date: { type: string, format: date }
+                birth_time: { type: string, example: "14:30:00" }
+                time_accuracy: { type: string, enum: [Exact, Approximate] }
+                latitude: { type: number, minimum: 6.0, maximum: 38.0 }
+                longitude: { type: number, minimum: 68.0, maximum: 98.0 }
+                timezone: { type: string, enum: [Asia/Kolkata] }
+                ayanamsa: { type: string, enum: [lahiri], default: lahiri }
+      responses:
+        "200":
+          description: Saved or newly computed Kundli snapshot (knd_xxx)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AstrologyEnvelope"
+        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "422": { description: Invalid Input or Needs Location / Boundary Review, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "429": { description: Quota / Budget Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "503": { description: Service Disabled or All Providers Failed, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+  /v1/kundlis/{kundli_id}:
+    get:
+      summary: Retrieve saved birth chart by Kundli ID with zero external API calls
+      parameters:
+        - name: kundli_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: reference_date
+          in: query
+          required: false
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: Saved Kundli with active Dasha and Sade Sati / Dhaiya as of reference_date
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AstrologyEnvelope"
+        "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+  /v1/kundlis/{kundli_id}/transits:
+    get:
+      summary: Modular transits (daily cache), 30-month Jupiter/Saturn windows, and 48-month marriage windows
+      parameters:
+        - name: kundli_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: reference_date
+          in: query
+          required: false
+          schema: { type: string, format: date }
+        - name: include_marriage_windows
+          in: query
+          required: false
+          schema: { type: boolean, default: true }
+      responses:
+        "200":
+          description: Transits and timing windows (Success or Partial Result)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AstrologyEnvelope"
+        "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "503": { description: Service Disabled or All Providers Failed, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+  /v1/kundlis/{kundli_id}/chart-image:
+    post:
+      summary: Generate or retrieve branded 1080x1350 North Indian parchment chart image Media ID
+      parameters:
+        - name: kundli_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_birth_label: { type: string, nullable: true }
+                force_regenerate: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Kundli ID + Media ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AstrologyEnvelope"
+        "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "502": { description: Image Storage Failed, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "503": { description: Service Disabled or Image Storage Failed, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+  /v1/admin/config:
+    get: { summary: Get astrology config, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    patch: { summary: Update provider, quotas, toggles, boundary sensitivity, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+  /v1/admin/metrics:
+    get: { summary: Kundli count, cache hit rate, Prokerala calls, fallback rate, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+  /healthz:
+    get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
+  /readyz:
+    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+components:
+  securitySchemes:
+    InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
+    AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  schemas:
+    AstrologyStatus:
+      type: string
+      enum:
+        - Success
+        - Not Found
+        - Invalid Input
+        - Needs Location / Boundary Review
+        - Partial Result
+        - Image Storage Failed
+        - Quota / Budget Exceeded
+        - Service Disabled
+        - All Providers Failed
+    AstrologyEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { $ref: "#/components/schemas/AstrologyStatus" }
+        data: { type: object, nullable: true }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }

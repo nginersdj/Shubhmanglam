@@ -1,0 +1,162 @@
+openapi: 3.1.0
+info:
+  title: Media & Storage Service API
+  version: "1.0.0"
+  description: Sole durable binary store via opaque Media IDs, single active sliding internal temporary links, and pluggable StorageAdapter.
+servers:
+  - url: http://media-storage:8007
+security:
+  - InternalApiKey: []
+paths:
+  /v1/media:
+    post:
+      summary: Store Media via direct multipart upload or external temporary source URL (30s timeout)
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [category, file]
+              properties:
+                category: { type: string, description: "Enabled media category (v1 defaults: user_voice_notes, generated_voice_replies, chart_images; runtime-extensible)", example: user_voice_notes }
+                file: { type: string, format: binary }
+                file_type: { type: string }
+                ttl_seconds: { type: integer, nullable: true }
+          application/json:
+            schema:
+              type: object
+              required: [category, source_url]
+              properties:
+                category: { type: string, description: "Enabled media category (v1 defaults: user_voice_notes, generated_voice_replies, chart_images; runtime-extensible)", example: user_voice_notes }
+                source_url: { type: string, format: uri }
+                source_auth_header: { type: string, nullable: true }
+                file_type: { type: string, nullable: true }
+                ttl_seconds: { type: integer, nullable: true }
+      responses:
+        "200":
+          description: Media stored (med_xxx)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaEnvelope"
+        "400": { description: Invalid File / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "401": { description: Unauthorized }
+        "422": { description: Invalid File / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "502": { description: Source Download Failed, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "503": { description: Service Disabled or Storage Unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+  /v1/media/{media_id}/temp-link:
+    post:
+      summary: Issue or slide single active internal temporary link (5m base, +3m sliding extension)
+      parameters:
+        - name: media_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Internal temporary link & expiry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaEnvelope"
+        "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "410": { description: Expired / Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "503": { description: Service Disabled or Storage Unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+  /v1/internal/download/{token}:
+    get:
+      summary: Download raw media bytes using active internal temporary link token (never exposed to end users)
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Raw file stream }
+        "404": { description: Expired / Deleted or invalid token }
+  /v1/media/{media_id}:
+    get:
+      summary: Check Media Info (lightweight metadata lookup without issuing download link)
+      parameters:
+        - name: media_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Media metadata, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "410": { description: Expired / Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+    delete:
+      summary: Delete single Media ID and immediately invalidate active temporary link
+      parameters:
+        - name: media_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "503": { description: Service Disabled or Storage Unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+  /v1/media/batch-delete:
+    post:
+      summary: Delete a batch of Media IDs (returns per-ID status)
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [media_ids]
+              properties:
+                media_ids: { type: array, items: { type: string }, minItems: 1 }
+      responses:
+        "200": { description: Batch deletion result, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "422": { description: Invalid File / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+  /v1/admin/config:
+    get: { summary: Get storage/TTL/maintenance config, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    patch: { summary: Update TTLs, categories, maintenance/write-pause toggles, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+  /v1/admin/metrics:
+    get: { summary: Total volume, counts per category, active links, cleanup stats, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+  /healthz:
+    get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
+  /readyz:
+    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+components:
+  securitySchemes:
+    InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
+    AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  schemas:
+    MediaStatus:
+      type: string
+      enum:
+        - Success
+        - Not Found
+        - Expired / Deleted
+        - Invalid File / Limit Exceeded
+        - Source Download Failed
+        - Service Disabled
+        - Storage Unavailable
+    MediaEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { $ref: "#/components/schemas/MediaStatus" }
+        data: { type: object, nullable: true }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }

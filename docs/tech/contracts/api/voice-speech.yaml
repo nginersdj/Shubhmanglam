@@ -1,0 +1,124 @@
+openapi: 3.1.0
+info:
+  title: Voice & Speech Service API
+  version: "1.0.0"
+  description: Provider-agnostic STT & TTS operating strictly on Media IDs (no raw audio bytes to/from callers).
+servers:
+  - url: http://voice-speech:8002
+security:
+  - InternalApiKey: []
+paths:
+  /v1/stt:
+    post:
+      summary: Transcribe voice note by Audio Media ID (deduplicated by Media ID, <=180s retry window)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [audio_media_id]
+              properties:
+                audio_media_id: { type: string }
+                language_hint: { type: string, description: "Supported language (v1 defaults: hindi, hinglish, english; runtime-extensible)", nullable: true, example: hinglish }
+                turn_id: { type: string, nullable: true }
+                part_index: { type: integer, nullable: true }
+      responses:
+        "200":
+          description: STT outcome (Success or Needs Clarification)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SttEnvelope"
+        "422": { description: Invalid Input / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/SttEnvelope" } } } }
+        "429": { description: Budget Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/SttEnvelope" } } } }
+        "503": { description: Service Disabled or Provider Failed / Retry Exhausted, content: { application/json: { schema: { $ref: "#/components/schemas/SttEnvelope" } } } }
+  /v1/tts:
+    post:
+      summary: Generate voice note and store via Media & Storage (<=180s retry window per part)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
+                language: { type: string, default: hinglish, description: "Supported language (v1 defaults: hindi, hinglish, english; runtime-extensible)" }
+                persona_profile_id: { type: string, nullable: true }
+                priority: { type: string, enum: [paid, free], default: free }
+                extended_mode: { type: boolean, default: false }
+                include_final_script: { type: boolean, default: false }
+                protected_terms: { type: array, items: { type: string }, description: "Optional customer names or proper nouns preserved by meaning_guard" }
+                turn_id: { type: string, nullable: true }
+                part_index: { type: integer, nullable: true }
+      responses:
+        "200":
+          description: TTS outcome (Success)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TtsEnvelope"
+        "422": { description: Invalid Input / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/TtsEnvelope" } } } }
+        "429": { description: Budget Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/TtsEnvelope" } } } }
+        "503": { description: Service Disabled or Provider Failed / Retry Exhausted, content: { application/json: { schema: { $ref: "#/components/schemas/TtsEnvelope" } } } }
+  /v1/admin/config:
+    get: { summary: Get voice runtime config, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    patch: { summary: Update kill switches, caps, provider order, limits, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+  /v1/admin/personas:
+    get: { summary: List persona profiles, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    put: { summary: Upsert persona profile, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+  /v1/admin/metrics:
+    get: { summary: Daily STT/TTS usage, budget remaining, cost, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+  /healthz:
+    get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
+  /readyz:
+    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+components:
+  securitySchemes:
+    InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
+    AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  schemas:
+    VoiceStatus:
+      type: string
+      enum:
+        - Success
+        - Needs Clarification
+        - Invalid Input / Limit Exceeded
+        - Budget Exceeded
+        - Service Disabled
+        - Provider Failed / Retry Exhausted
+    SttEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { $ref: "#/components/schemas/VoiceStatus" }
+        data:
+          type: object
+          nullable: true
+          properties:
+            transcript: { type: string }
+            detected_language: { type: string }
+            audio_duration_sec: { type: number, nullable: true }
+            from_cache: { type: boolean }
+            turn_id: { type: string, nullable: true }
+            part_index: { type: integer, nullable: true }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    TtsEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { $ref: "#/components/schemas/VoiceStatus" }
+        data:
+          type: object
+          nullable: true
+          properties:
+            audio_media_id: { type: string }
+            audio_duration_sec: { type: number }
+            final_spoken_script: { type: string, nullable: true }
+            turn_id: { type: string, nullable: true }
+            part_index: { type: integer, nullable: true }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }

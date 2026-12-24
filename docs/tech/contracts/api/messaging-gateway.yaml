@@ -1,0 +1,164 @@
+openapi: 3.1.0
+info:
+  title: Messaging Gateway Service API
+  version: "1.0.0"
+  description: Channel-neutral inbound/outbound gateway (WhatsApp v1) with gateway-side STT (D-013).
+servers:
+  - url: http://messaging-gateway:8001
+security:
+  - InternalApiKey: []
+paths:
+  /v1/webhooks/whatsapp:
+    get:
+      summary: WhatsApp webhook verification challenge
+      security: []
+      parameters:
+        - name: hub.mode
+          in: query
+          required: true
+          schema: { type: string }
+        - name: hub.verify_token
+          in: query
+          required: true
+          schema: { type: string }
+        - name: hub.challenge
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Challenge echoed }
+        "403": { description: Invalid verify token }
+    post:
+      summary: Receive WhatsApp inbound messages and delivery receipts (HMAC-SHA256 verified)
+      security: []
+      responses:
+        "200": { description: Accepted for processing }
+        "401": { description: Invalid X-Hub-Signature-256 }
+  /v1/messages:
+    post:
+      summary: Send outbound message (text, voice Media ID, image Media ID, interactive)
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, channel_user_id, message_type]
+              properties:
+                turn_id: { type: string, nullable: true }
+                channel: { type: string, enum: [whatsapp] }
+                channel_user_id: { type: string }
+                message_type: { type: string, enum: [text, voice, image, interactive] }
+                text: { type: string, nullable: true }
+                media_id: { type: string, nullable: true }
+                fallback_text: { type: string, nullable: true }
+                caption: { type: string, nullable: true }
+                interactive: { type: object, nullable: true }
+      responses:
+        "200":
+          description: Domain outcome (Accepted, Window Closed, Failed, Uncertain)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendMessageEnvelope"
+        "400": { description: Invalid Input (e.g. text > 4096 chars or caption > 1024 chars) }
+        "401": { description: Unauthorized }
+        "422": { description: Validation Error }
+        "503": { description: Service Unavailable }
+  /v1/activity/typing:
+    post:
+      summary: Mark latest inbound message read and trigger typing indicator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, channel_user_id]
+              properties:
+                channel: { type: string, enum: [whatsapp] }
+                channel_user_id: { type: string }
+      responses:
+        "200": { description: Success }
+  /v1/users/{channel}/{channel_user_id}/reachability:
+    get:
+      summary: Check if user is inside the 24-hour messaging window
+      parameters:
+        - name: channel
+          in: path
+          required: true
+          schema: { type: string }
+        - name: channel_user_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Reachability result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  schema_version: { type: string, example: "1.0" }
+                  status: { type: string, enum: [Success] }
+                  data:
+                    type: object
+                    properties:
+                      reachable: { type: boolean }
+                      reason: { type: string, enum: [Window Open, Window Closed, Blocked, Disallowed] }
+                      window_expires_at: { type: string, format: date-time, nullable: true }
+                  error: { type: object, nullable: true }
+                  trace_id: { type: string }
+        "401": { description: Unauthorized }
+  /v1/admin/config:
+    get:
+      summary: Read gateway runtime configuration
+      security: [{ AdminApiKey: [] }]
+      responses: { "200": { description: Config returned } }
+    patch:
+      summary: Update gateway runtime configuration (access mode, pause, burst, notices)
+      security: [{ AdminApiKey: [] }]
+      responses: { "200": { description: Config updated } }
+  /v1/admin/blocklist:
+    post:
+      summary: Add/remove user on uniform blocklist
+      security: [{ AdminApiKey: [] }]
+      responses: { "200": { description: Updated } }
+  /v1/admin/allowlist:
+    post:
+      summary: Add/remove user on allowlist / testers
+      security: [{ AdminApiKey: [] }]
+      responses: { "200": { description: Updated } }
+  /v1/admin/metrics:
+    get:
+      summary: Gateway operational metrics
+      security: [{ AdminApiKey: [] }]
+      responses: { "200": { description: Metrics } }
+  /healthz:
+    get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
+  /readyz:
+    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+components:
+  securitySchemes:
+    InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
+    AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  schemas:
+    SendMessageEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string, enum: [Accepted, Window Closed, Failed, Uncertain] }
+        data:
+          type: object
+          nullable: true
+          properties:
+            message_id: { type: string, nullable: true }
+            used_text_fallback: { type: boolean }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }

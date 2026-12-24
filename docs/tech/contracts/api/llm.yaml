@@ -1,0 +1,107 @@
+openapi: 3.1.0
+info:
+  title: LLM Service API
+  version: "1.0.0"
+  description: Centralized provider-agnostic sync text & structured generation across 5 external providers.
+servers:
+  - url: http://llm:8003
+security:
+  - InternalApiKey: []
+paths:
+  /v1/generate:
+    post:
+      summary: Generate plain text or validated structured JSON by task_type
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task_type, instructions, inputs]
+              properties:
+                task_type:
+                  type: string
+                  enum:
+                    - chat
+                    - short_notice
+                    - context_empathy
+                    - live_agent
+                    - free_reading
+                    - paid_probe
+                    - paid_reading
+                    - quality_judge
+                    - script_rewrite
+                    - scripture_remedy_enrichment
+                    - evaluation
+                execution_mode: { type: string, enum: [Live, Offline], default: Live }
+                instructions: { type: string }
+                inputs:
+                  type: array
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role: { type: string, enum: [user, assistant, system] }
+                      content: { type: string }
+                expected_output_format: { type: string, enum: [plain_text, structured_json], default: plain_text }
+                output_schema: { type: object, nullable: true }
+                variability: { type: number, minimum: 0, maximum: 1, nullable: true }
+                max_output_length: { type: integer, nullable: true }
+                custom_time_limit_sec: { type: integer, nullable: true }
+                allow_response_caching: { type: boolean, default: false }
+                source_tag: { type: string, default: whatsapp }
+      responses:
+        "200":
+          description: Generation outcome (Success)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateEnvelope"
+        "422": { description: Invalid Input / Limit Exceeded or Refused / Blocked by Provider, content: { application/json: { schema: { $ref: "#/components/schemas/GenerateEnvelope" } } } }
+        "429": { description: Budget Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/GenerateEnvelope" } } } }
+        "502": { description: Formatting Error, content: { application/json: { schema: { $ref: "#/components/schemas/GenerateEnvelope" } } } }
+        "503": { description: Service Disabled or All Providers Failed, content: { application/json: { schema: { $ref: "#/components/schemas/GenerateEnvelope" } } } }
+  /v1/admin/config:
+    get: { summary: Get LLM config, task profiles, budgets, kill switches, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    patch: { summary: Update routing, circuit breaker, budgets, kill switches, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+  /v1/admin/provider-keys:
+    put: { summary: Add/rotate/disable encrypted external provider API key, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+  /v1/admin/metrics:
+    get: { summary: PII-safe usage, spend, cache hit rate, provider health, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+  /healthz:
+    get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
+  /readyz:
+    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+components:
+  securitySchemes:
+    InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
+    AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  schemas:
+    LlmStatus:
+      type: string
+      enum:
+        - Success
+        - Invalid Input / Limit Exceeded
+        - Budget Exceeded
+        - Service Disabled
+        - Refused / Blocked by Provider
+        - Formatting Error
+        - All Providers Failed
+    GenerateEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { $ref: "#/components/schemas/LlmStatus" }
+        data:
+          type: object
+          nullable: true
+          properties:
+            result_text: { type: string, nullable: true }
+            result_json: { type: object, nullable: true }
+            from_cache: { type: boolean }
+            input_tokens: { type: integer }
+            output_tokens: { type: integer }
+            estimated_cost_usd_micros: { type: integer }
+            latency_ms: { type: integer }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }

@@ -1,0 +1,269 @@
+openapi: 3.1.0
+info:
+  title: Orders, Payments & Credits Service API
+  version: "1.0.0"
+  description: Sole authority for catalog, discounts, universal credit wallets, immutable ledger, holds, Razorpay & Manual UPI payments.
+servers:
+  - url: http://orders-payments:8006
+security:
+  - InternalApiKey: []
+paths:
+  /v1/entitlements/check:
+    post:
+      summary: Check entitlement / quote action (lazily initializes wallet & welcome credits on first access)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, action_type]
+              properties:
+                user_id: { type: string }
+                action_type: { type: string, enum: [initial_overview, deep_question, post_confirm_edit, profile_unlock, profile_unlock_and_reading] }
+                profile_id: { type: string, nullable: true }
+      responses:
+        "200": { description: Entitlement & credit quote, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/holds:
+    post:
+      summary: Reserve credit hold (requires X-Idempotency-Key; Single Active Hold per user)
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, action_type]
+              properties:
+                user_id: { type: string }
+                action_type: { type: string, enum: [initial_overview, deep_question, profile_unlock_and_reading] }
+                profile_id: { type: string, nullable: true }
+                turn_id: { type: string, nullable: true }
+      responses:
+        "200": { description: Hold reserved, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "409": { description: Insufficient Credits or Hold Already Active, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/holds/{hold_id}/heartbeat:
+    post:
+      summary: Refresh active hold to extend 10-minute orphan auto-release timer (subject to 15m ceiling)
+      parameters:
+        - name: hold_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Hold refreshed, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "404": { description: Hold Expired / Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/holds/{hold_id}/commit:
+    post:
+      summary: Commit active hold on Part 1 Accepted or optimistic Uncertain (requires X-Idempotency-Key)
+      parameters:
+        - name: hold_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Hold committed, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "404": { description: Hold Expired / Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/holds/{hold_id}/release:
+    post:
+      summary: Release active hold on pre-send failure / Window Closed / safety turn (requires X-Idempotency-Key)
+      parameters:
+        - name: hold_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        "200": { description: Hold released, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "404": { description: Hold Expired / Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/credits/spend:
+    post:
+      summary: Direct credit spend for non-reading actions (2nd+ birth edit, standalone profile unlock; requires X-Idempotency-Key)
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, action_type]
+              properties:
+                user_id: { type: string }
+                action_type: { type: string, enum: [post_confirm_edit, profile_unlock] }
+                profile_id: { type: string, nullable: true }
+      responses:
+        "200": { description: Credits spent, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "409": { description: Insufficient Credits, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/catalog/offers:
+    get:
+      summary: Get personalized credit packs & billable actions with eligible discounts pre-applied
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: promo_code
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Personalized catalog, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/payments/start:
+    post:
+      summary: Create or reuse (30m window) clickable Razorpay payment link or UPI deep link (no QR images in v1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, pack_id]
+              properties:
+                user_id: { type: string }
+                pack_id: { type: string }
+                channel: { type: string, default: whatsapp }
+                promo_code: { type: string, nullable: true }
+      responses:
+        "200": { description: Payment link/UPI deep link returned, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "503": { description: Payment Provider Unavailable or Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/manual-claims:
+    post:
+      summary: Submit manual UPI claim by UTR (enforces unique UTR across all non-rejected claims)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, utr]
+              properties:
+                user_id: { type: string }
+                utr: { type: string }
+                order_id: { type: string, nullable: true }
+      responses:
+        "200": { description: Pending Verification, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "409": { description: Duplicate Claim / UTR, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/users/{user_id}/balance-history:
+    get:
+      summary: Customer-facing balance (available/held) and cursor-paginated order/ledger history
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+        - name: cursor
+          in: query
+          schema: { type: string, nullable: true }
+      responses:
+        "200": { description: Wallet balance & history, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+  /v1/webhooks/razorpay:
+    post:
+      summary: Razorpay payment webhook (HMAC-SHA256 verified, idempotent credit grant)
+      security: []
+      responses:
+        "200": { description: Webhook accepted }
+        "401": { description: Invalid X-Razorpay-Signature }
+  /v1/admin/manual-claims/{claim_id}/approve:
+    post:
+      summary: Approve manual UPI claim (AdminApiKey OR 72h signed ?token=)
+      security: [{ AdminApiKey: [] }, {}]
+      parameters:
+        - { name: claim_id, in: path, required: true, schema: { type: string } }
+        - { name: token, in: query, required: false, schema: { type: string }, description: "72h HMAC-SHA256 signed approval token" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { note: { type: string, nullable: true } } }
+      responses:
+        "200": { description: Approved, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "400": { description: Invalid Input }
+        "401": { description: Unauthorized or expired token }
+  /v1/admin/manual-claims/{claim_id}/reject:
+    post:
+      summary: Reject manual UPI claim with optional note (AdminApiKey OR 72h signed ?token=)
+      security: [{ AdminApiKey: [] }, {}]
+      parameters:
+        - { name: claim_id, in: path, required: true, schema: { type: string } }
+        - { name: token, in: query, required: false, schema: { type: string }, description: "72h HMAC-SHA256 signed approval token" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { note: { type: string, nullable: true } } }
+      responses:
+        "200": { description: Rejected, content: { application/json: { schema: { $ref: "#/components/schemas/OrdersEnvelope" } } } }
+        "400": { description: Invalid Input }
+        "401": { description: Unauthorized or expired token }
+  /v1/admin/credits/adjust:
+    post: { summary: Admin credit adjustment or reversal (mandatory reason + X-Operator-Id), security: [{ AdminApiKey: [] }], responses: { "200": { description: Adjusted } } }
+  /v1/admin/config:
+    get: { summary: Get catalog/discounts/billing config, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    patch: { summary: Update catalog, discounts, payment mode, fallback toggle, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+  /v1/admin/metrics:
+    get: { summary: Revenue, pending claims, credits granted/spent/refunded, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+  /healthz:
+    get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
+  /readyz:
+    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+components:
+  securitySchemes:
+    InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
+    AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  schemas:
+    OrdersStatus:
+      type: string
+      enum:
+        - Success
+        - Insufficient Credits
+        - Hold Already Active
+        - Hold Expired / Not Found
+        - Duplicate Claim / UTR
+        - Invalid Input
+        - Payment Provider Unavailable
+        - Service Disabled
+    OrdersEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { $ref: "#/components/schemas/OrdersStatus" }
+        data: { type: object, nullable: true }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
