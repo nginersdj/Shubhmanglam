@@ -13,12 +13,14 @@ from shared.envelope import ApiResponse, ErrorDetail
 from shared.errors import register_exception_handlers
 from shared.logging import configure_logging
 
+from media_storage.api.admin_router import admin_router
 from media_storage.api.health_router import health_router
 from media_storage.api.router import resolve_trace_id, router
-from media_storage.application.delete_media_use_case import DeleteMediaUseCase
-from media_storage.application.get_media_info_use_case import GetMediaInfoUseCase
-from media_storage.application.store_media_use_case import StoreMediaUseCase
-from media_storage.bootstrap import MediaStorageContainer, build_container
+from media_storage.bootstrap import (
+    MediaStorageContainer,
+    build_container,
+    build_use_cases,
+)
 from media_storage.settings import MediaStorageSettings
 
 
@@ -90,31 +92,16 @@ def create_app(
     register_exception_handlers(app)
     app.add_exception_handler(RequestValidationError, _handle_media_validation_error)
 
+    use_cases = build_use_cases(resolved_container)
     app.state.container = resolved_container
-    app.state.store_media_use_case = StoreMediaUseCase(
-        uow_factory=resolved_container.uow_factory,
-        storage=resolved_container.storage,
-        source_fetcher=resolved_container.source_fetcher,
-        config_store=resolved_container.config_store,
-        alert_sink=resolved_container.alert_sink,
-        clock=resolved_container.clock,
-        allow_private_source_urls=(
-            resolved_container.settings.media_allow_private_source_urls
-        ),
-    )
-    app.state.get_media_info_use_case = GetMediaInfoUseCase(
-        uow_factory=resolved_container.uow_factory,
-        config_store=resolved_container.config_store,
-        clock=resolved_container.clock,
-    )
-    app.state.delete_media_use_case = DeleteMediaUseCase(
-        uow_factory=resolved_container.uow_factory,
-        storage=resolved_container.storage,
-        config_store=resolved_container.config_store,
-        alert_sink=resolved_container.alert_sink,
-        clock=resolved_container.clock,
-    )
+    app.state.store_media_use_case = use_cases.store_media
+    app.state.get_media_info_use_case = use_cases.get_media_info
+    app.state.delete_media_use_case = use_cases.delete_media
+    app.state.issue_temp_link_use_case = use_cases.issue_temp_link
+    app.state.download_media_use_case = use_cases.download_media
+    app.state.admin_use_case = use_cases.admin
 
     app.include_router(health_router)
     app.include_router(router)
+    app.include_router(admin_router)
     return app

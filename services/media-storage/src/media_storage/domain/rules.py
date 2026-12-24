@@ -5,13 +5,15 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import math
 import re
-from collections.abc import Mapping, Sequence
-from datetime import datetime
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
-from media_storage.domain.entities import CategoryRule
+from media_storage.domain.entities import CategoryRule, TempAccessLink
 from media_storage.domain.errors import InvalidFileError
 
 DEFAULT_CATEGORIES: dict[str, CategoryRule] = {
@@ -37,6 +39,25 @@ DEFAULT_CATEGORIES: dict[str, CategoryRule] = {
 
 _CATEGORY_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _MEDIA_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+_ALLOWED_CONFIG_KEYS = frozenset(
+    {
+        "maintenance_mode",
+        "writes_paused",
+        "temp_link_base_sec",
+        "temp_link_extend_sec",
+        "source_fetch_timeout_sec",
+        "source_fetch_max_retries",
+        "cleanup_schedule_ist",
+        "capacity_warn_threshold_pct",
+        "capacity_critical_threshold_pct",
+        "categories",
+    }
+)
+_ALLOWED_CATEGORY_KEYS = frozenset(
+    {"enabled", "ttl_seconds", "max_size_bytes", "allowed_mime_types"}
+)
 
 
 def default_runtime_config() -> dict[str, Any]:
@@ -87,9 +108,9 @@ def parse_category_rules(raw: Mapping[str, Any]) -> dict[str, CategoryRule]:
 
 def build_storage_key(category: str, now_utc: datetime, media_id: str) -> str:
     """Build deterministic key <category>/<YYYY>/<MM>/<DD>/<media_id>.bin."""
-    if not _CATEGORY_SLUG_RE.match(category):
+    if not _CATEGORY_SLUG_RE.fullmatch(category):
         raise InvalidFileError(f"Invalid category slug: {category!r}")
-    if not _MEDIA_ID_RE.match(media_id):
+    if not _MEDIA_ID_RE.fullmatch(media_id):
         raise InvalidFileError(f"Invalid media_id for storage key: {media_id!r}")
     date_part = now_utc.strftime("%Y/%m/%d")
     return f"{category}/{date_part}/{media_id}.bin"
@@ -244,3 +265,233 @@ def compute_request_hash(operation: str, payload: Mapping[str, Any]) -> str:
         default=str,
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class TempLinkDecision:
+    """Result of sliding temp-link expiry evaluation."""
+
+    token: str
+    issued_at: datetime
+    expires_at: datetime
+    last_extended_at: datetime
+    reused: bool
+
+
+def _is_strict_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_strict_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def compute_temp_link_decision(
+    existing: TempAccessLink | None,
+    *,
+    now_utc: datetime,
+    base_sec: int,
+    extend_sec: int,
+    token_factory: Callable[[], str],
+) -> TempLinkDecision:
+    """Compute sliding temp-link decision (REQ-MEDIA-007 / REQ-MEDIA-008)."""
+    if existing is not None and existing.expires_at > now_utc:
+        candidate = now_utc + timedelta(seconds=extend_sec)
+        return TempLinkDecision(
+            token=existing.token,
+            issued_at=existing.issued_at,
+            expires_at=max(existing.expires_at, candidate),
+            last_extended_at=now_utc,
+            reused=True,
+        )
+    return TempLinkDecision(
+        token=token_factory(),
+        issued_at=now_utc,
+        expires_at=now_utc + timedelta(seconds=base_sec),
+        last_extended_at=now_utc,
+        reused=False,
+    )
+
+
+def _validate_categories_map(raw_categories: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw_categories, Mapping) or not raw_categories:
+        raise InvalidFileError("categories must be a non-empty object")
+
+    normalized: dict[str, dict[str, Any]] = {}
+    for slug, cfg in raw_categories.items():
+        if not isinstance(slug, str) or not _CATEGORY_SLUG_RE.fullmatch(slug):
+            raise InvalidFileError(f"Invalid category slug: {slug!r}")
+        if not isinstance(cfg, Mapping):
+            raise InvalidFileError(f"Category config for {slug!r} must be an object")
+
+        unknown = set(cfg.keys()) - _ALLOWED_CATEGORY_KEYS
+        if unknown:
+            raise InvalidFileError(
+                f"Unknown category config keys for {slug!r}: {sorted(unknown)}"
+            )
+
+        enabled = cfg.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise InvalidFileError(f"categories.{slug}.enabled must be a boolean")
+
+        ttl_seconds = cfg.get("ttl_seconds")
+        if ttl_seconds is not None and (
+            not _is_strict_int(ttl_seconds) or ttl_seconds <= 0
+        ):
+            raise InvalidFileError(
+                f"categories.{slug}.ttl_seconds must be null or a positive integer"
+            )
+
+        max_size_bytes = cfg.get("max_size_bytes")
+        if max_size_bytes is not None and (
+            not _is_strict_int(max_size_bytes) or max_size_bytes <= 0
+        ):
+            raise InvalidFileError(
+                f"categories.{slug}.max_size_bytes must be null or a positive integer"
+            )
+
+        raw_mimes = cfg.get("allowed_mime_types", [])
+        if isinstance(raw_mimes, (str, bytes)) or not isinstance(raw_mimes, Sequence):
+            raise InvalidFileError(
+                f"categories.{slug}.allowed_mime_types must be a list of MIME strings"
+            )
+        mimes: list[str] = []
+        for item in raw_mimes:
+            if not isinstance(item, str) or not item.strip():
+                raise InvalidFileError(
+                    f"categories.{slug}.allowed_mime_types entries must be non-empty"
+                )
+            mimes.append(item.strip().lower())
+
+        normalized[slug] = {
+            "enabled": enabled,
+            "ttl_seconds": ttl_seconds,
+            "max_size_bytes": max_size_bytes,
+            "allowed_mime_types": mimes,
+        }
+    return normalized
+
+
+def validate_admin_config_patch(
+    patch: Mapping[str, Any],
+    current_config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate and normalize partial runtime config patch (REQ-MEDIA-023)."""
+    if not isinstance(patch, Mapping):
+        raise InvalidFileError("Config patch payload must be a JSON object")
+
+    unknown_keys = set(patch.keys()) - _ALLOWED_CONFIG_KEYS
+    if unknown_keys:
+        raise InvalidFileError(
+            f"Unknown config key(s): {', '.join(sorted(str(k) for k in unknown_keys))}"
+        )
+
+    validated: dict[str, Any] = {}
+    for key, value in patch.items():
+        if key in ("maintenance_mode", "writes_paused"):
+            if not isinstance(value, bool):
+                raise InvalidFileError(f"{key} must be a boolean")
+            validated[key] = value
+        elif key in ("temp_link_base_sec", "temp_link_extend_sec"):
+            if not _is_strict_int(value) or value <= 0:
+                raise InvalidFileError(f"{key} must be a positive integer")
+            validated[key] = value
+        elif key == "source_fetch_timeout_sec":
+            if not _is_strict_number(value) or value <= 0:
+                raise InvalidFileError(f"{key} must be a positive number")
+            validated[key] = value
+        elif key == "source_fetch_max_retries":
+            if not _is_strict_int(value) or value < 0:
+                raise InvalidFileError(f"{key} must be a non-negative integer")
+            validated[key] = value
+        elif key == "cleanup_schedule_ist":
+            if not isinstance(value, str) or not _HHMM_RE.fullmatch(value):
+                raise InvalidFileError("cleanup_schedule_ist must be HH:MM (24-hour)")
+            validated[key] = value
+        elif key in (
+            "capacity_warn_threshold_pct",
+            "capacity_critical_threshold_pct",
+        ):
+            if not _is_strict_number(value) or value <= 0 or value > 100:
+                raise InvalidFileError(f"{key} must be in (0, 100]")
+            validated[key] = value
+        elif key == "categories":
+            validated[key] = _validate_categories_map(value)
+
+    warn_pct = float(
+        validated.get(
+            "capacity_warn_threshold_pct",
+            current_config.get("capacity_warn_threshold_pct", 80),
+        )
+    )
+    critical_pct = float(
+        validated.get(
+            "capacity_critical_threshold_pct",
+            current_config.get("capacity_critical_threshold_pct", 90),
+        )
+    )
+    if warn_pct > critical_pct:
+        raise InvalidFileError(
+            "capacity_warn_threshold_pct must be <= capacity_critical_threshold_pct"
+        )
+
+    return validated
+
+
+class CapacityAlertEvaluator:
+    """Evaluate disk usage thresholds with 1/hour per-level rate limiting."""
+
+    def __init__(self, *, cooldown_seconds: int = 3600) -> None:
+        self._cooldown_seconds = cooldown_seconds
+        self._last_emitted_at: dict[str, datetime] = {}
+
+    def evaluate(
+        self,
+        *,
+        used_pct: float,
+        warn_threshold_pct: float,
+        critical_threshold_pct: float,
+        now_utc: datetime,
+    ) -> str | None:
+        """Return capacity alert category or None if below threshold / rate-limited."""
+        if used_pct >= critical_threshold_pct:
+            category = "storage_capacity_critical"
+        elif used_pct >= warn_threshold_pct:
+            category = "storage_capacity_warning"
+        else:
+            return None
+
+        last_at = self._last_emitted_at.get(category)
+        if last_at is not None and (now_utc - last_at) < timedelta(
+            seconds=self._cooldown_seconds
+        ):
+            return None
+
+        self._last_emitted_at[category] = now_utc
+        return category
+
+
+class RollingErrorCounter:
+    """Process-local in-memory rolling 24h storage error counter."""
+
+    def __init__(self, *, window_seconds: int = 86400) -> None:
+        self._window_seconds = window_seconds
+        self._timestamps: list[datetime] = []
+
+    def _prune(self, now: datetime) -> None:
+        cutoff = now - timedelta(seconds=self._window_seconds)
+        self._timestamps = [ts for ts in self._timestamps if ts >= cutoff]
+
+    def record(self, now: datetime) -> None:
+        """Record a storage error timestamp."""
+        self._timestamps.append(now)
+        self._prune(now)
+
+    def count_24h(self, now: datetime) -> int:
+        """Return count of errors in the rolling 24h window."""
+        self._prune(now)
+        return len(self._timestamps)

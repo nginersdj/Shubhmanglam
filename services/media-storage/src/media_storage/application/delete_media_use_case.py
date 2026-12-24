@@ -20,7 +20,7 @@ from media_storage.domain.errors import (
     ServiceDisabledError,
     StorageUnavailableError,
 )
-from media_storage.domain.rules import compute_request_hash
+from media_storage.domain.rules import RollingErrorCounter, compute_request_hash
 from media_storage.domain.state_machine import MediaLifecycleStatus, is_terminal
 from media_storage.ports.providers import StorageAdapter
 from media_storage.ports.repositories import (
@@ -40,12 +40,16 @@ class DeleteMediaUseCase:
         config_store: RuntimeConfigStore,
         alert_sink: AlertSink,
         clock: Callable[[], datetime],
+        error_counter: RollingErrorCounter | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._storage = storage
         self._config_store = config_store
         self._alert_sink = alert_sink
         self._clock = clock
+        self._error_counter = (
+            error_counter if error_counter is not None else RollingErrorCounter()
+        )
         self._logger = get_logger("media_storage.delete")
 
     async def delete_single(
@@ -236,6 +240,7 @@ class DeleteMediaUseCase:
         return UseCaseResponse(http_status=200, envelope_json=envelope_dict)
 
     async def _emit_delete_alert(self, media_id: str, storage_key: str) -> None:
+        self._error_counter.record(self._clock())
         await self._alert_sink.emit(
             AlertPayload(
                 service="media-storage",

@@ -72,3 +72,39 @@ class StorageHealthInfo:
     used_bytes: int
     free_bytes: int
     used_pct: float
+
+
+@dataclass(frozen=True)
+class CategoryUsage:
+    """Active file count and total byte usage for one media category."""
+
+    count: int
+    bytes: int
+
+
+@dataclass(frozen=True)
+class CleanupRunSummary:
+    """Summary of a daily media TTL cleanup run."""
+
+    run_id: str
+    scheduled_for: datetime
+    status: str
+    files_deleted: int
+    bytes_reclaimed: int
+    error_count: int
+    started_at: datetime | None
+    finished_at: datetime | None
+    last_error: str | None
+
+
+@dataclass(frozen=True)
+class StorageMetrics:
+    """Aggregated storage usage and operational health metrics."""
+
+    total_bytes: int
+    total_active_files: int
+    by_category: dict[str, CategoryUsage]
+    active_temp_links: int
+    disk_usage: StorageHealthInfo
+    last_cleanup_run: CleanupRunSummary | None
+    storage_error_count_24h: int

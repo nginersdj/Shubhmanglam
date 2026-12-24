@@ -14,13 +14,19 @@ from media_storage.adapters.providers.fake_source_fetcher import FakeSourceFetch
 from media_storage.adapters.providers.fake_storage import FakeStorageAdapter
 from media_storage.bootstrap import MediaStorageContainer
 from media_storage.domain.entities import (
+    CategoryUsage,
+    CleanupRunSummary,
     IdempotencyRecord,
     MediaRecord,
     TempAccessLink,
 )
 from media_storage.domain.rules import default_runtime_config
-from media_storage.domain.state_machine import MediaLifecycleStatus
+from media_storage.domain.state_machine import (
+    MediaLifecycleStatus,
+    is_effectively_expired,
+)
 from media_storage.ports.repositories import (
+    CleanupRunRepository,
     DuplicateIdempotencyKeyError,
     IdempotencyRepository,
     MediaRepository,
@@ -38,6 +44,7 @@ class InMemoryDatabase:
     media_records: dict[str, MediaRecord] = field(default_factory=dict)
     temp_access_links: dict[str, TempAccessLink] = field(default_factory=dict)
     idempotency_records: dict[str, IdempotencyRecord] = field(default_factory=dict)
+    cleanup_runs: list[CleanupRunSummary] = field(default_factory=list)
     fail_next_commit: bool = False
 
 
@@ -71,16 +78,73 @@ class _InMemoryMediaRepo:
                 updated_at=updated_at,
             )
 
+    async def get_active_usage_by_category(
+        self,
+        now_utc: datetime,
+    ) -> dict[str, CategoryUsage]:
+        counts: dict[str, list[int]] = {}
+        for rec in self._staged.values():
+            if is_effectively_expired(rec.status, rec.expires_at, now_utc):
+                continue
+            bucket = counts.setdefault(rec.category, [0, 0])
+            bucket[0] += 1
+            bucket[1] += rec.size_bytes
+        return {
+            cat: CategoryUsage(count=vals[0], bytes=vals[1])
+            for cat, vals in counts.items()
+        }
+
 
 class _InMemoryTempLinkRepo:
-    def __init__(self, staged: dict[str, TempAccessLink]) -> None:
+    def __init__(
+        self,
+        staged: dict[str, TempAccessLink],
+        media_staged: dict[str, MediaRecord],
+    ) -> None:
         self._staged = staged
+        self._media_staged = media_staged
 
     async def get_by_media_id(self, media_id: str) -> TempAccessLink | None:
         return self._staged.get(media_id)
 
+    async def upsert(self, link: TempAccessLink) -> None:
+        self._staged[link.media_id] = link
+
+    async def get_with_media_by_token(
+        self,
+        token: str,
+    ) -> tuple[TempAccessLink, MediaRecord] | None:
+        for link in self._staged.values():
+            if link.token == token:
+                media = self._media_staged.get(link.media_id)
+                if media is None:
+                    return None
+                return link, media
+        return None
+
+    async def increment_access_count(self, media_id: str) -> None:
+        existing = self._staged.get(media_id)
+        if existing is not None:
+            self._staged[media_id] = replace(
+                existing,
+                access_count=existing.access_count + 1,
+            )
+
+    async def count_active(self, now_utc: datetime) -> int:
+        return sum(1 for link in self._staged.values() if link.expires_at > now_utc)
+
     async def delete_by_media_id(self, media_id: str) -> bool:
         return self._staged.pop(media_id, None) is not None
+
+
+class _InMemoryCleanupRunRepo:
+    def __init__(self, runs: list[CleanupRunSummary]) -> None:
+        self._runs = runs
+
+    async def get_latest(self) -> CleanupRunSummary | None:
+        if not self._runs:
+            return None
+        return max(self._runs, key=lambda r: r.scheduled_for)
 
 
 class _InMemoryIdempotencyRepo:
@@ -105,9 +169,14 @@ class InMemoryMediaUnitOfWork:
         self._links_staged: dict[str, TempAccessLink] = {}
         self._idem_staged: dict[str, IdempotencyRecord] = {}
         self.media: MediaRepository = _InMemoryMediaRepo(self._media_staged)
-        self.temp_links: TempLinkRepository = _InMemoryTempLinkRepo(self._links_staged)
+        self.temp_links: TempLinkRepository = _InMemoryTempLinkRepo(
+            self._links_staged, self._media_staged
+        )
         self.idempotency: IdempotencyRepository = _InMemoryIdempotencyRepo(
             self._idem_staged
+        )
+        self.cleanup_runs: CleanupRunRepository = _InMemoryCleanupRunRepo(
+            db.cleanup_runs
         )
 
     async def __aenter__(self) -> Self:
@@ -115,8 +184,9 @@ class InMemoryMediaUnitOfWork:
         self._links_staged = dict(self._db.temp_access_links)
         self._idem_staged = dict(self._db.idempotency_records)
         self.media = _InMemoryMediaRepo(self._media_staged)
-        self.temp_links = _InMemoryTempLinkRepo(self._links_staged)
+        self.temp_links = _InMemoryTempLinkRepo(self._links_staged, self._media_staged)
         self.idempotency = _InMemoryIdempotencyRepo(self._idem_staged)
+        self.cleanup_runs = _InMemoryCleanupRunRepo(self._db.cleanup_runs)
         return self
 
     async def __aexit__(

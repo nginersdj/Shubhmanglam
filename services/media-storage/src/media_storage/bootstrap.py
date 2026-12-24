@@ -20,7 +20,13 @@ from media_storage.adapters.providers.httpx_source_fetcher import HttpxSourceFet
 from media_storage.adapters.providers.local_volume_storage import (
     LocalVolumeStorageAdapter,
 )
-from media_storage.domain.rules import default_runtime_config
+from media_storage.application.admin_use_case import AdminUseCase
+from media_storage.application.delete_media_use_case import DeleteMediaUseCase
+from media_storage.application.download_media_use_case import DownloadMediaUseCase
+from media_storage.application.get_media_info_use_case import GetMediaInfoUseCase
+from media_storage.application.issue_temp_link_use_case import IssueTempLinkUseCase
+from media_storage.application.store_media_use_case import StoreMediaUseCase
+from media_storage.domain.rules import RollingErrorCounter, default_runtime_config
 from media_storage.ports.providers import SourceFetcher, StorageAdapter
 from media_storage.ports.repositories import MediaUnitOfWork
 from media_storage.settings import MediaStorageSettings
@@ -38,6 +44,7 @@ class MediaStorageContainer:
     alert_sink: AlertSink
     db_health_check: Callable[[], Awaitable[bool]]
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    error_counter: RollingErrorCounter = field(default_factory=RollingErrorCounter)
     close_callback: Callable[[], Awaitable[None]] | None = None
 
 
@@ -88,4 +95,66 @@ def build_container(
         alert_sink=alert_sink,
         db_health_check=_db_health,
         close_callback=_close,
+    )
+
+
+@dataclass(frozen=True)
+class MediaUseCases:
+    """Bundle of wired media-storage application use cases."""
+
+    store_media: StoreMediaUseCase
+    get_media_info: GetMediaInfoUseCase
+    delete_media: DeleteMediaUseCase
+    issue_temp_link: IssueTempLinkUseCase
+    download_media: DownloadMediaUseCase
+    admin: AdminUseCase
+
+
+def build_use_cases(container: MediaStorageContainer) -> MediaUseCases:
+    """Wire all application use cases from a MediaStorageContainer."""
+    return MediaUseCases(
+        store_media=StoreMediaUseCase(
+            uow_factory=container.uow_factory,
+            storage=container.storage,
+            source_fetcher=container.source_fetcher,
+            config_store=container.config_store,
+            alert_sink=container.alert_sink,
+            clock=container.clock,
+            allow_private_source_urls=container.settings.media_allow_private_source_urls,
+            error_counter=container.error_counter,
+        ),
+        get_media_info=GetMediaInfoUseCase(
+            uow_factory=container.uow_factory,
+            config_store=container.config_store,
+            clock=container.clock,
+        ),
+        delete_media=DeleteMediaUseCase(
+            uow_factory=container.uow_factory,
+            storage=container.storage,
+            config_store=container.config_store,
+            alert_sink=container.alert_sink,
+            clock=container.clock,
+            error_counter=container.error_counter,
+        ),
+        issue_temp_link=IssueTempLinkUseCase(
+            uow_factory=container.uow_factory,
+            config_store=container.config_store,
+            clock=container.clock,
+            internal_base_url=container.settings.media_internal_base_url,
+        ),
+        download_media=DownloadMediaUseCase(
+            uow_factory=container.uow_factory,
+            storage=container.storage,
+            config_store=container.config_store,
+            alert_sink=container.alert_sink,
+            clock=container.clock,
+            error_counter=container.error_counter,
+        ),
+        admin=AdminUseCase(
+            uow_factory=container.uow_factory,
+            storage=container.storage,
+            config_store=container.config_store,
+            clock=container.clock,
+            error_counter=container.error_counter,
+        ),
     )

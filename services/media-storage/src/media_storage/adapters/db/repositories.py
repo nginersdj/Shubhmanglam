@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from media_storage.adapters.db.models import (
+    CleanupRunModel,
     IdempotencyRecordModel,
     MediaRecordModel,
     TempAccessLinkModel,
 )
 from media_storage.domain.entities import (
+    CategoryUsage,
+    CleanupRunSummary,
     IdempotencyRecord,
     MediaRecord,
     TempAccessLink,
@@ -123,6 +127,31 @@ class SqlAlchemyMediaRepository:
         )
         await self._session.execute(stmt)
 
+    async def get_active_usage_by_category(
+        self,
+        now_utc: datetime,
+    ) -> dict[str, CategoryUsage]:
+        stmt = (
+            select(
+                MediaRecordModel.category,
+                func.count(MediaRecordModel.media_id),
+                func.coalesce(func.sum(MediaRecordModel.size_bytes), 0),
+            )
+            .where(
+                MediaRecordModel.status == MediaLifecycleStatus.ACTIVE.value,
+                or_(
+                    MediaRecordModel.expires_at.is_(None),
+                    MediaRecordModel.expires_at > now_utc,
+                ),
+            )
+            .group_by(MediaRecordModel.category)
+        )
+        result = await self._session.execute(stmt)
+        return {
+            str(row[0]): CategoryUsage(count=int(row[1]), bytes=int(row[2]))
+            for row in result.all()
+        }
+
 
 class SqlAlchemyTempLinkRepository:
     """PostgreSQL implementation of TempLinkRepository."""
@@ -138,6 +167,62 @@ class SqlAlchemyTempLinkRepository:
         row = result.scalar_one_or_none()
         return _to_temp_link_entity(row) if row is not None else None
 
+    async def upsert(self, link: TempAccessLink) -> None:
+        insert_stmt = pg_insert(TempAccessLinkModel).values(
+            media_id=link.media_id,
+            token=link.token,
+            issued_at=link.issued_at,
+            expires_at=link.expires_at,
+            last_extended_at=link.last_extended_at,
+            access_count=link.access_count,
+        )
+        stmt = insert_stmt.on_conflict_do_update(
+            index_elements=["media_id"],
+            set_={
+                "token": insert_stmt.excluded.token,
+                "issued_at": insert_stmt.excluded.issued_at,
+                "expires_at": insert_stmt.excluded.expires_at,
+                "last_extended_at": insert_stmt.excluded.last_extended_at,
+                "access_count": insert_stmt.excluded.access_count,
+            },
+        )
+        await self._session.execute(stmt)
+
+    async def get_with_media_by_token(
+        self,
+        token: str,
+    ) -> tuple[TempAccessLink, MediaRecord] | None:
+        stmt = (
+            select(TempAccessLinkModel, MediaRecordModel)
+            .join(
+                MediaRecordModel,
+                TempAccessLinkModel.media_id == MediaRecordModel.media_id,
+            )
+            .where(TempAccessLinkModel.token == token)
+        )
+        result = await self._session.execute(stmt)
+        row = result.one_or_none()
+        if row is None:
+            return None
+        return _to_temp_link_entity(row[0]), _to_media_entity(row[1])
+
+    async def increment_access_count(self, media_id: str) -> None:
+        stmt = (
+            update(TempAccessLinkModel)
+            .where(TempAccessLinkModel.media_id == media_id)
+            .values(access_count=TempAccessLinkModel.access_count + 1)
+        )
+        await self._session.execute(stmt)
+
+    async def count_active(self, now_utc: datetime) -> int:
+        stmt = (
+            select(func.count())
+            .select_from(TempAccessLinkModel)
+            .where(TempAccessLinkModel.expires_at > now_utc)
+        )
+        result = await self._session.execute(stmt)
+        return int(result.scalar_one())
+
     async def delete_by_media_id(self, media_id: str) -> bool:
         stmt = (
             delete(TempAccessLinkModel)
@@ -146,6 +231,35 @@ class SqlAlchemyTempLinkRepository:
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none() is not None
+
+
+class SqlAlchemyCleanupRunRepository:
+    """PostgreSQL read-only implementation of CleanupRunRepository."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_latest(self) -> CleanupRunSummary | None:
+        stmt = (
+            select(CleanupRunModel)
+            .order_by(CleanupRunModel.scheduled_for.desc())
+            .limit(1)
+        )
+        result = await self._session.execute(stmt)
+        row = result.scalar_one_or_none()
+        if row is None:
+            return None
+        return CleanupRunSummary(
+            run_id=row.run_id,
+            scheduled_for=row.scheduled_for,
+            status=row.status,
+            files_deleted=row.files_deleted,
+            bytes_reclaimed=row.bytes_reclaimed,
+            error_count=row.error_count,
+            started_at=row.started_at,
+            finished_at=row.finished_at,
+            last_error=row.last_error,
+        )
 
 
 class SqlAlchemyIdempotencyRepository:

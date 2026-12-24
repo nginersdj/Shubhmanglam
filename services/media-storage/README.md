@@ -2,28 +2,36 @@
 
 Sole durable binary storage microservice (`:8007`, `db_media`) for Shubhmanglam v1. Other internal services store and reference files strictly via opaque `Media ID`s (`med_<uuidv7>`), with zero user PII persisted or logged and binary persistence abstracted behind `StorageAdapter`.
 
-## Scope (Task 1.1a)
+## Scope (Tasks 1.1a & 1.1b)
 - Alembic schema (`db_media`): `media_records`, `temp_access_links`, `idempotency_records`, `cleanup_runs`, `service_config`.
 - `LocalVolumeStorageAdapter`: atomic temp-file + `fsync` + `os.replace` writes under `MEDIA_STORAGE_ROOT` (offloaded via `asyncio.to_thread`), path-traversal guard, idempotent delete, disk usage health.
 - `HttpxSourceFetcher`: 30s total fetch timeout budget (including streaming body reads), transient `502`/`503`/`504` and network-error retries, zero `4xx` retries, SSRF HTTPS/private-IP guard, redirect cap (`max_redirects=3`), and cross-origin `Authorization` stripping.
-- Internal REST API (uniform `ApiResponse` envelope with `schema_version`, `status`, `data`, `error`, `trace_id`).
+- Internal REST API (uniform `ApiResponse` envelope with `schema_version`, `status`, `data`, `error`, `trace_id`), including single active sliding internal temporary links (5m base / +3m extension, never shortening) and authenticated internal byte streaming.
+- Admin runtime config (`GET/PATCH /v1/admin/config`) backed by `service_config` with immediate 30s cache invalidation, and storage/health metrics (`GET /v1/admin/metrics`) including process-local rolling 24h `storage_error_count_24h`.
 
-*Deferred to subsequent tasks:* `POST /v1/media/{media_id}/temp-link`, `GET /v1/internal/download/{token}`, `GET/PATCH /v1/admin/config`, `GET /v1/admin/metrics` (Task 1.1b); daily `02:00 IST` cleanup worker (Task 1.2).
+*Deferred to Task 1.2:* daily `02:00 IST` TTL cleanup worker (`CleanupExpiredUseCase`, `worker/runner.py`, `worker/tasks.py`), expired-link/idempotency pruning, `Dockerfile`, and `docker-compose.yml` service wiring.
 
 ## Endpoints
 
-Internal `/v1/...` routes require `X-Internal-Api-Key` and `X-Caller-Service` (`401` on missing/invalid key, `403` on missing caller). Mutation routes additionally require `X-Idempotency-Key` (`422` if missing, `409` if reused with different non-file parameters). `X-Trace-Id` is optional and echoed in the response envelope.
+Internal `/v1/...` routes require `X-Internal-Api-Key` (`401` on missing/invalid key) and `X-Caller-Service` (`403` on missing caller). Mutation routes (`POST /v1/media`, `DELETE /v1/media/{media_id}`, `POST /v1/media/batch-delete`) additionally require `X-Idempotency-Key` (`422` if missing, `409` if reused with different non-file parameters). `X-Trace-Id` is optional and echoed on JSON envelopes.
 
-| Method & Path | Content-Type / Input | Notes |
-| :--- | :--- | :--- |
-| `POST /v1/media` | `multipart/form-data` (`category`, `file`, optional `file_type`, `ttl_seconds`) or `application/json` (`category`, `source_url`, optional `source_auth_header`, `file_type`, `ttl_seconds`) | Validates category, MIME allowlist, magic bytes, size cap, non-empty body, and `source_url` SSRF policy; `source_auth_header` is never logged or persisted |
-| `GET /v1/media/{media_id}` | — | Read-only metadata lookup; never creates or extends a `temp_access_links` row |
-| `DELETE /v1/media/{media_id}` | — | Deletes stored object, invalidates any active temp link, and tombstones record (`deleted`); idempotent on already terminal records |
-| `POST /v1/media/batch-delete` | `application/json` (`media_ids`: 1–100 items) | Deduplicates IDs preserving order, commits per item, returns per-ID status (`Success`, `Not Found`, `Storage Unavailable`); caches idempotency only when no item returns `Storage Unavailable` |
-| `GET /healthz` | — | Unauthenticated liveness probe (`200 {"status": "ok"}`) |
-| `GET /readyz` | — | Unauthenticated readiness probe verifying Postgres (`SELECT 1`) and `StorageAdapter.check_health()` (`200` / `503`) |
+Admin `/v1/admin/...` routes require separate `X-Admin-Api-Key` (`401` on missing/invalid key) and `X-Operator-Id` (`403` on missing operator).
 
-`MediaStatus` HTTP mapping: `Success` (`200`), `Not Found` (`404`), `Expired / Deleted` (`410`), `Invalid File / Limit Exceeded` (`400` / `409` / `422`), `Source Download Failed` (`502`), `Service Disabled` (`503`), `Storage Unavailable` (`503`).
+| Method & Path | Auth | Content-Type / Input | Notes |
+| :--- | :--- | :--- | :--- |
+| `POST /v1/media` | Internal + Idempotency | `multipart/form-data` (`category`, `file`, optional `file_type`, `ttl_seconds`) or `application/json` (`category`, `source_url`, optional `source_auth_header`, `file_type`, `ttl_seconds`) | Validates category, MIME allowlist, magic bytes, size cap, non-empty body, and `source_url` SSRF policy; `source_auth_header` is never logged or persisted; blocked by `maintenance_mode` and `writes_paused` |
+| `GET /v1/media/{media_id}` | Internal | — | Read-only metadata lookup; never creates or extends a `temp_access_links` row |
+| `DELETE /v1/media/{media_id}` | Internal + Idempotency | — | Deletes stored object, invalidates any active temp link, and tombstones record (`deleted`); idempotent on already terminal records |
+| `POST /v1/media/batch-delete` | Internal + Idempotency | `application/json` (`media_ids`: 1–100 items) | Deduplicates IDs preserving order, commits per item, returns per-ID status (`Success`, `Not Found`, `Storage Unavailable`); caches idempotency only when no item returns `Storage Unavailable` |
+| `POST /v1/media/{media_id}/temp-link` | Internal | — | Issues or slides the single active internal temporary link (`5m` base, `+3m` sliding extension, `max(existing, now + extend_sec)` so active links never shorten); allowed when only `writes_paused=true`, blocked by `maintenance_mode=true` |
+| `GET /v1/internal/download/{token}` | Internal | — | Streams raw media bytes with `Content-Type`, `Content-Length`, and `Cache-Control: no-store`; increments `access_count`; returns `404 Not Found` for unknown tokens or after `DELETE` invalidates the link (`D-034`), `404 Expired / Deleted` for expired links or expired/non-active media, and `503 Storage Unavailable` (with `storage_read_failed` alert) on storage read failure |
+| `GET /v1/admin/config` | Admin | — | Returns all current runtime `service_config` keys and category definitions |
+| `PATCH /v1/admin/config` | Admin | `application/json` (partial map of allowed runtime keys) | Validates bounds/types and persists updates with `updated_by = X-Operator-Id`, invalidating the 30s cache immediately. Note: supplying `categories` replaces the entire `categories` map; invalid values return `400 Invalid File / Limit Exceeded`, malformed JSON returns `422` |
+| `GET /v1/admin/metrics` | Admin | — | Returns `total_bytes`, `total_active_files`, `by_category`, `active_temp_links`, `disk_usage`, `last_cleanup_run`, and process-local `storage_error_count_24h` |
+| `GET /healthz` | None | — | Liveness probe (`200 {"status": "ok"}`) |
+| `GET /readyz` | None | — | Readiness probe verifying Postgres (`SELECT 1`) and `StorageAdapter.check_health()` (`200` / `503`) |
+
+`MediaStatus` HTTP mapping: `Success` (`200`), `Not Found` (`404`), `Expired / Deleted` (`410`; `404` on `GET /v1/internal/download/{token}`), `Invalid File / Limit Exceeded` (`400` / `409` / `422`), `Source Download Failed` (`502`), `Service Disabled` (`503`), `Storage Unavailable` (`503`).
 
 ## Environment Variables
 
@@ -32,13 +40,15 @@ Internal `/v1/...` routes require `X-Internal-Api-Key` and `X-Caller-Service` (`
 | `DATABASE_URL` | `postgresql+asyncpg://postgres:postgres@localhost:5433/db_media` | Async Postgres DSN for `db_media` (host default per `D-028`; Docker Compose uses `postgres:5432`) |
 | `MEDIA_STORAGE_BACKEND` | `local_volume` | `local_volume` or `fake` (tests only); unknown values fail fast at startup |
 | `MEDIA_STORAGE_ROOT` | `/data/media` | Root directory for `LocalVolumeStorageAdapter` |
-| `MEDIA_INTERNAL_BASE_URL` | `http://media-storage:8007` | Reserved for temp download links (Task 1.1b) |
+| `MEDIA_INTERNAL_BASE_URL` | `http://media-storage:8007` | Base URL prefix used to build `download_url` in `POST /v1/media/{media_id}/temp-link` |
 | `MEDIA_ALLOW_PRIVATE_SOURCE_URLS` | `false` | When `true`, allows `http://` and private/loopback/link-local `source_url` targets (dev/tests only) |
 | `INTERNAL_API_KEY` | *(required)* | Shared internal API key — read directly from `os.environ` by `shared.auth`, so export it in the process environment |
-| `ADMIN_API_KEY` | *(reserved for Task 1.1b)* | Separate admin key for `/v1/admin/...` (read from `os.environ` by `shared.auth`) |
+| `ADMIN_API_KEY` | *(required for `/v1/admin/*`)* | Separate admin API key — read directly from `os.environ` by `shared.auth`, so export it in the process environment |
 | `ALERT_WEBHOOK_URL` | *(unset)* | Optional webhook target for `WebhookAlertSink` (`StdoutJsonAlertSink` is always enabled) |
 | `LOG_LEVEL` | `INFO` | Accepted by `MediaStorageSettings` (currently `shared.logging.configure_logging` logs at `INFO`) |
 | `MEDIA_TEST_DATABASE_URL` | *(unset)* | Optional override DSN for Postgres integration tests (otherwise uses `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` defaulting to `localhost:5433`) |
+
+Allowed runtime `service_config` keys (seeded defaults; see `docs/tech/services/media-storage.md` §12.2): `maintenance_mode` (`false`), `writes_paused` (`false`), `temp_link_base_sec` (`300`), `temp_link_extend_sec` (`180`), `source_fetch_timeout_sec` (`30`), `source_fetch_max_retries` (`2`), `cleanup_schedule_ist` (`"02:00"`), `capacity_warn_threshold_pct` (`80`), `capacity_critical_threshold_pct` (`90`), and `categories` (`user_voice_notes` 30d, `generated_voice_replies` 30d, `chart_images` no expiry).
 
 ## Migrate
 
@@ -61,6 +71,7 @@ make migrate
 
 ```bash
 INTERNAL_API_KEY=change-me-internal-api-key \
+ADMIN_API_KEY=change-me-admin-api-key \
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5433/db_media \
 MEDIA_STORAGE_ROOT=/tmp/shubhmanglam-media \
   uv run uvicorn --factory media_storage.main:create_app --host 0.0.0.0 --port 8007

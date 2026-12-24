@@ -15,11 +15,13 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from media_storage.adapters.db.repositories import (
+    SqlAlchemyCleanupRunRepository,
     SqlAlchemyIdempotencyRepository,
     SqlAlchemyMediaRepository,
     SqlAlchemyTempLinkRepository,
 )
 from media_storage.ports.repositories import (
+    CleanupRunRepository,
     IdempotencyRepository,
     MediaRepository,
     TempLinkRepository,
@@ -58,6 +60,7 @@ class SqlAlchemyMediaUnitOfWork:
         self.media: MediaRepository
         self.temp_links: TempLinkRepository
         self.idempotency: IdempotencyRepository
+        self.cleanup_runs: CleanupRunRepository
 
     async def __aenter__(self) -> Self:
         session = self._session_factory()
@@ -65,6 +68,7 @@ class SqlAlchemyMediaUnitOfWork:
         self.media = SqlAlchemyMediaRepository(session)
         self.temp_links = SqlAlchemyTempLinkRepository(session)
         self.idempotency = SqlAlchemyIdempotencyRepository(session)
+        self.cleanup_runs = SqlAlchemyCleanupRunRepository(session)
         return self
 
     async def __aexit__(

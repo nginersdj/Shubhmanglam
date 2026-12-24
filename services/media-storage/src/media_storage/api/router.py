@@ -2,26 +2,30 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 from shared.auth import verify_internal_api_key
 from shared.envelope import ApiResponse
 from shared.ids import generate_id
-from shared.logging import get_trace_id
+from shared.logging import bind_log_context, get_trace_id
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from media_storage.api.schemas import (
     BatchDeleteRequest,
     MediaInfoData,
     StoreSourceUrlRequest,
+    TempLinkData,
 )
 from media_storage.application.delete_media_use_case import DeleteMediaUseCase
+from media_storage.application.download_media_use_case import DownloadMediaUseCase
 from media_storage.application.dto import StoreMediaCommand
 from media_storage.application.get_media_info_use_case import GetMediaInfoUseCase
+from media_storage.application.issue_temp_link_use_case import IssueTempLinkUseCase
 from media_storage.application.store_media_use_case import StoreMediaUseCase
 from media_storage.domain.errors import InvalidFileError
 
@@ -105,7 +109,7 @@ async def store_media(
     elif content_type.startswith("application/json"):
         try:
             raw_body = await request.json()
-        except Exception as exc:
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
             raise InvalidFileError(
                 "Malformed JSON request body",
                 http_status=422,
@@ -203,3 +207,53 @@ async def batch_delete_media(
         trace_id=trace_id,
     )
     return JSONResponse(status_code=result.http_status, content=result.envelope_json)
+
+
+@router.post("/media/{media_id}/temp-link")
+async def issue_temp_link(
+    media_id: str,
+    request: Request,
+    caller_service: Annotated[str, Depends(verify_internal_api_key)],
+    x_trace_id: Annotated[str | None, Header(alias="X-Trace-Id")] = None,
+) -> JSONResponse:
+    """Issue or slide the single active internal temporary link for a media_id."""
+    trace_id = resolve_trace_id(x_trace_id)
+    use_case: IssueTempLinkUseCase = request.app.state.issue_temp_link_use_case
+    with bind_log_context(trace_id=trace_id, caller_service=caller_service):
+        result = await use_case.execute(media_id)
+    envelope = ApiResponse[TempLinkData](
+        status="Success",
+        data=TempLinkData(
+            media_id=result.media_id,
+            download_url=result.download_url,
+            expires_at=result.expires_at,
+            file_type=result.file_type,
+            size_bytes=result.size_bytes,
+        ),
+        error=None,
+        trace_id=trace_id,
+    )
+    return JSONResponse(status_code=200, content=envelope.model_dump(mode="json"))
+
+
+@router.get("/internal/download/{token}")
+async def download_media(
+    token: str,
+    request: Request,
+    caller_service: Annotated[str, Depends(verify_internal_api_key)],
+    x_trace_id: Annotated[str | None, Header(alias="X-Trace-Id")] = None,
+) -> StreamingResponse:
+    """Stream raw media bytes for an active internal temporary link token."""
+    trace_id = resolve_trace_id(x_trace_id)
+    use_case: DownloadMediaUseCase = request.app.state.download_media_use_case
+    with bind_log_context(trace_id=trace_id, caller_service=caller_service):
+        result = await use_case.execute(token)
+    return StreamingResponse(
+        result.chunks,
+        status_code=200,
+        media_type=result.file_type,
+        headers={
+            "Content-Length": str(result.size_bytes),
+            "Cache-Control": "no-store",
+        },
+    )

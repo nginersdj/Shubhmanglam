@@ -51,3 +51,23 @@ class UseCaseResponse:
 
     http_status: int
     envelope_json: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class TempLinkResult:
+    """Result of IssueTempLinkUseCase."""
+
+    media_id: str
+    download_url: str
+    expires_at: datetime
+    file_type: str
+    size_bytes: int
+
+
+@dataclass(frozen=True)
+class DownloadMediaResult:
+    """Result of DownloadMediaUseCase for streaming binary response."""
+
+    file_type: str
+    size_bytes: int
+    chunks: AsyncIterator[bytes]

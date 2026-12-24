@@ -27,6 +27,8 @@ from media_storage.domain.errors import (
     StorageUnavailableError,
 )
 from media_storage.domain.rules import (
+    CapacityAlertEvaluator,
+    RollingErrorCounter,
     build_storage_key,
     compute_request_hash,
     resolve_file_type,
@@ -59,6 +61,7 @@ class StoreMediaUseCase:
         alert_sink: AlertSink,
         clock: Callable[[], datetime],
         allow_private_source_urls: bool = False,
+        error_counter: RollingErrorCounter | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._storage = storage
@@ -67,7 +70,10 @@ class StoreMediaUseCase:
         self._alert_sink = alert_sink
         self._clock = clock
         self._allow_private_source_urls = allow_private_source_urls
-        self._last_capacity_alert_at: datetime | None = None
+        self._error_counter = (
+            error_counter if error_counter is not None else RollingErrorCounter()
+        )
+        self._capacity_evaluator = CapacityAlertEvaluator(cooldown_seconds=3600)
         self._logger = get_logger("media_storage.store")
 
     async def execute(
@@ -268,6 +274,7 @@ class StoreMediaUseCase:
                 _validated_chunks(),
             )
         except StorageUnavailableError:
+            self._error_counter.record(self._clock())
             await self._alert_sink.emit(
                 AlertPayload(
                     service="media-storage",
@@ -355,24 +362,24 @@ class StoreMediaUseCase:
                 error_type=type(exc).__name__,
             )
             return
-        if health.used_pct < cfg.capacity_warn_threshold_pct:
-            return
-        if self._last_capacity_alert_at is not None and (
-            now_utc - self._last_capacity_alert_at
-        ) < timedelta(hours=1):
+
+        alert_category = self._capacity_evaluator.evaluate(
+            used_pct=health.used_pct,
+            warn_threshold_pct=cfg.capacity_warn_threshold_pct,
+            critical_threshold_pct=cfg.capacity_critical_threshold_pct,
+            now_utc=now_utc,
+        )
+        if alert_category is None:
             return
 
-        is_critical = health.used_pct >= cfg.capacity_critical_threshold_pct
-        self._last_capacity_alert_at = now_utc
+        severity = (
+            "critical" if alert_category == "storage_capacity_critical" else "warning"
+        )
         await self._alert_sink.emit(
             AlertPayload(
                 service="media-storage",
-                severity="critical" if is_critical else "warning",
-                category=(
-                    "storage_capacity_critical"
-                    if is_critical
-                    else "storage_capacity_warning"
-                ),
+                severity=severity,
+                category=alert_category,
                 message=f"Storage disk usage at {health.used_pct:.1f}%",
                 context={
                     "used_pct": health.used_pct,
