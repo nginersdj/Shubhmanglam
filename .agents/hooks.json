@@ -1,0 +1,16 @@
+{
+  "team-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"$PWD\"; while [ \"$d\" != / ] && [ ! -f \"$d/.agents/scripts/guard.py\" ]; do d=$(dirname \"$d\"); done; python3 \"$d/.agents/scripts/guard.py\" || echo '{\"decision\":\"deny\",\"reason\":\"Team guard could not run (.agents/scripts/guard.py or python3 not found). Tell the user.\"}'",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

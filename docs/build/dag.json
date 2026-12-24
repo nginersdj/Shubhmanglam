@@ -64,6 +64,8 @@
       "depends_on": [],
       "folders": [
         "pyproject.toml",
+        "uv.lock",
+        ".gitignore",
         "docker-compose.yml",
         "Makefile",
         ".env.example",
