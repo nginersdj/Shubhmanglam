@@ -1,0 +1,1000 @@
+{
+  "phases": [
+    {
+      "id": "P0",
+      "title": "Monorepo Scaffold & Shared Library",
+      "depends_on": []
+    },
+    {
+      "id": "P1",
+      "title": "media-storage Service",
+      "depends_on": ["P0"]
+    },
+    {
+      "id": "P2",
+      "title": "llm Service & Offline Eval CLI",
+      "depends_on": ["P0"]
+    },
+    {
+      "id": "P3",
+      "title": "orders-payments Service",
+      "depends_on": ["P0"]
+    },
+    {
+      "id": "P4",
+      "title": "astrology-kundli Service",
+      "depends_on": ["P1"]
+    },
+    {
+      "id": "P5",
+      "title": "voice-speech Service",
+      "depends_on": ["P1", "P2"]
+    },
+    {
+      "id": "P6",
+      "title": "conversation-brain — Safety, Priority Gates & Turn Queue",
+      "depends_on": ["P3"]
+    },
+    {
+      "id": "P7",
+      "title": "conversation-brain — Birth, Probing, Readings & Hold Orchestrator",
+      "depends_on": ["P1", "P2", "P3", "P4", "P5", "P6"]
+    },
+    {
+      "id": "P8",
+      "title": "conversation-brain — Multi-Flow Engines (Legacy, Conv v2, Agent Trial)",
+      "depends_on": ["P7"]
+    },
+    {
+      "id": "P9",
+      "title": "messaging-gateway Service",
+      "depends_on": ["P1", "P5", "P8"]
+    },
+    {
+      "id": "P10",
+      "title": "Full-Stack Docker Compose E2E Verification",
+      "depends_on": ["P1", "P2", "P3", "P4", "P5", "P8", "P9"]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "0.1",
+      "phase": "P0",
+      "title": "Workspace, Docker Compose & Postgres 18 Init",
+      "depends_on": [],
+      "folders": [
+        "pyproject.toml",
+        "docker-compose.yml",
+        "Makefile",
+        ".env.example",
+        ".github/workflows/",
+        "infra/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/BUILD.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "infra#1",
+        "infra#2"
+      ]
+    },
+    {
+      "id": "0.2",
+      "phase": "P0",
+      "title": "libs/shared Cross-Cutting Utilities",
+      "depends_on": ["0.1"],
+      "folders": [
+        "libs/shared/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/contracts/events.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "shared#1",
+        "shared#2",
+        "shared#3",
+        "shared#4",
+        "shared#5",
+        "shared#6"
+      ]
+    },
+    {
+      "id": "1.1a",
+      "phase": "P1",
+      "title": "media-storage Schema, Local Volume Adapter & Store/Info/Delete APIs",
+      "depends_on": ["0.2"],
+      "folders": [
+        "services/media-storage/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/media-storage.md",
+        "docs/tech/contracts/api/media-storage.yaml",
+        "docs/tech/contracts/ownership.md"
+      ],
+      "requirements": [
+        "REQ-MEDIA-001",
+        "REQ-MEDIA-002",
+        "REQ-MEDIA-003",
+        "REQ-MEDIA-004",
+        "REQ-MEDIA-005",
+        "REQ-MEDIA-009",
+        "REQ-MEDIA-011",
+        "REQ-MEDIA-012",
+        "REQ-MEDIA-013",
+        "REQ-MEDIA-014",
+        "REQ-MEDIA-015",
+        "REQ-MEDIA-017",
+        "REQ-MEDIA-018",
+        "REQ-MEDIA-019"
+      ],
+      "acceptance_tests": [
+        "AT-MEDIA-001",
+        "AT-MEDIA-002",
+        "AT-MEDIA-003",
+        "AT-MEDIA-007",
+        "AT-MEDIA-008",
+        "AT-MEDIA-010"
+      ]
+    },
+    {
+      "id": "1.1b",
+      "phase": "P1",
+      "title": "media-storage Sliding Temp Links, Internal Download & Admin Controls",
+      "depends_on": ["1.1a"],
+      "folders": [
+        "services/media-storage/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/media-storage.md",
+        "docs/tech/contracts/api/media-storage.yaml"
+      ],
+      "requirements": [
+        "REQ-MEDIA-006",
+        "REQ-MEDIA-007",
+        "REQ-MEDIA-008",
+        "REQ-MEDIA-010",
+        "REQ-MEDIA-020",
+        "REQ-MEDIA-021",
+        "REQ-MEDIA-022",
+        "REQ-MEDIA-023"
+      ],
+      "acceptance_tests": [
+        "AT-MEDIA-004",
+        "AT-MEDIA-005",
+        "AT-MEDIA-006",
+        "AT-MEDIA-011",
+        "AT-MEDIA-012"
+      ]
+    },
+    {
+      "id": "1.2",
+      "phase": "P1",
+      "title": "media-storage Daily Cleanup Worker & Integration Tests",
+      "depends_on": ["1.1b"],
+      "folders": [
+        "services/media-storage/",
+        "docker-compose.yml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/media-storage.md"
+      ],
+      "requirements": [
+        "REQ-MEDIA-016"
+      ],
+      "acceptance_tests": [
+        "AT-MEDIA-009"
+      ]
+    },
+    {
+      "id": "1.3a",
+      "phase": "P2",
+      "title": "llm Schema, Fernet Keys, 5 Provider Adapters & Core Generation",
+      "depends_on": ["0.2"],
+      "folders": [
+        "services/llm/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/llm.md",
+        "docs/tech/contracts/api/llm.yaml",
+        "docs/tech/contracts/ownership.md"
+      ],
+      "requirements": [
+        "REQ-LLM-001",
+        "REQ-LLM-002",
+        "REQ-LLM-003",
+        "REQ-LLM-004",
+        "REQ-LLM-005",
+        "REQ-LLM-006",
+        "REQ-LLM-007",
+        "REQ-LLM-008",
+        "REQ-LLM-009",
+        "REQ-LLM-010",
+        "REQ-LLM-011",
+        "REQ-LLM-012",
+        "REQ-LLM-013",
+        "REQ-LLM-023",
+        "REQ-LLM-024",
+        "REQ-LLM-025"
+      ],
+      "acceptance_tests": [
+        "AT-LLM-01",
+        "AT-LLM-02",
+        "AT-LLM-03",
+        "AT-LLM-04",
+        "AT-LLM-05",
+        "AT-LLM-06",
+        "AT-LLM-12"
+      ]
+    },
+    {
+      "id": "1.3b",
+      "phase": "P2",
+      "title": "llm Failover, Circuit Breaker, Budgets, 24h Cache, Admin & 15m Worker",
+      "depends_on": ["1.3a"],
+      "folders": [
+        "services/llm/",
+        "docker-compose.yml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/llm.md",
+        "docs/tech/contracts/api/llm.yaml"
+      ],
+      "requirements": [
+        "REQ-LLM-014",
+        "REQ-LLM-015",
+        "REQ-LLM-016",
+        "REQ-LLM-017",
+        "REQ-LLM-018",
+        "REQ-LLM-019",
+        "REQ-LLM-020",
+        "REQ-LLM-021",
+        "REQ-LLM-022",
+        "REQ-LLM-026"
+      ],
+      "acceptance_tests": [
+        "AT-LLM-07",
+        "AT-LLM-08",
+        "AT-LLM-09",
+        "AT-LLM-10",
+        "AT-LLM-11",
+        "AT-LLM-13"
+      ]
+    },
+    {
+      "id": "1.4",
+      "phase": "P2",
+      "title": "tools/eval-cli Offline Evaluation CLI",
+      "depends_on": ["1.3b"],
+      "folders": [
+        "tools/eval-cli/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/llm.md",
+        "docs/tech/contracts/api/llm.yaml"
+      ],
+      "requirements": [
+        "REQ-LLM-007"
+      ],
+      "acceptance_tests": [
+        "AT-LLM-03"
+      ]
+    },
+    {
+      "id": "1.5a",
+      "phase": "P3",
+      "title": "orders-payments Schema, Wallet, Ledger, FIFO Grants, Catalog, Discounts & Direct Spend",
+      "depends_on": ["0.2"],
+      "folders": [
+        "services/orders-payments/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/orders-payments.md",
+        "docs/tech/contracts/api/orders-payments.yaml",
+        "docs/tech/contracts/ownership.md"
+      ],
+      "requirements": [
+        "REQ-PAY-001",
+        "REQ-PAY-004",
+        "REQ-PAY-005",
+        "REQ-PAY-006",
+        "REQ-PAY-007",
+        "REQ-PAY-008",
+        "REQ-PAY-009",
+        "REQ-PAY-010",
+        "REQ-PAY-012"
+      ],
+      "acceptance_tests": [
+        "AT-PAY-01",
+        "AT-PAY-05",
+        "AT-PAY-07",
+        "AT-PAY-08"
+      ]
+    },
+    {
+      "id": "1.5b",
+      "phase": "P3",
+      "title": "orders-payments Hold Lifecycle & Family Profile Unlock",
+      "depends_on": ["1.5a"],
+      "folders": [
+        "services/orders-payments/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/orders-payments.md",
+        "docs/tech/contracts/api/orders-payments.yaml",
+        "docs/tech/contracts/events.md"
+      ],
+      "requirements": [
+        "REQ-PAY-011",
+        "REQ-PAY-020",
+        "REQ-PAY-021",
+        "REQ-PAY-022",
+        "REQ-PAY-023",
+        "REQ-PAY-025"
+      ],
+      "acceptance_tests": [
+        "AT-PAY-02",
+        "AT-PAY-03",
+        "AT-PAY-04",
+        "AT-PAY-06"
+      ]
+    },
+    {
+      "id": "1.6a",
+      "phase": "P3",
+      "title": "orders-payments Razorpay Payments, Webhooks, Retry Worker & Fallback Toggle",
+      "depends_on": ["1.5b"],
+      "folders": [
+        "services/orders-payments/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/orders-payments.md",
+        "docs/tech/contracts/api/orders-payments.yaml",
+        "docs/tech/contracts/events.md"
+      ],
+      "requirements": [
+        "REQ-PAY-015",
+        "REQ-PAY-016",
+        "REQ-PAY-018",
+        "REQ-PAY-019"
+      ],
+      "acceptance_tests": [
+        "AT-PAY-09",
+        "AT-PAY-010",
+        "AT-PAY-011",
+        "AT-PAY-16",
+        "AT-PAY-17"
+      ]
+    },
+    {
+      "id": "1.6b",
+      "phase": "P3",
+      "title": "orders-payments Manual UPI Claims, Admin Refunds/Config, Expiry Workers & Anonymizer",
+      "depends_on": ["1.6a"],
+      "folders": [
+        "services/orders-payments/",
+        "docker-compose.yml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/orders-payments.md",
+        "docs/tech/contracts/api/orders-payments.yaml",
+        "docs/tech/contracts/events.md"
+      ],
+      "requirements": [
+        "REQ-PAY-003",
+        "REQ-PAY-017",
+        "REQ-PAY-024",
+        "REQ-PAY-027",
+        "REQ-PAY-028"
+      ],
+      "acceptance_tests": [
+        "AT-PAY-012",
+        "AT-PAY-013",
+        "AT-PAY-014",
+        "AT-PAY-015",
+        "AT-PAY-18",
+        "AT-PAY-19"
+      ]
+    },
+    {
+      "id": "2.1a",
+      "phase": "P4",
+      "title": "astrology-kundli Schema, Bundled Gazetteer, Prokerala + SwissEph Engines & Dedup",
+      "depends_on": ["0.2"],
+      "folders": [
+        "services/astrology-kundli/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/astrology-kundli.md",
+        "docs/tech/contracts/api/astrology-kundli.yaml",
+        "docs/tech/contracts/ownership.md"
+      ],
+      "requirements": [
+        "REQ-ASTRO-001",
+        "REQ-ASTRO-002",
+        "REQ-ASTRO-003",
+        "REQ-ASTRO-005",
+        "REQ-ASTRO-006",
+        "REQ-ASTRO-007",
+        "REQ-ASTRO-008",
+        "REQ-ASTRO-009",
+        "REQ-ASTRO-010",
+        "REQ-ASTRO-011",
+        "REQ-ASTRO-012",
+        "REQ-ASTRO-013",
+        "REQ-ASTRO-025",
+        "REQ-ASTRO-026",
+        "REQ-ASTRO-027",
+        "REQ-ASTRO-028"
+      ],
+      "acceptance_tests": [
+        "AT-ASTRO-01",
+        "AT-ASTRO-02",
+        "AT-ASTRO-03",
+        "AT-ASTRO-04"
+      ]
+    },
+    {
+      "id": "2.1b",
+      "phase": "P4",
+      "title": "astrology-kundli D1/D9, Vimshottari Dasha, 24 Yogas/Doshas & Parity Validation",
+      "depends_on": ["2.1a"],
+      "folders": [
+        "services/astrology-kundli/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/astrology-kundli.md",
+        "docs/tech/contracts/api/astrology-kundli.yaml"
+      ],
+      "requirements": [
+        "REQ-ASTRO-014",
+        "REQ-ASTRO-015",
+        "REQ-ASTRO-016",
+        "REQ-ASTRO-017",
+        "REQ-ASTRO-018"
+      ],
+      "acceptance_tests": [
+        "AT-ASTRO-05",
+        "AT-ASTRO-06",
+        "AT-ASTRO-10"
+      ]
+    },
+    {
+      "id": "2.2",
+      "phase": "P4",
+      "title": "astrology-kundli Transits, Pillow Chart Renderer, Admin & Daily Worker",
+      "depends_on": ["2.1b"],
+      "folders": [
+        "services/astrology-kundli/",
+        "docker-compose.yml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/astrology-kundli.md",
+        "docs/tech/contracts/api/astrology-kundli.yaml",
+        "docs/tech/contracts/api/media-storage.yaml"
+      ],
+      "requirements": [
+        "REQ-ASTRO-004",
+        "REQ-ASTRO-019",
+        "REQ-ASTRO-020",
+        "REQ-ASTRO-021",
+        "REQ-ASTRO-022",
+        "REQ-ASTRO-023",
+        "REQ-ASTRO-024",
+        "REQ-ASTRO-029"
+      ],
+      "acceptance_tests": [
+        "AT-ASTRO-07",
+        "AT-ASTRO-08",
+        "AT-ASTRO-09",
+        "AT-ASTRO-11"
+      ]
+    },
+    {
+      "id": "2.3a",
+      "phase": "P5",
+      "title": "voice-speech Schema, Provider Registry, Audio Probe & STT Core",
+      "depends_on": ["0.2"],
+      "folders": [
+        "services/voice-speech/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/voice-speech.md",
+        "docs/tech/contracts/api/voice-speech.yaml",
+        "docs/tech/contracts/api/media-storage.yaml",
+        "docs/tech/contracts/ownership.md"
+      ],
+      "requirements": [
+        "REQ-VOICE-001",
+        "REQ-VOICE-002",
+        "REQ-VOICE-003",
+        "REQ-VOICE-004",
+        "REQ-VOICE-006",
+        "REQ-VOICE-008",
+        "REQ-VOICE-009",
+        "REQ-VOICE-010",
+        "REQ-VOICE-011",
+        "REQ-VOICE-012",
+        "REQ-VOICE-025"
+      ],
+      "acceptance_tests": [
+        "voice-speech#1",
+        "voice-speech#3",
+        "voice-speech#4",
+        "voice-speech#5",
+        "voice-speech#6",
+        "voice-speech#13"
+      ]
+    },
+    {
+      "id": "2.3b",
+      "phase": "P5",
+      "title": "voice-speech Script Prep, Meaning Guard, Pause Stitching, Persona & TTS Core",
+      "depends_on": ["2.3a"],
+      "folders": [
+        "services/voice-speech/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/voice-speech.md",
+        "docs/tech/contracts/api/voice-speech.yaml",
+        "docs/tech/contracts/api/llm.yaml",
+        "docs/tech/contracts/api/media-storage.yaml"
+      ],
+      "requirements": [
+        "REQ-VOICE-005",
+        "REQ-VOICE-007",
+        "REQ-VOICE-013",
+        "REQ-VOICE-014",
+        "REQ-VOICE-015",
+        "REQ-VOICE-016",
+        "REQ-VOICE-017",
+        "REQ-VOICE-018",
+        "REQ-VOICE-019",
+        "REQ-VOICE-020",
+        "REQ-VOICE-021"
+      ],
+      "acceptance_tests": [
+        "voice-speech#2",
+        "voice-speech#7",
+        "voice-speech#8",
+        "voice-speech#9",
+        "voice-speech#10",
+        "voice-speech#11"
+      ]
+    },
+    {
+      "id": "2.3c",
+      "phase": "P5",
+      "title": "voice-speech 180s Failover, Daily Budgets, Kill Switches, Admin & Cleanup Worker",
+      "depends_on": ["2.3b"],
+      "folders": [
+        "services/voice-speech/",
+        "docker-compose.yml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/voice-speech.md",
+        "docs/tech/contracts/api/voice-speech.yaml"
+      ],
+      "requirements": [
+        "REQ-VOICE-022",
+        "REQ-VOICE-023",
+        "REQ-VOICE-024",
+        "REQ-VOICE-026",
+        "REQ-VOICE-027",
+        "REQ-VOICE-028",
+        "REQ-VOICE-029",
+        "REQ-VOICE-030"
+      ],
+      "acceptance_tests": [
+        "voice-speech#12",
+        "voice-speech#14",
+        "voice-speech#15"
+      ]
+    },
+    {
+      "id": "3.1a",
+      "phase": "P6",
+      "title": "conversation-brain Schema, Pre-Queue Crisis Gate, Turn Queue, Outbox & 30m Check-In",
+      "depends_on": ["0.2"],
+      "folders": [
+        "services/conversation-brain/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/conversation-brain.yaml",
+        "docs/tech/contracts/flows.md",
+        "docs/tech/contracts/ownership.md"
+      ],
+      "requirements": [
+        "REQ-CONV-001",
+        "REQ-CONV-002",
+        "REQ-CONV-007",
+        "REQ-CONV-015",
+        "REQ-CONV-021"
+      ],
+      "acceptance_tests": [
+        "conversation-brain#1",
+        "conversation-brain#2",
+        "conversation-brain#3",
+        "conversation-brain#19",
+        "conversation-brain#23"
+      ]
+    },
+    {
+      "id": "3.1b",
+      "phase": "P6",
+      "title": "conversation-brain Priority Gates, Consent, Age Guards & Admin Controls",
+      "depends_on": ["3.1a"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/conversation-brain.yaml"
+      ],
+      "requirements": [
+        "REQ-CONV-006",
+        "REQ-CONV-008",
+        "REQ-CONV-009"
+      ],
+      "acceptance_tests": [
+        "conversation-brain#4",
+        "conversation-brain#5",
+        "conversation-brain#6",
+        "conversation-brain#20",
+        "conversation-brain#21",
+        "conversation-brain#22",
+        "conversation-brain#25"
+      ]
+    },
+    {
+      "id": "3.2a",
+      "phase": "P7",
+      "title": "conversation-brain Birth Collection, Family Profiles, Language, Chart Reuse & Compaction",
+      "depends_on": ["3.1b"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/astrology-kundli.yaml",
+        "docs/tech/contracts/api/media-storage.yaml"
+      ],
+      "requirements": [
+        "REQ-CONV-010",
+        "REQ-CONV-011",
+        "REQ-CONV-012",
+        "REQ-CONV-014",
+        "REQ-CONV-022",
+        "REQ-CONV-025"
+      ],
+      "acceptance_tests": [
+        "conversation-brain#7",
+        "conversation-brain#8",
+        "conversation-brain#12",
+        "conversation-brain#14",
+        "conversation-brain#16"
+      ]
+    },
+    {
+      "id": "3.2b",
+      "phase": "P7",
+      "title": "conversation-brain Probing, Reading & Hold Lifecycle Orchestrator",
+      "depends_on": ["3.2a"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/orders-payments.yaml",
+        "docs/tech/contracts/api/llm.yaml",
+        "docs/tech/contracts/flows.md"
+      ],
+      "requirements": [
+        "REQ-CONV-016",
+        "REQ-CONV-017",
+        "REQ-CONV-019"
+      ],
+      "acceptance_tests": [
+        "conversation-brain#9",
+        "conversation-brain#10",
+        "conversation-brain#18"
+      ]
+    },
+    {
+      "id": "3.2c",
+      "phase": "P7",
+      "title": "conversation-brain TTS Split/Fallback, Paywall/UTR, Callbacks & Delayed Flow Worker",
+      "depends_on": ["3.2b"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/conversation-brain.yaml",
+        "docs/tech/contracts/api/voice-speech.yaml",
+        "docs/tech/contracts/api/messaging-gateway.yaml",
+        "docs/tech/contracts/events.md"
+      ],
+      "requirements": [
+        "REQ-CONV-018",
+        "REQ-CONV-020",
+        "REQ-CONV-023",
+        "REQ-CONV-026"
+      ],
+      "acceptance_tests": [
+        "conversation-brain#11",
+        "conversation-brain#13",
+        "conversation-brain#24"
+      ]
+    },
+    {
+      "id": "3.3",
+      "phase": "P8",
+      "title": "conversation-brain Legacy, Conversational v2 & Agent Trial / Shadow Flows",
+      "depends_on": ["3.2c"],
+      "folders": [
+        "services/conversation-brain/",
+        "docker-compose.yml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "prds/04-conversation-and-pandit-brain-service.md"
+      ],
+      "requirements": [
+        "REQ-CONV-003",
+        "REQ-CONV-004",
+        "REQ-CONV-005",
+        "REQ-CONV-013"
+      ],
+      "acceptance_tests": [
+        "conversation-brain#15",
+        "conversation-brain#17"
+      ]
+    },
+    {
+      "id": "4.1a",
+      "phase": "P9",
+      "title": "messaging-gateway Schema, Webhook Ingest, Blocklist/Allowlist & Global Pause",
+      "depends_on": ["0.2"],
+      "folders": [
+        "services/messaging-gateway/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/tech/contracts/api/messaging-gateway.yaml",
+        "docs/tech/contracts/ownership.md"
+      ],
+      "requirements": [
+        "REQ-MSG-001",
+        "REQ-MSG-002",
+        "REQ-MSG-003",
+        "REQ-MSG-004",
+        "REQ-MSG-011",
+        "REQ-MSG-012",
+        "REQ-MSG-013",
+        "REQ-MSG-027"
+      ],
+      "acceptance_tests": [
+        "messaging-gateway#1",
+        "messaging-gateway#2",
+        "messaging-gateway#3",
+        "messaging-gateway#4",
+        "messaging-gateway#5",
+        "messaging-gateway#6"
+      ]
+    },
+    {
+      "id": "4.1b",
+      "phase": "P9",
+      "title": "messaging-gateway Inbound Validation, Async Media Relay, Burst Settling & Parallel STT",
+      "depends_on": ["4.1a"],
+      "folders": [
+        "services/messaging-gateway/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/tech/contracts/api/messaging-gateway.yaml",
+        "docs/tech/contracts/api/media-storage.yaml",
+        "docs/tech/contracts/api/voice-speech.yaml",
+        "docs/tech/contracts/flows.md"
+      ],
+      "requirements": [
+        "REQ-MSG-005",
+        "REQ-MSG-010",
+        "REQ-MSG-014",
+        "REQ-MSG-015",
+        "REQ-MSG-016",
+        "REQ-MSG-017",
+        "REQ-MSG-018",
+        "REQ-MSG-019",
+        "REQ-MSG-020"
+      ],
+      "acceptance_tests": [
+        "messaging-gateway#7",
+        "messaging-gateway#8",
+        "messaging-gateway#9",
+        "messaging-gateway#10",
+        "messaging-gateway#11",
+        "messaging-gateway#12",
+        "messaging-gateway#13"
+      ]
+    },
+    {
+      "id": "4.2",
+      "phase": "P9",
+      "title": "messaging-gateway Outbound Delivery, 24h Window, Receipts & Admin",
+      "depends_on": ["4.1b"],
+      "folders": [
+        "services/messaging-gateway/",
+        "docker-compose.yml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/tech/contracts/api/messaging-gateway.yaml",
+        "docs/tech/contracts/events.md"
+      ],
+      "requirements": [
+        "REQ-MSG-006",
+        "REQ-MSG-007",
+        "REQ-MSG-008",
+        "REQ-MSG-009",
+        "REQ-MSG-021",
+        "REQ-MSG-022",
+        "REQ-MSG-023",
+        "REQ-MSG-024",
+        "REQ-MSG-025",
+        "REQ-MSG-026"
+      ],
+      "acceptance_tests": [
+        "messaging-gateway#14",
+        "messaging-gateway#15",
+        "messaging-gateway#16",
+        "messaging-gateway#17",
+        "messaging-gateway#18"
+      ]
+    },
+    {
+      "id": "5.1",
+      "phase": "P10",
+      "title": "End-to-End Integration Suite (docker compose up)",
+      "depends_on": ["1.2", "1.4", "1.6b", "2.2", "2.3c", "3.3", "4.2"],
+      "folders": [
+        "tests/e2e/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/contracts/flows.md",
+        "docs/tech/contracts/events.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "e2e#1",
+        "e2e#2",
+        "e2e#3",
+        "e2e#4"
+      ]
+    }
+  ],
+  "deferred_requirements": {}
+}
