@@ -4,9 +4,13 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,5 +26,12 @@ jobs:
       - name: Lint and type-check
         run: make lint
 
+      - name: Start Postgres 18
+        run: docker compose up -d --wait --wait-timeout 90 postgres
+
       - name: Run tests
         run: make test
+
+      - name: Dump Postgres logs on failure
+        if: failure()
+        run: docker compose logs postgres
