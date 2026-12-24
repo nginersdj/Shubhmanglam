@@ -10,7 +10,7 @@ Cross-cutting utilities shared by all 7 Shubhmanglam v1 microservices (`D-001`).
 | :--- | :--- |
 | `envelope.py` | `ApiResponse[T]`, `ErrorDetail`, `Money`, `PaginationCursor`, `SignalEnvelope[T]` (`extra="ignore"`) |
 | `ids.py` | Prefixed RFC 9562 UUIDv7 generator (`generate_id`, `ALLOWED_PREFIXES`) |
-| `errors.py` | `DomainError` and `register_exception_handlers(app)` |
+| `errors.py` | `DomainError` and `register_exception_handlers(app)` mapping `DomainError`, `StarletteHTTPException` (`404`/other HTTP errors), `RequestValidationError` (`422` via `jsonable_encoder`, omitting raw `input`), and unhandled exceptions (`500`) to `ApiResponse` (`D-030`, `D-031`, `D-032`) |
 | `auth.py` | `verify_internal_api_key`, `verify_admin_api_key`, `verify_whatsapp_signature`, `verify_razorpay_signature` |
 | `logging.py` | `structlog` JSON setup (`configure_logging`, `get_logger`, `bind_log_context`, `get_trace_id`, `get_turn_id`) |
 | `alerts.py` | `AlertPayload`, `AlertSink`, `StdoutJsonAlertSink`, `WebhookAlertSink`, `CompositeAlertSink`, `build_alert_sink` |
@@ -29,7 +29,7 @@ Cross-cutting utilities shared by all 7 Shubhmanglam v1 microservices (`D-001`).
 
 ## Lint & Test
 
-Run from the monorepo root (requires `make up` / running Postgres 18 on `POSTGRES_PORT` for `tests/integration/test_postgres_stores.py`):
+Run from the monorepo root (requires `make up` / running Postgres 18 on `POSTGRES_PORT` for `tests/integration/test_postgres_stores.py` and `tests/integration/test_postgres_stores_d030.py`):
 
 ```bash
 uv run pytest libs/shared/tests/unit -v

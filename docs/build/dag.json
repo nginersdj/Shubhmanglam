@@ -113,6 +113,45 @@
       ]
     },
     {
+      "id": "0.1-fix1",
+      "phase": "P0",
+      "title": "Start Postgres 18 Explicitly in GitHub Actions CI",
+      "depends_on": ["0.1"],
+      "folders": [
+        ".github/workflows/",
+        "infra/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/DECISIONS.md",
+        "docs/build/phases/P0/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "infra#6"
+      ]
+    },
+    {
+      "id": "0.2-fix1",
+      "phase": "P0",
+      "title": "Fix RequestValidationError JSON Serialization & Add D-030 Handler/Store Tests",
+      "depends_on": ["0.2"],
+      "folders": [
+        "libs/shared/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/build/phases/P0/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "shared#2b",
+        "shared#4b"
+      ]
+    },
+    {
       "id": "1.1a",
       "phase": "P1",
       "title": "media-storage Schema, Local Volume Adapter & Store/Info/Delete APIs",

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -84,16 +85,31 @@ async def _handle_http_exception(request: Request, exc: Exception) -> JSONRespon
     )
 
 
+def _encode_bytes(value: bytes) -> str:
+    return value.decode("utf-8", errors="replace")
+
+
 async def _handle_validation_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
     trace_id = _resolve_trace_id(request)
+    sanitized_errors = [
+        {k: v for k, v in err.items() if k != "input"} if isinstance(err, dict) else err
+        for err in exc.errors()
+    ]
+    encoded_errors = jsonable_encoder(
+        sanitized_errors,
+        custom_encoder={
+            BaseException: str,
+            bytes: _encode_bytes,
+        },
+    )
     envelope = ApiResponse[None](
         status="Invalid Input",
         data=None,
         error=ErrorDetail(
             code="VALIDATION_ERROR",
             message="Request validation failed",
-            details={"errors": list(exc.errors())},
+            details={"errors": encoded_errors},
         ),
         trace_id=trace_id,
     )
