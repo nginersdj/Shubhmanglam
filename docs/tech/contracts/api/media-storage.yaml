@@ -12,6 +12,7 @@ paths:
     post:
       summary: Store Media via direct multipart upload or external temporary source URL (30s timeout)
       parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
         - name: X-Idempotency-Key
           in: header
           required: true
@@ -26,18 +27,18 @@ paths:
               properties:
                 category: { type: string, description: "Enabled media category (v1 defaults: user_voice_notes, generated_voice_replies, chart_images; runtime-extensible)", example: user_voice_notes }
                 file: { type: string, format: binary }
-                file_type: { type: string }
-                ttl_seconds: { type: integer, nullable: true }
+                file_type: { type: string, description: "Optional MIME type; falls back to Content-Type, then application/octet-stream" }
+                ttl_seconds: { type: integer, minimum: 1, nullable: true }
           application/json:
             schema:
               type: object
               required: [category, source_url]
               properties:
                 category: { type: string, description: "Enabled media category (v1 defaults: user_voice_notes, generated_voice_replies, chart_images; runtime-extensible)", example: user_voice_notes }
-                source_url: { type: string, format: uri }
+                source_url: { type: string, format: uri, description: "HTTPS URL; private/loopback/link-local IPs blocked unless MEDIA_ALLOW_PRIVATE_SOURCE_URLS=true" }
                 source_auth_header: { type: string, nullable: true }
                 file_type: { type: string, nullable: true }
-                ttl_seconds: { type: integer, nullable: true }
+                ttl_seconds: { type: integer, minimum: 1, nullable: true }
       responses:
         "200":
           description: Media stored (med_xxx)
@@ -45,8 +46,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MediaEnvelope"
-        "400": { description: Invalid File / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "400": { description: Invalid File / Limit Exceeded (empty, magic-byte mismatch, disallowed URL/MIME/size), content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "401": { description: Unauthorized }
+        "409": { description: Idempotency key reused with mismatched request_hash (Invalid File / Limit Exceeded), content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "422": { description: Invalid File / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "502": { description: Source Download Failed, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "503": { description: Service Disabled or Storage Unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
@@ -54,6 +56,7 @@ paths:
     post:
       summary: Issue or slide single active internal temporary link (5m base, +3m sliding extension)
       parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
         - name: media_id
           in: path
           required: true
@@ -64,7 +67,8 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/MediaEnvelope"
+                $ref: "#/components/schemas/TempLinkEnvelope"
+        "401": { description: Unauthorized }
         "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "410": { description: Expired / Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "503": { description: Service Disabled or Storage Unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
@@ -72,29 +76,35 @@ paths:
     get:
       summary: Download raw media bytes using active internal temporary link token (never exposed to end users)
       parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
         - name: token
           in: path
           required: true
           schema: { type: string }
       responses:
         "200": { description: Raw file stream }
-        "404": { description: Expired / Deleted or invalid token }
+        "401": { description: Unauthorized }
+        "404": { description: Expired / Deleted or invalid token, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "503": { description: Service Disabled or Storage Unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
   /v1/media/{media_id}:
     get:
       summary: Check Media Info (lightweight metadata lookup without issuing download link)
       parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
         - name: media_id
           in: path
           required: true
           schema: { type: string }
       responses:
         "200": { description: Media metadata, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "401": { description: Unauthorized }
         "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "410": { description: Expired / Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
     delete:
       summary: Delete single Media ID and immediately invalidate active temporary link
       parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
         - name: media_id
           in: path
           required: true
@@ -105,12 +115,15 @@ paths:
           schema: { type: string }
       responses:
         "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "401": { description: Unauthorized }
         "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "409": { description: Idempotency key reused with mismatched request_hash, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "503": { description: Service Disabled or Storage Unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
   /v1/media/batch-delete:
     post:
-      summary: Delete a batch of Media IDs (returns per-ID status)
+      summary: Delete a batch of Media IDs (deduplicates IDs, commits per item, returns per-ID status)
       parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
         - name: X-Idempotency-Key
           in: header
           required: true
@@ -123,24 +136,71 @@ paths:
               type: object
               required: [media_ids]
               properties:
-                media_ids: { type: array, items: { type: string }, minItems: 1 }
+                media_ids: { type: array, items: { type: string }, minItems: 1, maxItems: 100 }
       responses:
         "200": { description: Batch deletion result, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "401": { description: Unauthorized }
+        "409": { description: Idempotency key reused with mismatched request_hash, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "422": { description: Invalid File / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
         "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
   /v1/admin/config:
-    get: { summary: Get storage/TTL/maintenance config, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
-    patch: { summary: Update TTLs, categories, maintenance/write-pause toggles, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+    get:
+      summary: Get storage/TTL/maintenance config
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "401": { description: Unauthorized }
+    patch:
+      summary: Update TTLs, categories, maintenance/write-pause toggles
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminConfigPatchRequest"
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
+        "401": { description: Unauthorized }
+        "422": { description: Validation Error, content: { application/json: { schema: { $ref: "#/components/schemas/MediaEnvelope" } } } }
   /v1/admin/metrics:
-    get: { summary: Total volume, counts per category, active links, cleanup stats, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    get:
+      summary: Total volume, counts per category, active links, cleanup stats, and rolling 24h storage error counter
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AdminMetricsEnvelope" } } } }
+        "401": { description: Unauthorized }
   /healthz:
     get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
   /readyz:
-    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+    get:
+      summary: Readiness
+      security: []
+      responses:
+        "200": { description: Ready }
+        "503": { description: Not Ready }
 components:
   securitySchemes:
     InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
     AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  parameters:
+    CallerServiceHeader:
+      name: X-Caller-Service
+      in: header
+      required: true
+      schema: { type: string }
+    OperatorIdHeader:
+      name: X-Operator-Id
+      in: header
+      required: true
+      schema: { type: string }
   schemas:
     MediaStatus:
       type: string
@@ -158,5 +218,55 @@ components:
         schema_version: { type: string }
         status: { $ref: "#/components/schemas/MediaStatus" }
         data: { type: object, nullable: true }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    TempLinkData:
+      type: object
+      required: [media_id, download_url, expires_at, file_type, size_bytes]
+      properties:
+        media_id: { type: string }
+        download_url: { type: string, format: uri }
+        expires_at: { type: string, format: date-time }
+        file_type: { type: string }
+        size_bytes: { type: integer }
+    TempLinkEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string, example: "1.0" }
+        status: { type: string, enum: [Success] }
+        data: { $ref: "#/components/schemas/TempLinkData" }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    AdminConfigPatchRequest:
+      type: object
+      additionalProperties: true
+      description: Partial map of runtime service_config keys (maintenance_mode, writes_paused, TTLs, categories, thresholds)
+    AdminMetricsEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string, example: "1.0" }
+        status: { type: string, enum: [Success] }
+        data:
+          type: object
+          properties:
+            total_bytes: { type: integer }
+            total_active_files: { type: integer }
+            by_category:
+              type: object
+              additionalProperties:
+                type: object
+                properties:
+                  count: { type: integer }
+                  bytes: { type: integer }
+            active_temp_links: { type: integer }
+            disk_usage:
+              type: object
+              properties:
+                total_bytes: { type: integer }
+                used_bytes: { type: integer }
+                free_bytes: { type: integer }
+                used_pct: { type: number }
+            last_cleanup_run: { type: object, nullable: true }
+            storage_error_count_24h: { type: integer, description: "Process-local in-memory rolling 24h counter" }
         error: { type: object, nullable: true }
         trace_id: { type: string }

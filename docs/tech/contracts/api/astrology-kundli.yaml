@@ -11,6 +11,10 @@ paths:
   /v1/locations/resolve:
     post:
       summary: Resolve Indian birthplace using bundled local gazetteer (zero external API calls)
+      parameters:
+        - $ref: "#/components/parameters/CallerService"
+        - $ref: "#/components/parameters/TraceId"
+        - $ref: "#/components/parameters/TurnId"
       requestBody:
         required: true
         content:
@@ -19,7 +23,7 @@ paths:
               type: object
               required: [query]
               properties:
-                query: { type: string }
+                query: { type: string, minLength: 1 }
                 state_hint: { type: string, nullable: true }
       responses:
         "200":
@@ -27,13 +31,24 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AstrologyEnvelope"
-        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
-        "422": { description: Needs Location / Boundary Review, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
-        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+                allOf:
+                  - $ref: "#/components/schemas/AstrologyEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/LocationResolveData" }
+        "400": { $ref: "#/components/responses/InvalidInput" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422":
+          description: Needs Location / Boundary Review (error.code = state_only | not_found_in_india_gazetteer)
+          content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } }
+        "503": { $ref: "#/components/responses/ServiceDisabled" }
   /v1/kundlis:
     post:
       summary: Get or create immutable birth chart by normalized birth fingerprint (Prokerala primary + pyswisseph backup)
+      parameters:
+        - $ref: "#/components/parameters/CallerService"
+        - $ref: "#/components/parameters/TraceId"
+        - $ref: "#/components/parameters/TurnId"
       requestBody:
         required: true
         content:
@@ -42,8 +57,8 @@ paths:
               type: object
               required: [birth_date, birth_time, time_accuracy, latitude, longitude, timezone]
               properties:
-                birth_date: { type: string, format: date }
-                birth_time: { type: string, example: "14:30:00" }
+                birth_date: { type: string, format: date, description: "Must be >= 1900-01-01 and not in the future (IST)" }
+                birth_time: { type: string, example: "14:30:00", description: "HH:MM or HH:MM:SS (normalized to HH:MM:SS)" }
                 time_accuracy: { type: string, enum: [Exact, Approximate] }
                 latitude: { type: number, minimum: 6.0, maximum: 38.0 }
                 longitude: { type: number, minimum: 68.0, maximum: 98.0 }
@@ -55,15 +70,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AstrologyEnvelope"
-        "400": { description: Invalid Input, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
-        "422": { description: Invalid Input or Needs Location / Boundary Review, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+                allOf:
+                  - $ref: "#/components/schemas/AstrologyEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/KundliData" }
+        "400": { $ref: "#/components/responses/InvalidInput" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422":
+          description: Needs Location / Boundary Review (out_of_india_bounds, unsupported_timezone, or boundary_cusp_strict without persisting)
+          content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } }
         "429": { description: Quota / Budget Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
         "503": { description: Service Disabled or All Providers Failed, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
   /v1/kundlis/{kundli_id}:
     get:
       summary: Retrieve saved birth chart by Kundli ID with zero external API calls
       parameters:
+        - $ref: "#/components/parameters/CallerService"
+        - $ref: "#/components/parameters/TraceId"
+        - $ref: "#/components/parameters/TurnId"
         - name: kundli_id
           in: path
           required: true
@@ -72,19 +97,29 @@ paths:
           in: query
           required: false
           schema: { type: string, format: date }
+          description: "Optional YYYY-MM-DD (default today IST; rejected with 400 if < birth_date)"
       responses:
         "200":
           description: Saved Kundli with active Dasha and Sade Sati / Dhaiya as of reference_date
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AstrologyEnvelope"
-        "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
-        "503": { description: Service Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+                allOf:
+                  - $ref: "#/components/schemas/AstrologyEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/KundliData" }
+        "400": { $ref: "#/components/responses/InvalidInput" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceDisabled" }
   /v1/kundlis/{kundli_id}/transits:
     get:
       summary: Modular transits (daily cache), 30-month Jupiter/Saturn windows, and 48-month marriage windows
       parameters:
+        - $ref: "#/components/parameters/CallerService"
+        - $ref: "#/components/parameters/TraceId"
+        - $ref: "#/components/parameters/TurnId"
         - name: kundli_id
           in: path
           required: true
@@ -93,6 +128,7 @@ paths:
           in: query
           required: false
           schema: { type: string, format: date }
+          description: "Optional YYYY-MM-DD (default today IST; rejected with 400 if < birth_date)"
         - name: include_marriage_windows
           in: query
           required: false
@@ -103,13 +139,22 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AstrologyEnvelope"
-        "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+                allOf:
+                  - $ref: "#/components/schemas/AstrologyEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/TransitsData" }
+        "400": { $ref: "#/components/responses/InvalidInput" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "503": { description: Service Disabled or All Providers Failed, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
   /v1/kundlis/{kundli_id}/chart-image:
     post:
       summary: Generate or retrieve branded 1080x1350 North Indian parchment chart image Media ID
       parameters:
+        - $ref: "#/components/parameters/CallerService"
+        - $ref: "#/components/parameters/TraceId"
+        - $ref: "#/components/parameters/TurnId"
         - name: kundli_id
           in: path
           required: true
@@ -129,23 +174,131 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AstrologyEnvelope"
-        "404": { description: Not Found, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
-        "502": { description: Image Storage Failed, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
-        "503": { description: Service Disabled or Image Storage Failed, content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+                allOf:
+                  - $ref: "#/components/schemas/AstrologyEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/ChartImageData" }
+        "400": { $ref: "#/components/responses/InvalidInput" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502": { description: Image Storage Failed (media-storage error; core chart unaffected), content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } } }
+        "503": { $ref: "#/components/responses/ServiceDisabled" }
   /v1/admin/config:
-    get: { summary: Get astrology config, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
-    patch: { summary: Update provider, quotas, toggles, boundary sensitivity, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+    get:
+      summary: Get astrology runtime config
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorId"
+        - $ref: "#/components/parameters/TraceId"
+      responses:
+        "200":
+          description: Current astrology config
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AstrologyEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AdminConfigData" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    patch:
+      summary: Update provider, quotas, toggles, boundary sensitivity
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorId"
+        - $ref: "#/components/parameters/TraceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminConfigData" }
+      responses:
+        "200":
+          description: Updated astrology config
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AstrologyEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AdminConfigData" }
+        "400": { $ref: "#/components/responses/InvalidInput" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /v1/admin/metrics:
-    get: { summary: Kundli count, cache hit rate, Prokerala calls, fallback rate, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    get:
+      summary: Kundli count, cache hit rate, Prokerala calls, fallback rate
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorId"
+        - $ref: "#/components/parameters/TraceId"
+      responses:
+        "200":
+          description: Operational metrics
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AstrologyEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AdminMetricsData" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /healthz:
     get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
   /readyz:
-    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+    get:
+      summary: Readiness
+      security: []
+      responses:
+        "200": { description: Ready }
+        "503": { description: Database unreachable }
 components:
   securitySchemes:
     InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
     AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  parameters:
+    CallerService:
+      name: X-Caller-Service
+      in: header
+      required: true
+      schema: { type: string }
+    TraceId:
+      name: X-Trace-Id
+      in: header
+      required: false
+      schema: { type: string }
+    TurnId:
+      name: X-Turn-Id
+      in: header
+      required: false
+      schema: { type: string }
+    OperatorId:
+      name: X-Operator-Id
+      in: header
+      required: true
+      schema: { type: string, minLength: 1 }
+  responses:
+    InvalidInput:
+      description: Invalid Input
+      content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } }
+    NotFound:
+      description: Not Found
+      content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } }
+    Unauthorized:
+      description: Missing or invalid API key
+      content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } }
+    Forbidden:
+      description: Forbidden
+      content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } }
+    ServiceDisabled:
+      description: Service Disabled
+      content: { application/json: { schema: { $ref: "#/components/schemas/AstrologyEnvelope" } } }
   schemas:
     AstrologyStatus:
       type: string
@@ -159,11 +312,231 @@ components:
         - Quota / Budget Exceeded
         - Service Disabled
         - All Providers Failed
+    ErrorDetail:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: object, nullable: true }
     AstrologyEnvelope:
       type: object
+      required: [schema_version, status, trace_id]
       properties:
         schema_version: { type: string }
         status: { $ref: "#/components/schemas/AstrologyStatus" }
         data: { type: object, nullable: true }
-        error: { type: object, nullable: true }
+        error: { $ref: "#/components/schemas/ErrorDetail", nullable: true }
         trace_id: { type: string }
+    LocationCandidate:
+      type: object
+      required: [city, district, state, latitude, longitude, timezone]
+      properties:
+        city: { type: string }
+        district: { type: string }
+        state: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+        timezone: { type: string, enum: [Asia/Kolkata] }
+    LocationResolveData:
+      type: object
+      required: [match_type, candidates]
+      properties:
+        match_type: { type: string, enum: [exact, ambiguous] }
+        resolved: { $ref: "#/components/schemas/LocationCandidate", nullable: true }
+        candidates:
+          type: array
+          items: { $ref: "#/components/schemas/LocationCandidate" }
+    PlanetDetail:
+      type: object
+      required: [name, sign, sign_number, degree_in_sign, longitude, house, nakshatra, nakshatra_pada, is_retrograde, is_stationary, is_combust, dignity, aspects_houses]
+      properties:
+        name: { type: string, enum: [Sun, Moon, Mars, Mercury, Jupiter, Venus, Saturn, Rahu, Ketu] }
+        sign: { type: string, enum: [Aries, Taurus, Gemini, Cancer, Leo, Virgo, Libra, Scorpio, Sagittarius, Capricorn, Aquarius, Pisces] }
+        sign_number: { type: integer, minimum: 1, maximum: 12 }
+        degree_in_sign: { type: number, minimum: 0, maximum: 30 }
+        longitude: { type: number, minimum: 0, maximum: 360 }
+        house: { type: integer, minimum: 1, maximum: 12 }
+        nakshatra: { type: string }
+        nakshatra_pada: { type: integer, minimum: 1, maximum: 4 }
+        is_retrograde: { type: boolean }
+        is_stationary: { type: boolean }
+        is_combust: { type: boolean }
+        dignity: { type: string, enum: [Exalted, Debilitated, Own, Neutral] }
+        aspects_houses:
+          type: array
+          items: { type: integer, minimum: 1, maximum: 12 }
+    D1Chart:
+      type: object
+      required: [lagna_sign, lagna_sign_number, lagna_degree, moon_sign, moon_nakshatra, darakaraka, planets]
+      properties:
+        lagna_sign: { type: string }
+        lagna_sign_number: { type: integer, minimum: 1, maximum: 12 }
+        lagna_degree: { type: number }
+        moon_sign: { type: string }
+        moon_nakshatra: { type: string }
+        darakaraka: { type: string }
+        planets:
+          type: array
+          items: { $ref: "#/components/schemas/PlanetDetail" }
+    D9Chart:
+      type: object
+      required: [lagna_sign, lagna_sign_number, seventh_house_sign, lagna_lord, seventh_lord, lagna_vargottama, chandra_vargottama, planets]
+      properties:
+        lagna_sign: { type: string }
+        lagna_sign_number: { type: integer, minimum: 1, maximum: 12 }
+        seventh_house_sign: { type: string }
+        lagna_lord: { type: string }
+        seventh_lord: { type: string }
+        lagna_vargottama: { type: boolean }
+        chandra_vargottama: { type: boolean }
+        planets:
+          type: array
+          items:
+            type: object
+            required: [name, sign, sign_number, house]
+            properties:
+              name: { type: string }
+              sign: { type: string }
+              sign_number: { type: integer, minimum: 1, maximum: 12 }
+              house: { type: integer, minimum: 1, maximum: 12 }
+    DashaPeriod:
+      type: object
+      required: [mahadasha_lord, antardasha_lord, start_date, end_date]
+      properties:
+        mahadasha_lord: { type: string }
+        antardasha_lord: { type: string }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+    DashaData:
+      type: object
+      required: [birth_balance_lord, birth_balance_years, active_mahadasha, active_antardasha, next_antardashas]
+      properties:
+        birth_balance_lord: { type: string }
+        birth_balance_years: { type: number }
+        active_mahadasha:
+          type: object
+          required: [lord, start_date, end_date]
+          properties:
+            lord: { type: string }
+            start_date: { type: string, format: date }
+            end_date: { type: string, format: date }
+        active_antardasha: { $ref: "#/components/schemas/DashaPeriod" }
+        next_antardashas:
+          type: array
+          maxItems: 8
+          items: { $ref: "#/components/schemas/DashaPeriod" }
+    YogaDoshaItem:
+      type: object
+      required: [name, category, present]
+      properties:
+        name: { type: string }
+        category: { type: string, enum: [yoga, dosha] }
+        present: { type: boolean }
+        severity: { type: string, nullable: true }
+        phase: { type: string, nullable: true, description: "e.g. rising | peak | setting for Sade Sati" }
+        cancellation_reasons:
+          type: array
+          items: { type: string }
+    KundliData:
+      type: object
+      required: [kundli_id, cache_hit, approximate_time, boundary_caution, d1, d9, dasha, yogas_and_doshas]
+      properties:
+        kundli_id: { type: string }
+        cache_hit: { type: boolean }
+        approximate_time: { type: boolean }
+        boundary_caution: { type: boolean }
+        chart_image_media_id: { type: string, nullable: true }
+        d1: { $ref: "#/components/schemas/D1Chart" }
+        d9: { $ref: "#/components/schemas/D9Chart" }
+        dasha: { $ref: "#/components/schemas/DashaData" }
+        yogas_and_doshas:
+          type: array
+          items: { $ref: "#/components/schemas/YogaDoshaItem" }
+    TransitPlanet:
+      type: object
+      required: [sign, sign_number, degree_in_sign, is_retrograde, house_from_lagna, house_from_moon]
+      properties:
+        sign: { type: string }
+        sign_number: { type: integer, minimum: 1, maximum: 12 }
+        degree_in_sign: { type: number }
+        is_retrograde: { type: boolean }
+        house_from_lagna: { type: integer, minimum: 1, maximum: 12 }
+        house_from_moon: { type: integer, minimum: 1, maximum: 12 }
+    TransitWindow:
+      type: object
+      required: [planet, sign, sign_number, start_date, end_date, house_from_lagna, house_from_moon]
+      properties:
+        planet: { type: string, enum: [Jupiter, Saturn] }
+        sign: { type: string }
+        sign_number: { type: integer, minimum: 1, maximum: 12 }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        house_from_lagna: { type: integer, minimum: 1, maximum: 12 }
+        house_from_moon: { type: integer, minimum: 1, maximum: 12 }
+    MarriageWindow:
+      type: object
+      required: [start_date, end_date, score, dasha_support, double_transit_factors]
+      properties:
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        score: { type: integer }
+        dasha_support: { type: string }
+        double_transit_factors:
+          type: array
+          items: { type: string }
+    TransitsData:
+      type: object
+      required: [kundli_id, reference_date, current_transits, thirty_month_windows]
+      properties:
+        kundli_id: { type: string }
+        reference_date: { type: string, format: date }
+        current_transits:
+          type: object
+          required: [jupiter, saturn, rahu, ketu]
+          properties:
+            jupiter: { $ref: "#/components/schemas/TransitPlanet" }
+            saturn: { $ref: "#/components/schemas/TransitPlanet" }
+            rahu: { $ref: "#/components/schemas/TransitPlanet" }
+            ketu: { $ref: "#/components/schemas/TransitPlanet" }
+        thirty_month_windows:
+          type: array
+          items: { $ref: "#/components/schemas/TransitWindow" }
+        marriage_windows_48m:
+          type: array
+          nullable: true
+          maxItems: 2
+          items: { $ref: "#/components/schemas/MarriageWindow" }
+    ChartImageData:
+      type: object
+      required: [kundli_id, media_id, reused]
+      properties:
+        kundli_id: { type: string }
+        media_id: { type: string }
+        reused: { type: boolean }
+    AdminConfigData:
+      type: object
+      properties:
+        service_enabled: { type: boolean }
+        primary_provider: { type: string }
+        backup_engine_enabled: { type: boolean }
+        prokerala_timeout_seconds: { type: integer, minimum: 1 }
+        prokerala_daily_limit: { type: integer, minimum: 1 }
+        prokerala_monthly_limit: { type: integer, minimum: 1 }
+        quota_fallback_on_cap: { type: boolean }
+        transits_module_enabled: { type: boolean }
+        marriage_windows_module_enabled: { type: boolean }
+        chart_image_module_enabled: { type: boolean }
+        boundary_review_mode: { type: string, enum: [pass-with-caution, strict] }
+        planet_cusp_degrees: { type: number }
+        ascendant_cusp_degrees: { type: number }
+    AdminMetricsData:
+      type: object
+      properties:
+        total_kundlis: { type: integer }
+        cache_hit_rate: { type: number }
+        prokerala_calls_today: { type: integer }
+        prokerala_calls_month: { type: integer }
+        fallback_count_today: { type: integer }
+        fallback_rate_today: { type: number }
+        provider_error_rate_today: { type: number }
+        daily_transit_cache_date: { type: string, format: date, nullable: true }

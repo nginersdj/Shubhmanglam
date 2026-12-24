@@ -128,12 +128,12 @@ sequenceDiagram
 | Step | Owner | Worst-Case Budget |
 | :--- | :--- | :-: |
 | `Reserve Hold` | `conversation-brain` → `orders-payments` | `3s` |
-| `Get/Create Chart` + `Transits` (Prokerala 15s + backup) | `conversation-brain` → `astrology-kundli` | `20s` |
+| `Get/Create Chart` + `Transits` + `Chart Image` (Prokerala 15s + backup + 2s transits + 5s PNG) | `conversation-brain` → `astrology-kundli` | `27s` |
 | Optional `Scripture / Remedy Enrichment` (soft cap) | `conversation-brain` → `llm` | `50s` |
 | `LLM` Paid Reading + `SAAR` (2 calls × `120s` ceiling) | `conversation-brain` → `llm` | `240s` |
 | **Mandatory parallel** `TTS` across 2–3 self-contained parts (`≤180s`/part + `5s` overhead) | `conversation-brain` → `voice-speech` | `185s` |
 | `Send Message` Part 1 + `Commit Hold` | `conversation-brain` → `gateway` + `orders` | `15s` |
-| **Total worst-case** | **Hold heartbeated every 60s (15m = `900s` hard ceiling)** | **`513s` (≤ `900s` ceiling)** |
+| **Total worst-case** | **Hold heartbeated every 60s (15m = `900s` hard ceiling)** | **`520s` (≤ `900s` ceiling)** |
 
 ---
 
@@ -145,15 +145,16 @@ Every service runs an in-process async `worker/` loop polling its own Postgres t
 | :--- | :--- | :--- | :--- |
 | `messaging-gateway` | Inbound voice `Store Media` fetch + burst settling flush (`run_at`) | `1s` poll | Resumes overdue voice fetches & bursts immediately on restart |
 | `messaging-gateway` | 6-min stuck-voice safety sweep & `callback_outbox` dispatch | `15s` / `2s` poll | Resumes stuck-voice checks & pending Brain callbacks |
-| `messaging-gateway` | Daily dedup (7d) & completed burst (30d) pruning | Daily `03:00 IST` | Idempotent prune |
+| `messaging-gateway` | Daily dedup (7d), completed bursts (30d), `callback_outbox` (30d) & `outbound_messages` (90d) pruning | Daily `03:00 IST` | Idempotent prune |
 | `conversation-brain` | Per-user turn queue dequeue | `1s` poll | Releases stale locks (`locked_until < now()`) and resumes queued turns |
 | `conversation-brain` | `hold_settlement_outbox` (`commit`/`release` retry) | `5s` poll | Guarantees committed/released holds never get lost on transient `orders-payments` outage |
 | `conversation-brain` | `delayed_flow_jobs` (90s post-payment settle / 120s paid probe) | `15s` poll | Resumes pending timers; cancelled if user replied |
 | `conversation-brain` | 30-min self-harm care check-in | `30s` poll | Persisted `run_at`; checks `Check Reachability` before sending |
 | `orders-payments` | 10-min orphan credit hold auto-release | `30s` poll | Releases holds where `last_heartbeat_at < now() - 10m` & enqueues callback |
-| `orders-payments` | 72-hr manual UPI claim expiry | `5m` poll | Expires unverified pending claims |
+| `orders-payments` | 72-hr manual UPI claim expiry + stale `AWAITING_PAYMENT` order expiry (`link_expires_at` / `72h`) | `5m` poll | Expires unverified pending claims & stale unpaid orders |
+| `orders-payments` | Daily `credit_grants` lot expiry sweep (`ExpireCreditLotsUseCase`) | Daily `00:05 IST` | Decrements expired lots & appends `EXPIRY` ledger entries |
 | `orders-payments` | Webhook credit retry & Brain callback outbox | `5s` poll | Exponential backoff until acknowledged (permanent `4xx` → dead-letter + alert) |
 | `media-storage` | Daily TTL media cleanup (30d voice notes/replies) | Daily `02:00 IST` | Deletes expired files from storage adapter & marks records `Expired` |
 | `astrology-kundli` | Daily slow-planet transit cache warm | Daily `00:05 IST` | Refreshes global daily transit row (falls back to `pyswisseph`) |
 | `llm` | Expired `kv_store` 24h cache cleanup | `15m` poll | Deletes expired cache entries |
-| `voice-speech` | Expired `stt_transcript_cache` (30d) cleanup | Daily `02:30 IST` | Deletes expired transcript cache rows |
+| `voice-speech` | Expired `stt_transcript_cache` (30d), `voice_usage_logs` (90d) & `daily_voice_counters` (365d) cleanup | Daily `02:30 IST` | Deletes expired transcript cache & aged usage rows |

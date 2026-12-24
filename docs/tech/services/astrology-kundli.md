@@ -66,9 +66,9 @@ services/astrology-kundli/
 │   ├── env.py
 │   └── versions/
 ├── data/
-│   ├── indian_gazetteer.json          # Bundled Indian cities/districts (city, state, aliases, lat, lon, population)
-│   ├── ephe/                          # Bundled Swiss Ephemeris data files (.se1) for deterministic high precision
-│   └── fonts/                         # Bundled Devanagari & Latin .ttf fonts (e.g. NotoSansDevanagari, NotoSerif)
+│   ├── indian_gazetteer.json          # Bundled Indian cities/districts: [{city, district, state, aliases: [str], latitude, longitude, population}]
+│   ├── ephe/                          # Bundled Swiss Ephemeris data files: sepl_18.se1 (planets) & semo_18.se1 (Moon)
+│   └── fonts/                         # Bundled Noto fonts: NotoSansDevanagari-Regular.ttf, NotoSerif-Regular.ttf, NotoSerif-Bold.ttf
 ├── src/astrology_kundli/
 │   ├── main.py                        # FastAPI app factory, lifespan (loads gazetteer, starts daily transit worker)
 │   ├── bootstrap.py                   # Composition root: wires settings, DB, Prokerala, pyswisseph, Pillow, media client
@@ -165,7 +165,7 @@ services/astrology-kundli/
    ```
 
 3. **`MediaStorageClient` (`ports/clients.py`):**
-   - `async def upload_chart_image(self, image_bytes: bytes, filename: str, idempotency_key: str, trace_id: str) -> str` (returns `med_*` via `POST /v1/media`, `category="chart_images"`, `content_type="image/png"`, passing `X-Idempotency-Key: chart:<kundli_id>:<attempt>`).
+   - `async def upload_chart_image(self, image_bytes: bytes, filename: str, idempotency_key: str, trace_id: str) -> str` (returns `med_*` via `POST /v1/media`, `category="chart_images"`, `content_type="image/png"`, passing `X-Idempotency-Key: chart:<kundli_id>:<version+1>`).
 
 ---
 
@@ -177,7 +177,7 @@ Follows `docs/tech/02-orchestration.md` (`D-013`, `D-014`, `D-015`) and `docs/te
   1. **Birth Collection & Kundli Generation (`flows.md` §2):** Called by `conversation-brain` (`ResolveBirthplace` → `GetOrCreateKundli` → `GenerateChartImage`). `astrology-kundli` calls `Prokerala` (if cache miss) and `media-storage` (on chart-image generation).
   2. **Free & Paid Reading Assembly (`flows.md` §3):** Called by `conversation-brain` during an active credit hold (`GET /v1/kundlis/{knd_id}` + `GET /v1/kundlis/{knd_id}/transits`). Zero external API calls on repeat `Kundli ID` lookup.
 - **Background Flow Owned (`D-015`):**
-  - **Daily Slow-Planet Transit Cache Warm:** In-process `worker/` runs daily at **`00:05 IST`** (and on startup if today's IST row is missing), fetching Jupiter, Saturn, Rahu, and Ketu sidereal positions once globally into `daily_transit_cache` (Prokerala primary → `pyswisseph` fallback + ops alert).
+  - **Daily Slow-Planet Transit Cache Warm:** In-process `worker/` runs daily at **`00:05 IST`** (and on startup if today's IST row is missing; startup warm is **non-fatal** — logs a warning and continues boot if providers fail), fetching Jupiter, Saturn, Rahu, and Ketu sidereal positions once globally into `daily_transit_cache` using fixed Delhi coordinates (`28.6139, 77.2090`) when calling Prokerala (counted against `api_quota_counters`), with automatic `pyswisseph` fallback + ops alert.
 - **State Owned:** `KundliSnapshot` (immutable `knd_*`), `DailyTransitCache` (global per IST date), `ApiQuotaCounter` (daily/monthly Prokerala usage), `ServiceConfig` (runtime settings), and bundled read-only `IndianGazetteer`.
 - **Time Budgets:**
   - `POST /v1/locations/resolve`: **≤ 200 ms** (in-memory local gazetteer).
@@ -203,8 +203,8 @@ Stores immutable deduplicated birth charts (`REQ-ASTRO-007`, `REQ-ASTRO-009`).
 | :--- | :--- | :--- | :--- |
 | `kundli_id` | `VARCHAR(40)` | `PRIMARY KEY` | Prefixed UUIDv7 `knd_019...` (`D-008`) |
 | `birth_fingerprint` | `CHAR(64)` | `UNIQUE NOT NULL` | SHA-256 of canonical `birth_date\|birth_time\|time_accuracy\|lat_4dp\|lon_4dp\|timezone\|ayanamsa` |
-| `birth_date` | `DATE` | `NOT NULL` | YYYY-MM-DD |
-| `birth_time` | `TIME` | `NOT NULL` | HH:MM:SS (local time in `timezone`) |
+| `birth_date` | `DATE` | `NOT NULL CHECK (birth_date >= DATE '1900-01-01')` | YYYY-MM-DD (`>= 1900-01-01`) |
+| `birth_time` | `TIME` | `NOT NULL` | Normalized `HH:MM:SS` (local time in `timezone`; `HH:MM` normalized to `HH:MM:00`) |
 | `time_accuracy` | `VARCHAR(16)` | `NOT NULL CHECK (time_accuracy IN ('Exact','Approximate'))` | `REQ-ASTRO-025` |
 | `latitude` | `NUMERIC(7,4)` | `NOT NULL CHECK (latitude BETWEEN 6.0 AND 38.0)` | India bounds (`REQ-ASTRO-026`) |
 | `longitude` | `NUMERIC(7,4)` | `NOT NULL CHECK (longitude BETWEEN 68.0 AND 98.0)` | India bounds (`REQ-ASTRO-026`) |
@@ -216,6 +216,7 @@ Stores immutable deduplicated birth charts (`REQ-ASTRO-007`, `REQ-ASTRO-009`).
 | `raw_positions_json` | `JSONB` | `NOT NULL` | Canonical sidereal longitudes & speeds (Lagna + 9 grahas) so future D10/D7/Pratyantardasha can be computed without re-fetching |
 | `chart_data_json` | `JSONB` | `NOT NULL` | Precomputed D1, dignities, aspects, combustion, Darakaraka, D9, birth Dasha balance, static Yogas/Doshas (excl. dynamic Sade Sati/Dhaiya) |
 | `chart_image_media_id` | `VARCHAR(40)` | `NULL` | Linked `med_019...` from `media-storage` (`REQ-ASTRO-023`) |
+| `chart_image_version` | `INTEGER` | `NOT NULL DEFAULT 0` | Monotonic render/upload version used for deterministic `X-Idempotency-Key: chart:{kundli_id}:{version+1}` |
 | `chart_image_updated_at` | `TIMESTAMPTZ` | `NULL` | Last image link timestamp |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | UTC |
 
@@ -286,11 +287,11 @@ All endpoints return the uniform `AstrologyEnvelope` (`D-006`, `D-008`):
 
 | Endpoint | Auth | Purpose | Request / Query | Success `data` | Error / Non-Success Statuses & HTTP Codes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `POST /v1/locations/resolve` | Internal | Resolve Indian birthplace via bundled gazetteer (`REQ-ASTRO-005`, `REQ-ASTRO-006`) | Body: `{ "query": str, "state_hint": str \| null }` | `{ "match_type": "exact" \| "ambiguous", "resolved": { "city", "district", "state", "latitude", "longitude", "timezone": "Asia/Kolkata" } \| null, "candidates": [...] }` | `400` `Invalid Input` (blank query); `200`/`422` `Needs Location / Boundary Review` (state-only, non-Indian, or no match); `503` `Service Disabled` |
-| `POST /v1/kundlis` | Internal | Get or create immutable birth chart by fingerprint (`REQ-ASTRO-007`–`018`, `025`–`027`) | Body: `{ "birth_date", "birth_time", "time_accuracy": "Exact"\|"Approximate", "latitude", "longitude", "timezone": "Asia/Kolkata", "ayanamsa": "lahiri" }` | `{ "kundli_id", "cache_hit", "approximate_time", "boundary_caution", "chart_image_media_id", "d1": {...}, "d9": {...}, "dasha": {...}, "yogas_and_doshas": [...] }` | `400`/`422` `Invalid Input` (malformed/future date); `422` `Needs Location / Boundary Review` (out-of-India coords/tz); `429` `Quota / Budget Exceeded` (cap hit & backup disabled); `503` `Service Disabled` or `All Providers Failed` |
-| `GET /v1/kundlis/{kundli_id}` | Internal | Retrieve saved chart with zero external calls (`REQ-ASTRO-008`, `REQ-ASTRO-010`) | Path: `kundli_id`; Query: `reference_date` (optional `YYYY-MM-DD`, default today IST) | Same structured `Core Chart Details` as `POST /v1/kundlis` with active Mahadasha/Antardasha, next 8 Antardashas, and Sade Sati / Shani Dhaiya evaluated as of `reference_date` | `404` `Not Found`; `400` `Invalid Input` (bad `reference_date`); `503` `Service Disabled` |
-| `GET /v1/kundlis/{kundli_id}/transits` | Internal | Modular current transits, 30m Jupiter/Saturn windows, 48m marriage windows (`REQ-ASTRO-019`–`021`) | Path: `kundli_id`; Query: `reference_date` (optional), `include_marriage_windows` (`bool`, default `true`) | `{ "kundli_id", "reference_date", "current_transits": { "jupiter", "saturn", "rahu", "ketu" }, "thirty_month_windows": [...], "marriage_windows_48m": [...] }` | `404` `Not Found`; `200` `Partial Result` (e.g. marriage windows paused or partially computed); `503` `Service Disabled` or `All Providers Failed` |
-| `POST /v1/kundlis/{kundli_id}/chart-image` | Internal | Render or reuse `1080×1350` parchment PNG `Media ID` (`REQ-ASTRO-022`–`024`) | Path: `kundli_id`; Body (optional): `{ "display_birth_label": str \| null, "force_regenerate": bool }` | `{ "kundli_id", "media_id", "reused": bool }` | `404` `Not Found`; `502`/`503` `Image Storage Failed` (media-storage error; core chart unaffected); `503` `Service Disabled` |
+| `POST /v1/locations/resolve` | Internal | Resolve Indian birthplace via bundled gazetteer (`REQ-ASTRO-005`, `REQ-ASTRO-006`) | Body: `{ "query": str, "state_hint": str \| null }` | `{ "match_type": "exact" \| "ambiguous", "resolved": { "city", "district", "state", "latitude", "longitude", "timezone": "Asia/Kolkata" } \| null, "candidates": [...] }` | `400` `Invalid Input` (blank query); `422` `Needs Location / Boundary Review` (`error.code`: `state_only` \| `not_found_in_india_gazetteer`); `503` `Service Disabled` |
+| `POST /v1/kundlis` | Internal | Get or create immutable birth chart by fingerprint (`REQ-ASTRO-007`–`018`, `025`–`027`) | Body: `{ "birth_date", "birth_time", "time_accuracy": "Exact"\|"Approximate", "latitude", "longitude", "timezone": "Asia/Kolkata", "ayanamsa": "lahiri" }` | Typed `KundliData` (`kundli_id`, `cache_hit`, `approximate_time`, `boundary_caution`, `chart_image_media_id`, `d1`, `d9`, `dasha`, `yogas_and_doshas`) | `400` `Invalid Input` (malformed/future/`<1900-01-01` date); `422` `Needs Location / Boundary Review` (out-of-India coords/tz, or cusp under `strict` mode); `429` `Quota / Budget Exceeded`; `503` `Service Disabled` or `All Providers Failed` |
+| `GET /v1/kundlis/{kundli_id}` | Internal | Retrieve saved chart with zero external calls (`REQ-ASTRO-008`, `REQ-ASTRO-010`) | Path: `kundli_id`; Query: `reference_date` (optional `YYYY-MM-DD`, default today IST) | Same typed `KundliData` as `POST /v1/kundlis` with active Mahadasha/Antardasha, next 8 Antardashas, and Sade Sati / Shani Dhaiya evaluated as of `reference_date` | `400` `Invalid Input` (bad `reference_date` or `reference_date < birth_date`); `404` `Not Found`; `503` `Service Disabled` |
+| `GET /v1/kundlis/{kundli_id}/transits` | Internal | Modular current transits, 30m Jupiter/Saturn windows, 48m marriage windows (`REQ-ASTRO-019`–`021`) | Path: `kundli_id`; Query: `reference_date` (optional), `include_marriage_windows` (`bool`, default `true`) | Typed `TransitsData` (`kundli_id`, `reference_date`, `current_transits`, `thirty_month_windows`, `marriage_windows_48m`) | `400` `Invalid Input` (bad `reference_date` or `reference_date < birth_date`); `404` `Not Found`; `200` `Partial Result` (marriage windows paused); `503` `Service Disabled` or `All Providers Failed` |
+| `POST /v1/kundlis/{kundli_id}/chart-image` | Internal | Render or reuse `1080×1350` parchment PNG `Media ID` (`REQ-ASTRO-022`–`024`) | Path: `kundli_id`; Body (optional): `{ "display_birth_label": str \| null, "force_regenerate": bool }` | `{ "kundli_id", "media_id", "reused": bool }` | `404` `Not Found`; `502` `Image Storage Failed` (media-storage error; core chart unaffected); `503` `Service Disabled` |
 | `GET /v1/admin/config` | Admin | Read current runtime config (`REQ-ASTRO-029`) | — | Map of all runtime config keys & values | `401`/`403` Auth error |
 | `PATCH /v1/admin/config` | Admin | Update provider, quotas, timeout, toggles, boundary mode, global pause | Partial JSON map of allowed keys | Updated config map (immediately invalidates 30s cache) | `400` `Invalid Input`; `401`/`403` Auth error |
 | `GET /v1/admin/metrics` | Admin | Operational metrics (`REQ-ASTRO-029`) | — | `{ "total_kundlis", "cache_hit_rate", "prokerala_calls_today", "prokerala_calls_month", "fallback_count_today", "fallback_rate_today", "provider_error_rate_today", "daily_transit_cache_date" }` | `401`/`403` Auth error |
@@ -303,21 +304,22 @@ All endpoints return the uniform `AstrologyEnvelope` (`D-006`, `D-008`):
 ### Operation 1: `Resolve Indian Birthplace` (`POST /v1/locations/resolve`)
 1. Check `service_enabled` in `RuntimeConfigStore` → if false, raise `ServiceDisabledError`.
 2. Normalize `query` (strip whitespace, lowercase, remove punctuation, expand common Indian spelling aliases e.g. `bombay→mumbai`, `banaras/benaras→varanasi`, `bangalore→bengaluru`, `calcutta→kolkata`, `poona→pune`).
-3. If normalized `query` matches an Indian state/UT name only (e.g., `"Rajasthan"`, `"UP"`, `"Maharashtra"`) without a city/district, return `Needs Location / Boundary Review` (`reason: "state_only"`).
+3. If normalized `query` matches an Indian state/UT name only (e.g., `"Rajasthan"`, `"UP"`, `"Maharashtra"`) without a city/district, return HTTP **`422`** with `status="Needs Location / Boundary Review"` and `error.code="state_only"`.
 4. Search in-memory `IndianGazetteer`:
    - Filter by `state_hint` if provided.
    - Exact city/alias match → if 1 unique city, return `Success` (`match_type: "exact"`, `resolved: {...}`, `timezone: "Asia/Kolkata"`).
    - If multiple cities share the name (e.g., `Aurangabad` in Maharashtra vs Bihar), rank by population/district status and return `Success` (`match_type: "ambiguous"`, `candidates: [...]` up to 5).
    - If no exact match, run bounded fuzzy match (Levenshtein/token similarity ≥ 0.82); if matches found, return `Success` (`match_type: "ambiguous"`, `candidates: [...]`).
-   - Otherwise (non-Indian or unknown place), return `Needs Location / Boundary Review` (`reason: "not_found_in_india_gazetteer"`).
+   - Otherwise (non-Indian or unknown place), return HTTP **`422`** with `status="Needs Location / Boundary Review"` and `error.code="not_found_in_india_gazetteer"`.
 5. **Transaction / I/O:** Zero DB writes, zero external API calls (`REQ-ASTRO-005`).
 
 ### Operation 2: `Get or Create Birth Chart` (`POST /v1/kundlis`)
 1. Check `service_enabled` → else `ServiceDisabledError`.
-2. **Validate inputs (`domain/validation.py`):**
-   - Reject malformed date/time or `birth_datetime_ist > now_ist` → `Invalid Input` (`REQ-ASTRO-026`).
-   - Reject `timezone != "Asia/Kolkata"`, `latitude` outside `[6.0, 38.0]`, or `longitude` outside `[68.0, 98.0]` → `Needs Location / Boundary Review` (`REQ-ASTRO-026`).
-   - Reject unsupported `ayanamsa != "lahiri"` → `Invalid Input`.
+2. **Validate & normalize inputs (`domain/validation.py`):**
+   - Normalize `birth_time` (`HH:MM` → `HH:MM:00`) to canonical `HH:MM:SS` before fingerprinting and validation.
+   - Reject malformed date/time, `birth_date < 1900-01-01`, or `birth_datetime_ist > now_ist` → `400 Invalid Input` (`REQ-ASTRO-026`).
+   - Reject `timezone != "Asia/Kolkata"` (`error.code="unsupported_timezone"`), `latitude` outside `[6.0, 38.0]`, or `longitude` outside `[68.0, 98.0]` (`error.code="out_of_india_bounds"`) → HTTP **`422`** `Needs Location / Boundary Review` (`REQ-ASTRO-026`).
+   - Reject unsupported `ayanamsa != "lahiri"` → `400 Invalid Input`.
 3. **Fingerprint & Deduplication (`REQ-ASTRO-007`, `REQ-ASTRO-008`):**
    - Compute `birth_fingerprint = sha256(f"{birth_date}|{birth_time}|{time_accuracy}|{latitude:.4f}|{longitude:.4f}|{timezone}|{ayanamsa}")`.
    - Query `kundli_snapshots` by `birth_fingerprint`.
@@ -329,13 +331,15 @@ All endpoints return the uniform `AstrologyEnvelope` (`D-006`, `D-008`):
    - If primary provider (`prokerala`) is enabled and under quota:
      - Call `ProkeralaEngine.calculate_planetary_positions(birth_utc, lat, lon, "lahiri")` with configured timeout (default `15s`).
      - Increment `prokerala.call_count`.
-   - If Prokerala fails, times out, is disabled, or quota is exceeded:
-     - If `backup_engine_enabled` is `false` and failure was quota exhaustion → raise `QuotaExceededError` (`Quota / Budget Exceeded`, HTTP `429`).
+   - If Prokerala quota is exceeded:
+     - If `quota_fallback_on_cap` is `false` **OR** `backup_engine_enabled` is `false` → raise `QuotaExceededError` (`Quota / Budget Exceeded`, HTTP `429`) (`D-024`, even when `backup_engine_enabled=true`).
+     - Otherwise (`quota_fallback_on_cap=true` and `backup_engine_enabled=true`), fall back to `SwissEphEngine.calculate_planetary_positions(...)`, increment `fallback_count`, and emit `ops.alert.emitted` (`warning`, category `astrology_provider_fallback`).
+   - If Prokerala fails, times out, or is disabled (non-quota):
      - If `backup_engine_enabled` is `false` → raise `AllProvidersFailedError` (`All Providers Failed`, HTTP `503`).
      - Otherwise, call `SwissEphEngine.calculate_planetary_positions(birth_utc, lat, lon, "lahiri")`, increment `fallback_count`, and emit `ops.alert.emitted` (`warning`, category `astrology_provider_fallback`) (`REQ-ASTRO-014`).
      - If backup also fails → emit `critical` ops alert and raise `AllProvidersFailedError`.
 5. **Pure Vedic Rules Assembly (`domain/`):**
-   - **Boundary Caution (`REQ-ASTRO-027`):** Flag `boundary_caution = true` if any planet is within `0.025°` of a 30° sign cusp, Lagna is within `0.1°` of a sign cusp, or any classical planet (Mars–Saturn) has `abs(daily_speed) < 0.001°/day` (stationary). Under default `boundary_review_mode = "pass-with-caution"`, do **not** block; return `Success` with internal `boundary_caution: true`.
+   - **Boundary Caution (`REQ-ASTRO-027`):** Flag `boundary_caution = true` if any planet is within `0.025°` of a 30° sign cusp, Lagna is within `0.1°` of a sign cusp, or any classical planet (Mars–Saturn) has `abs(daily_speed) < 0.001°/day` (stationary). Under default `boundary_review_mode = "pass-with-caution"`, do **not** block; persist and return `Success` with internal `boundary_caution: true`. Under `boundary_review_mode = "strict"`, when `boundary_caution == true`, return HTTP **`422`** (`Needs Location / Boundary Review`, `error.code="boundary_cusp_strict"`) **without persisting** a `kundli_snapshots` row.
    - **D1 (`REQ-ASTRO-015`):** Whole-sign house (`((planet_sign - lagna_sign) % 12) + 1`), Nakshatra (`floor(lon / (13 + 1/3))`, 27 lunar mansions), retrograde (`speed < 0`; Rahu/Ketu always `true`; Sun/Moon always `false`), stationary (`abs(speed) < 0.001`), classical dignities (Exalted/Debilitated/Own for 7 classical planets), Vedic aspects (Sun/Moon/Mercury/Venus: 7th; Mars: 4,7,8; Jupiter/Rahu/Ketu: 5,7,9; Saturn: 3,7,10), combustion (Moon ≤12°, Mars ≤17°, Mercury ≤14°, Jupiter ≤11°, Venus ≤10°, Saturn ≤15°), Darakaraka (lowest degree within sign among Sun–Saturn).
    - **Navamsa D9 (`REQ-ASTRO-016`):** Divide each 30° sign into 9 padas of `3°20′` using classical Parashara element start signs (Fire→Aries, Earth→Capricorn, Air→Libra, Water→Cancer) for Lagna, 7th house, lords, and 9 grahas; compute `Chandra Vargottama` and `Lagna Vargottama`.
    - **Vimshottari Dasha (`REQ-ASTRO-017`):** From natal Moon longitude within its Nakshatra, compute birth balance using standard 120-year sequence (`Ketu 7, Venus 20, Sun 6, Moon 10, Mars 7, Rahu 18, Jupiter 16, Saturn 19, Mercury 17`) and `365.2425` days/year; compute active Mahadasha/Antardasha and next 8 Antardashas for today IST.
@@ -346,7 +350,7 @@ All endpoints return the uniform `AstrologyEnvelope` (`D-006`, `D-008`):
 ### Operation 3: `Retrieve Chart by Kundli ID` (`GET /v1/kundlis/{kundli_id}`)
 1. Check `service_enabled`.
 2. Load `KundliSnapshot` by `kundli_id` → if missing, raise `KundliNotFoundError` (`Not Found`, HTTP `404`).
-3. Determine `ref_date = reference_date or today_ist`.
+3. Determine `ref_date = reference_date or today_ist`. If `ref_date < kundli.birth_date`, raise `400 Invalid Input`.
 4. Recompute active Mahadasha/Antardasha + next 8 Antardashas from stored natal Moon longitude as of `ref_date` (pure math, zero external calls).
 5. Compute Sade Sati & Shani Dhaiya as of `ref_date`:
    - If `ref_date == today_ist`, read Saturn sign from `daily_transit_cache` (or compute via local `SwissEphEngine` if cache unpopulated).
@@ -355,9 +359,9 @@ All endpoints return the uniform `AstrologyEnvelope` (`D-006`, `D-008`):
 
 ### Operation 4: `Get Transits & Timing Windows` (`GET /v1/kundlis/{kundli_id}/transits`)
 1. Check `service_enabled` and `transits_module_enabled` → if disabled, `Service Disabled`.
-2. Load `KundliSnapshot` by `kundli_id` → else `Not Found`.
+2. Load `KundliSnapshot` by `kundli_id` → else `Not Found`. Determine `ref_date = reference_date or today_ist`; if `ref_date < kundli.birth_date`, raise `400 Invalid Input`.
 3. **Current Slow-Planet Transits (`REQ-ASTRO-019`):**
-   - For `today_ist`, read `daily_transit_cache`. If missing, invoke `RefreshDailyTransitsUseCase` (Prokerala → `pyswisseph` fallback) and persist globally.
+   - For `today_ist`, read `daily_transit_cache`. If missing, invoke `RefreshDailyTransitsUseCase` (Prokerala at fixed Delhi coordinates `28.6139, 77.2090`, counted in `api_quota_counters` → `pyswisseph` fallback) and persist globally.
    - For non-today `reference_date`, compute Jupiter/Saturn/Rahu/Ketu via local `SwissEphEngine`.
    - Compute whole-sign house from both natal Lagna and natal Moon.
 4. **30-Month Jupiter & Saturn Windows (`REQ-ASTRO-020`):**
@@ -365,13 +369,14 @@ All endpoints return the uniform `AstrologyEnvelope` (`D-006`, `D-008`):
 5. **48-Month Marriage Timing Windows (`REQ-ASTRO-021`):**
    - If `include_marriage_windows=true` and `marriage_windows_module_enabled=true`:
      - Identify marriage significators: 7th lord, Venus, 7th-house occupants, D9 Lagna lord, D9 7th lord, Darakaraka.
-     - Scan `[ref_date, ref_date + 48 months]` in 15-day increments for **double transit** (both Jupiter and Saturn simultaneously influencing the 7th house, 7th lord's sign, or Venus's sign by placement or classical Vedic aspect) aligned with active marriage-significator Mahadasha or Antardasha.
-     - Merge contiguous qualifying intervals into 6–9 month windows, score by double-transit + Dasha overlap, and return the **top 2 windows**.
+     - Scan `[ref_date, ref_date + 48 months]` in 15-day increments. Score each tick deterministically: `+3` when **double transit** holds (both Jupiter and Saturn simultaneously influencing the 7th house, 7th lord's sign, or Venus's sign by placement or classical Vedic aspect), `+2` if active Mahadasha lord is a marriage significator, `+2` if active Antardasha lord is a marriage significator. A tick qualifies only when double transit holds (`+3`) AND at least one of Mahadasha/Antardasha is a marriage significator (`tick_score >= 5`).
+     - Merge contiguous qualifying intervals (bridging gaps `<= 30 days`) into candidate windows. Discard intervals `< 6 months` (`< 180 days`). For any interval `> 9 months` (`> 270 days`), slide a `270-day` window across it and keep the highest-scoring `270-day` sub-window.
+     - Rank candidate windows by total window score descending (tie-break by earliest `start_date`) and return the **top 2 windows**. If no qualifying windows exist, return `marriage_windows_48m: []` with `status: "Success"`.
    - If `marriage_windows_module_enabled=false` while requested, return `Partial Result` with `marriage_windows_48m: null`.
 
 ### Operation 5: `Generate or Retrieve Chart Image` (`POST /v1/kundlis/{kundli_id}/chart-image`)
 1. Check `service_enabled` and `chart_image_module_enabled` → else `Service Disabled`.
-2. Load `KundliSnapshot` by `kundli_id` → else `Not Found`.
+2. Inside `SqlAlchemyUnitOfWork`, lock `kundli_snapshots` row (`SELECT ... FOR UPDATE`) by `kundli_id` → else `Not Found` (prevents concurrent duplicate renders/uploads).
 3. If `kundli.chart_image_media_id` is present and `force_regenerate == false`:
    - Return `Success` (`media_id`, `reused: true`) immediately — zero rendering, zero `media-storage` call (`REQ-ASTRO-023`).
 4. **Internal `Pillow` Rendering (`REQ-ASTRO-022`, `D-005`):**
@@ -381,9 +386,9 @@ All endpoints return the uniform `AstrologyEnvelope` (`D-006`, `D-008`):
    - Bottom footer (crimson red ink, centered): formatted birth date + 12-hour birth time with natural time-of-day label (`Morning` 04:00–11:59, `Afternoon` 12:00–15:59, `Evening` 16:00–19:59, `Night` 20:00–03:59), or `display_birth_label` if supplied (never persisted).
    - Conditional caution stamp (crimson red ink directly beneath footer): rendered **only** when `time_accuracy == "Approximate"`.
 5. **Upload to `media-storage` (`REQ-ASTRO-023`, `REQ-ASTRO-024`):**
-   - Call `MediaStorageClient.upload_chart_image(png_bytes, f"{kundli_id}.png", idempotency_key=f"chart:{kundli_id}:{attempt}", trace_id=trace_id)` (`category="chart_images"`, No Expiry).
-   - On success: update `kundli_snapshots.chart_image_media_id` and `chart_image_updated_at` in `UnitOfWork`, return `Success` (`media_id`, `reused: false`).
-   - On failure (`Invalid File / Limit Exceeded`, `Service Disabled`, `Storage Unavailable`, timeout): emit `ops.alert.emitted` (`error`, category `chart_image_storage_failed`) and return `Image Storage Failed` without modifying `kundli_snapshots`.
+   - Compute `next_version = kundli.chart_image_version + 1` and call `MediaStorageClient.upload_chart_image(png_bytes, f"{kundli_id}.png", idempotency_key=f"chart:{kundli_id}:{next_version}", trace_id=trace_id)` (`category="chart_images"`, No Expiry).
+   - On success: update `kundli_snapshots.chart_image_media_id`, `chart_image_version = next_version`, and `chart_image_updated_at` in `UnitOfWork`, return `Success` (`media_id`, `reused: false`).
+   - On failure (`Invalid File / Limit Exceeded`, `Service Disabled`, `Storage Unavailable`, timeout): emit `ops.alert.emitted` (`error`, category `chart_image_storage_failed`) and return HTTP **`502`** (`Image Storage Failed`) without modifying `kundli_snapshots`.
 
 ---
 
@@ -471,9 +476,9 @@ Per `docs/tech/contracts/events.md`:
 | `PROKERALA_CLIENT_ID` | If `real` | `""` | Prokerala OAuth2 client ID |
 | `PROKERALA_CLIENT_SECRET` | If `real` | `""` | Prokerala OAuth2 client secret |
 | `PROKERALA_BASE_URL` | No | `https://api.prokerala.com` | Prokerala API base URL |
-| `SWISSEPH_EPHE_PATH` | No | `/app/data/ephe` | Path to bundled Swiss Ephemeris `.se1` files |
-| `GAZETTEER_PATH` | No | `/app/data/indian_gazetteer.json` | Path to bundled Indian cities/districts JSON |
-| `FONTS_DIR` | No | `/app/data/fonts` | Path to bundled Devanagari/Latin `.ttf` fonts |
+| `SWISSEPH_EPHE_PATH` | No | `/app/data/ephe` | Path to bundled Swiss Ephemeris `.se1` files (`sepl_18.se1`, `semo_18.se1`) |
+| `GAZETTEER_PATH` | No | `/app/data/indian_gazetteer.json` | Path to bundled Indian cities/districts JSON (`[{city, district, state, aliases, latitude, longitude, population}]`) |
+| `FONTS_DIR` | No | `/app/data/fonts` | Path to bundled Noto fonts (`NotoSansDevanagari-Regular.ttf`, `NotoSerif-Regular.ttf`, `NotoSerif-Bold.ttf`) |
 | `ALERT_WEBHOOK_URL` | No | `""` | Optional webhook sink URL (disabled when empty, `D-009`) |
 | `LOG_LEVEL` | No | `INFO` | `structlog` level |
 

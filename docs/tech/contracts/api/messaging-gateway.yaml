@@ -38,6 +38,7 @@ paths:
     post:
       summary: Send outbound message (text, voice Media ID, image Media ID, interactive)
       parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
         - name: X-Idempotency-Key
           in: header
           required: true
@@ -52,13 +53,26 @@ paths:
               properties:
                 turn_id: { type: string, nullable: true }
                 channel: { type: string, enum: [whatsapp] }
-                channel_user_id: { type: string }
+                channel_user_id: { type: string, description: "Normalized digits-only E.164 without '+' for WhatsApp" }
                 message_type: { type: string, enum: [text, voice, image, interactive] }
                 text: { type: string, nullable: true }
                 media_id: { type: string, nullable: true }
                 fallback_text: { type: string, nullable: true }
                 caption: { type: string, nullable: true }
-                interactive: { type: object, nullable: true }
+                interactive:
+                  oneOf:
+                    - $ref: "#/components/schemas/InteractiveButtonsPayload"
+                    - $ref: "#/components/schemas/InteractiveListPayload"
+                    - $ref: "#/components/schemas/InteractiveCtaUrlPayload"
+                    - $ref: "#/components/schemas/InteractiveFlowFormPayload"
+                  discriminator:
+                    propertyName: subtype
+                    mapping:
+                      buttons: "#/components/schemas/InteractiveButtonsPayload"
+                      list: "#/components/schemas/InteractiveListPayload"
+                      cta_url: "#/components/schemas/InteractiveCtaUrlPayload"
+                      flow_form: "#/components/schemas/InteractiveFlowFormPayload"
+                  nullable: true
       responses:
         "200":
           description: Domain outcome (Accepted, Window Closed, Failed, Uncertain)
@@ -66,13 +80,41 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SendMessageEnvelope"
-        "400": { description: Invalid Input (e.g. text > 4096 chars or caption > 1024 chars) }
-        "401": { description: Unauthorized }
-        "422": { description: Validation Error }
-        "503": { description: Service Unavailable }
+        "400":
+          description: Invalid Input (domain limit violation, e.g. text > 4096 chars or caption > 1024 chars)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Concurrent duplicate request with same X-Idempotency-Key is still Pending
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Schema Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/activity/typing:
     post:
       summary: Mark latest inbound message read and trigger typing indicator
+      parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
       requestBody:
         required: true
         content:
@@ -84,15 +126,33 @@ paths:
                 channel: { type: string, enum: [whatsapp] }
                 channel_user_id: { type: string }
       responses:
-        "200": { description: Success }
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TypingEnvelope"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Schema Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/users/{channel}/{channel_user_id}/reachability:
     get:
-      summary: Check if user is inside the 24-hour messaging window
+      summary: Check if user is reachable (Blocked -> Disallowed -> Window Closed -> Window Open)
       parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
         - name: channel
           in: path
           required: true
-          schema: { type: string }
+          schema: { type: string, enum: [whatsapp] }
         - name: channel_user_id
           in: path
           required: true
@@ -115,40 +175,276 @@ paths:
                       window_expires_at: { type: string, format: date-time, nullable: true }
                   error: { type: object, nullable: true }
                   trace_id: { type: string }
-        "401": { description: Unauthorized }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/admin/config:
     get:
       summary: Read gateway runtime configuration
       security: [{ AdminApiKey: [] }]
-      responses: { "200": { description: Config returned } }
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+      responses:
+        "200":
+          description: Config returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminEnvelope"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
     patch:
       summary: Update gateway runtime configuration (access mode, pause, burst, notices)
       security: [{ AdminApiKey: [] }]
-      responses: { "200": { description: Config updated } }
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminConfigPatchRequest"
+      responses:
+        "200":
+          description: Config updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminEnvelope"
+        "400":
+          description: Invalid Input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Schema Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/admin/blocklist:
     post:
-      summary: Add/remove user on uniform blocklist
+      summary: Add/remove user on uniform blocklist (normalizes WhatsApp ID to digits-only E.164 without '+')
       security: [{ AdminApiKey: [] }]
-      responses: { "200": { description: Updated } }
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminBlocklistRequest"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminEnvelope"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Schema Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/admin/allowlist:
     post:
-      summary: Add/remove user on allowlist / testers
+      summary: Add/remove user on allowlist / testers (normalizes WhatsApp ID to digits-only E.164 without '+')
       security: [{ AdminApiKey: [] }]
-      responses: { "200": { description: Updated } }
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminAllowlistRequest"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminEnvelope"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Schema Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/admin/metrics:
     get:
-      summary: Gateway operational metrics
+      summary: Gateway operational metrics (process-local counters + DB outbox gauges)
       security: [{ AdminApiKey: [] }]
-      responses: { "200": { description: Metrics } }
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+      responses:
+        "200":
+          description: Metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminMetricsEnvelope"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /healthz:
     get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
   /readyz:
-    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+    get:
+      summary: Readiness
+      security: []
+      responses:
+        "200": { description: Ready }
+        "503": { description: Not Ready }
 components:
   securitySchemes:
     InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
     AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  parameters:
+    CallerServiceHeader:
+      name: X-Caller-Service
+      in: header
+      required: true
+      schema: { type: string }
+    OperatorIdHeader:
+      name: X-Operator-Id
+      in: header
+      required: true
+      schema: { type: string }
   schemas:
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: object, nullable: true }
+    ErrorEnvelope:
+      type: object
+      required: [schema_version, status, error, trace_id]
+      properties:
+        schema_version: { type: string, example: "1.0" }
+        status: { type: string, enum: [Invalid Input, Unauthorized, Conflict, Validation Error, Service Unavailable] }
+        data: { type: object, nullable: true }
+        error: { $ref: "#/components/schemas/ErrorDetail" }
+        trace_id: { type: string }
+    InteractiveButtonItem:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string, minLength: 1 }
+        title: { type: string, minLength: 1 }
+    InteractiveButtonsPayload:
+      type: object
+      required: [subtype, body_text, buttons]
+      properties:
+        subtype: { type: string, const: buttons }
+        body_text: { type: string, minLength: 1 }
+        header_text: { type: string, nullable: true }
+        footer_text: { type: string, nullable: true }
+        buttons:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items: { $ref: "#/components/schemas/InteractiveButtonItem" }
+    InteractiveListItem:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string, minLength: 1 }
+        title: { type: string, minLength: 1 }
+        description: { type: string, nullable: true }
+    InteractiveListPayload:
+      type: object
+      required: [subtype, body_text, list_button_text, list_items]
+      properties:
+        subtype: { type: string, const: list }
+        body_text: { type: string, minLength: 1 }
+        header_text: { type: string, nullable: true }
+        footer_text: { type: string, nullable: true }
+        list_button_text: { type: string, minLength: 1 }
+        list_items:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { $ref: "#/components/schemas/InteractiveListItem" }
+    InteractiveCtaUrlPayload:
+      type: object
+      required: [subtype, body_text, cta_display_text, cta_url]
+      properties:
+        subtype: { type: string, const: cta_url }
+        body_text: { type: string, minLength: 1 }
+        header_text: { type: string, nullable: true }
+        footer_text: { type: string, nullable: true }
+        cta_display_text: { type: string, minLength: 1 }
+        cta_url: { type: string, format: uri }
+    InteractiveFlowFormPayload:
+      type: object
+      required: [subtype, body_text, flow_id, flow_cta]
+      properties:
+        subtype: { type: string, const: flow_form }
+        body_text: { type: string, minLength: 1 }
+        header_text: { type: string, nullable: true }
+        footer_text: { type: string, nullable: true }
+        flow_id: { type: string, minLength: 1 }
+        flow_cta: { type: string, minLength: 1 }
+        flow_token: { type: string, nullable: true }
+        flow_screen: { type: string, nullable: true }
+        flow_data: { type: object, additionalProperties: true, nullable: true }
+    InboundInteractiveReply:
+      oneOf:
+        - type: object
+          required: [type, id, title]
+          properties:
+            type: { type: string, const: button_reply }
+            id: { type: string }
+            title: { type: string }
+        - type: object
+          required: [type, id, title]
+          properties:
+            type: { type: string, const: list_reply }
+            id: { type: string }
+            title: { type: string }
+            description: { type: string, nullable: true }
+        - type: object
+          required: [type, response_json]
+          properties:
+            type: { type: string, const: flow_reply }
+            name: { type: string, nullable: true }
+            body: { type: string, nullable: true }
+            response_json: { type: object, additionalProperties: true }
+      discriminator:
+        propertyName: type
     SendMessageEnvelope:
       type: object
       properties:
@@ -160,5 +456,66 @@ components:
           properties:
             message_id: { type: string, nullable: true }
             used_text_fallback: { type: boolean }
+        error: { $ref: "#/components/schemas/ErrorDetail", nullable: true }
+        trace_id: { type: string }
+    TypingEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string, example: "1.0" }
+        status: { type: string, enum: [Success] }
+        data:
+          type: object
+          properties:
+            sent: { type: boolean }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    AdminConfigPatchRequest:
+      type: object
+      additionalProperties: true
+      description: Partial map of runtime service_config keys to update
+    AdminBlocklistRequest:
+      type: object
+      required: [action, channel_user_id]
+      properties:
+        action: { type: string, enum: [add, remove] }
+        channel_user_id: { type: string, minLength: 1 }
+        reason: { type: string, nullable: true }
+    AdminAllowlistRequest:
+      type: object
+      required: [action, channel_user_id]
+      properties:
+        action: { type: string, enum: [add, remove] }
+        channel_user_id: { type: string, minLength: 1 }
+        is_tester: { type: boolean, default: false }
+        note: { type: string, nullable: true }
+    AdminEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string, example: "1.0" }
+        status: { type: string, enum: [Success] }
+        data: { type: object, additionalProperties: true }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    AdminMetricsEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string, example: "1.0" }
+        status: { type: string, enum: [Success] }
+        data:
+          type: object
+          properties:
+            inbound_received: { type: integer }
+            inbound_deduped: { type: integer }
+            inbound_blocked: { type: integer }
+            inbound_paused: { type: integer }
+            bursts_flushed: { type: integer }
+            stt_succeeded: { type: integer }
+            stt_failed: { type: integer }
+            outbound_accepted: { type: integer }
+            outbound_window_closed: { type: integer }
+            outbound_failed: { type: integer }
+            outbound_uncertain: { type: integer }
+            outbox_pending: { type: integer }
+            outbox_dead_letter: { type: integer }
         error: { type: object, nullable: true }
         trace_id: { type: string }

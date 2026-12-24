@@ -36,7 +36,7 @@
 ### 1B. `llm` (`:8003`, `db_llm`)
 - [ ] **Task 1.3 — `llm` Core, Fernet Keys, Budgets, Circuit Breaker & Providers**
   - **Read:** `docs/tech/services/llm.md`, `docs/tech/contracts/api/llm.yaml`, `docs/tech/contracts/ownership.md`
-  - **Deliverables:** Alembic migrations (`llm_provider_keys`, `llm_task_profiles`, `llm_budget_policies`, `llm_budget_counters`, `llm_usage_logs`, `kv_store`, `service_config`), Fernet cipher, Postgres `KeyValueStore` 24h cache & circuit breaker (3 failures → 60s), all 5 provider adapters (`anthropic`, `openai`, `gemini`, `groq`, `cerebras`) + `FakeProviderAdapter`, `POST /v1/generate`, `/v1/admin/*`, `Dockerfile`.
+  - **Deliverables:** Alembic migrations (`llm_provider_keys`, `llm_task_profiles`, `llm_budget_policies`, `llm_budget_counters`, `llm_usage_logs`, `kv_store`, `service_config`), Fernet cipher, Postgres `KeyValueStore` 24h cache & circuit breaker (3 failures → 60s) + `15m` expired-cache cleanup worker, all 5 provider adapters (`anthropic`, `openai`, `gemini`, `groq`, `cerebras`) + `FakeProviderAdapter`, `POST /v1/generate`, `/v1/admin/*`, `Dockerfile`.
   - **Acceptance Tests:** `AT-LLM-01` through `AT-LLM-13` (including PII-zero log assertion).
 
 - [ ] **Task 1.4 — `tools/eval-cli` Offline Evaluation CLI**
@@ -73,7 +73,7 @@
 ### 2B. `voice-speech` (`:8002`, `db_voice`)
 - [ ] **Task 2.3 — `voice-speech` Script Prep, Meaning Guard, Budgets & STT/TTS Core**
   - **Read:** `docs/tech/services/voice-speech.md`, `docs/tech/contracts/api/voice-speech.yaml`
-  - **Deliverables:** Alembic migrations (`persona_profiles`, `stt_transcript_cache`, `daily_voice_counters`, `voice_usage_logs`, `voice_provider_health`, `service_config`), `script_prep.py`, `meaning_guard.py`, `budget_rules.py` (120k TTS w/ 30% paid reserve, 1k STT min), `ProviderRegistry` + Navana/Bolna/Local/Fake adapters, `AudioProcessor` (`ffmpeg`/`ffprobe` OGG/Opus + pause stitching per `D-017`), `POST /v1/stt`, `POST /v1/tts`, `/v1/admin/*`, `Dockerfile`.
+  - **Deliverables:** Alembic migrations (`persona_profiles`, `stt_transcript_cache`, `daily_voice_counters`, `voice_usage_logs`, `voice_provider_health`, `service_config`), `script_prep.py`, `meaning_guard.py`, `budget_rules.py` (120k TTS w/ 30% paid reserve, 1k STT min), `ProviderRegistry` + Navana/Bolna/Local/Fake adapters, `AudioProcessor` (`ffmpeg`/`ffprobe` OGG/Opus + pause stitching per `D-017`), `POST /v1/stt`, `POST /v1/tts`, `/v1/admin/*`, daily `02:30 IST` cache/usage cleanup worker, `Dockerfile`.
   - **Acceptance Tests:** Acceptance Tests #1–#15 from `docs/tech/services/voice-speech.md` §13.
 
 ---
@@ -101,7 +101,7 @@
 
 - [ ] **Task 4.1 — `messaging-gateway` Webhook Ingest, Gating, Burst Settling & Parallel STT**
   - **Read:** `docs/tech/services/messaging-gateway.md`, `docs/tech/contracts/api/messaging-gateway.yaml`, `docs/tech/contracts/flows.md`
-  - **Deliverables:** Alembic migrations (all 10 tables), WhatsApp Cloud API adapter + `FakeWhatsAppAdapter`, HMAC webhook verification, blocklist/allowlist/global pause (15m session), inbound dedup, `Store Media` relay, burst settling worker (`1s` poll) + parallel `POST /v1/stt` (`D-013`) + 6m stuck-voice sweep (`15s` poll), `callback_outbox` worker (`2s` poll).
+  - **Deliverables:** Alembic migrations (all 10 tables), WhatsApp Cloud API adapter + `FakeWhatsAppAdapter`, HMAC webhook verification, blocklist/allowlist/global pause (15m session), inbound dedup, `Store Media` relay, burst settling worker (`1s` poll) + parallel `POST /v1/stt` (`D-013`) + 6m stuck-voice sweep (`15s` poll), `callback_outbox` worker (`2s` poll), daily `03:00 IST` pruning worker.
   - **Acceptance Tests:** `messaging-gateway.md` §13 Tests #1–#13.
 
 - [ ] **Task 4.2 — `messaging-gateway` Outbound Delivery, 24h Window & Delivery Receipts**

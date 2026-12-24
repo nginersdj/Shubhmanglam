@@ -11,6 +11,9 @@ paths:
   /v1/stt:
     post:
       summary: Transcribe voice note by Audio Media ID (deduplicated by Media ID, <=180s retry window)
+      parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
+        - $ref: "#/components/parameters/TraceIdHeader"
       requestBody:
         required: true
         content:
@@ -19,7 +22,7 @@ paths:
               type: object
               required: [audio_media_id]
               properties:
-                audio_media_id: { type: string }
+                audio_media_id: { type: string, minLength: 1 }
                 language_hint: { type: string, description: "Supported language (v1 defaults: hindi, hinglish, english; runtime-extensible)", nullable: true, example: hinglish }
                 turn_id: { type: string, nullable: true }
                 part_index: { type: integer, nullable: true }
@@ -30,12 +33,17 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SttEnvelope"
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         "422": { description: Invalid Input / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/SttEnvelope" } } } }
         "429": { description: Budget Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/SttEnvelope" } } } }
         "503": { description: Service Disabled or Provider Failed / Retry Exhausted, content: { application/json: { schema: { $ref: "#/components/schemas/SttEnvelope" } } } }
   /v1/tts:
     post:
       summary: Generate voice note and store via Media & Storage (<=180s retry window per part)
+      parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
+        - $ref: "#/components/parameters/TraceIdHeader"
       requestBody:
         required: true
         content:
@@ -44,7 +52,7 @@ paths:
               type: object
               required: [text]
               properties:
-                text: { type: string }
+                text: { type: string, minLength: 1 }
                 language: { type: string, default: hinglish, description: "Supported language (v1 defaults: hindi, hinglish, english; runtime-extensible)" }
                 persona_profile_id: { type: string, nullable: true }
                 priority: { type: string, enum: [paid, free], default: free }
@@ -60,25 +68,112 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TtsEnvelope"
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         "422": { description: Invalid Input / Limit Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/TtsEnvelope" } } } }
         "429": { description: Budget Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/TtsEnvelope" } } } }
         "503": { description: Service Disabled or Provider Failed / Retry Exhausted, content: { application/json: { schema: { $ref: "#/components/schemas/TtsEnvelope" } } } }
   /v1/admin/config:
-    get: { summary: Get voice runtime config, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
-    patch: { summary: Update kill switches, caps, provider order, limits, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+    get:
+      summary: Get voice runtime config
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+        - $ref: "#/components/parameters/TraceIdHeader"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AdminConfigEnvelope" } } } }
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    patch:
+      summary: Update kill switches, caps, provider order, limits
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeaderRequired"
+        - $ref: "#/components/parameters/TraceIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VoiceConfigPatch"
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/AdminConfigEnvelope" } } } }
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "422": { description: Invalid Config, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
   /v1/admin/personas:
-    get: { summary: List persona profiles, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
-    put: { summary: Upsert persona profile, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+    get:
+      summary: List persona profiles
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+        - $ref: "#/components/parameters/TraceIdHeader"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PersonaListEnvelope" } } } }
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    put:
+      summary: Upsert persona profile
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeaderRequired"
+        - $ref: "#/components/parameters/TraceIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonaProfileInput"
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/PersonaEnvelope" } } } }
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "422": { description: Invalid Persona, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
   /v1/admin/metrics:
-    get: { summary: Daily STT/TTS usage, budget remaining, cost, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    get:
+      summary: Daily STT/TTS usage, budget remaining, cost, provider health
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+        - $ref: "#/components/parameters/TraceIdHeader"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VoiceMetricsEnvelope" } } } }
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
   /healthz:
     get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
   /readyz:
-    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+    get:
+      summary: Readiness
+      security: []
+      responses:
+        "200": { description: Ready }
+        "503": { description: DB Unavailable }
 components:
   securitySchemes:
     InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
     AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  parameters:
+    CallerServiceHeader:
+      name: X-Caller-Service
+      in: header
+      required: true
+      schema: { type: string, minLength: 1 }
+    OperatorIdHeader:
+      name: X-Operator-Id
+      in: header
+      required: false
+      schema: { type: string }
+    OperatorIdHeaderRequired:
+      name: X-Operator-Id
+      in: header
+      required: true
+      schema: { type: string, minLength: 1 }
+    TraceIdHeader:
+      name: X-Trace-Id
+      in: header
+      required: false
+      schema: { type: string }
   schemas:
     VoiceStatus:
       type: string
@@ -89,6 +184,19 @@ components:
         - Budget Exceeded
         - Service Disabled
         - Provider Failed / Retry Exhausted
+    ErrorEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string }
+        data: { type: object, nullable: true }
+        error:
+          type: object
+          nullable: true
+          properties:
+            code: { type: string }
+            message: { type: string }
+        trace_id: { type: string }
     SttEnvelope:
       type: object
       properties:
@@ -99,7 +207,7 @@ components:
           nullable: true
           properties:
             transcript: { type: string }
-            detected_language: { type: string }
+            detected_language: { type: string, nullable: true }
             audio_duration_sec: { type: number, nullable: true }
             from_cache: { type: boolean }
             turn_id: { type: string, nullable: true }
@@ -120,5 +228,98 @@ components:
             final_spoken_script: { type: string, nullable: true }
             turn_id: { type: string, nullable: true }
             part_index: { type: integer, nullable: true }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    VoiceConfigPatch:
+      type: object
+      properties:
+        stt_enabled: { type: boolean }
+        tts_enabled: { type: boolean }
+        stt_retry_window_sec: { type: integer, minimum: 10 }
+        tts_retry_window_sec: { type: integer, minimum: 10 }
+        provider_failure_threshold: { type: integer, minimum: 1 }
+        provider_cooldown_sec: { type: integer, minimum: 5 }
+        stt_provider_order: { type: array, items: { type: string }, minItems: 1 }
+        tts_provider_order: { type: array, items: { type: string }, minItems: 1 }
+        bypassed_providers: { type: array, items: { type: string } }
+        provider_models_json: { type: object, additionalProperties: { type: string } }
+        provider_pricing_usd_micros: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+        supported_languages: { type: array, items: { type: string }, minItems: 1 }
+        stt_max_file_bytes: { type: integer, minimum: 1024 }
+        stt_max_duration_sec: { type: integer, minimum: 1 }
+        stt_max_transcript_chars: { type: integer, minimum: 1 }
+        tts_max_chars_standard: { type: integer, minimum: 1 }
+        tts_max_chars_extended: { type: integer, minimum: 1 }
+        tts_daily_char_cap: { type: integer, minimum: 0 }
+        tts_paid_reserve_pct: { type: integer, minimum: 0, maximum: 100 }
+        stt_daily_cap_minutes: { type: integer, minimum: 0 }
+    AdminConfigEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string, example: Success }
+        data: { $ref: "#/components/schemas/VoiceConfigPatch" }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    PersonaProfileInput:
+      type: object
+      required: [persona_id, display_name, tone_description, pause_timings_json]
+      properties:
+        persona_id: { type: string, minLength: 1 }
+        display_name: { type: string, minLength: 1 }
+        is_default: { type: boolean, default: false }
+        is_active: { type: boolean, default: true }
+        tone_description: { type: string }
+        speaking_pace: { type: number, minimum: 0.5, maximum: 2.0, default: 0.85 }
+        pronunciation_dict_json: { type: object, additionalProperties: { type: string } }
+        pause_timings_json: { type: object, additionalProperties: { type: number } }
+        language_rules_json: { type: object }
+        provider_voice_map_json: { type: object, additionalProperties: { type: string } }
+    PersonaEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string, example: Success }
+        data: { $ref: "#/components/schemas/PersonaProfileInput" }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    PersonaListEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string, example: Success }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/PersonaProfileInput" }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    VoiceMetricsEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string, example: Success }
+        data:
+          type: object
+          properties:
+            ist_date: { type: string, format: date }
+            stt_seconds_used: { type: number }
+            stt_seconds_remaining: { type: number }
+            tts_chars_used_total: { type: integer }
+            tts_chars_used_paid: { type: integer }
+            tts_chars_used_free: { type: integer }
+            tts_free_remaining: { type: integer }
+            tts_total_remaining: { type: integer }
+            estimated_cost_usd_micros: { type: integer }
+            stt_cache_hit_rate: { type: number }
+            provider_health:
+              type: array
+              items:
+                type: object
+                properties:
+                  provider_id: { type: string }
+                  operation: { type: string, enum: [stt, tts] }
+                  state: { type: string, enum: [healthy, unhealthy, manually_bypassed] }
+                  consecutive_failures: { type: integer }
+                  cooldown_until: { type: string, format: date-time, nullable: true }
         error: { type: object, nullable: true }
         trace_id: { type: string }

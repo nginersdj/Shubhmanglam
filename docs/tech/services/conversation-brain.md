@@ -124,7 +124,8 @@ services/conversation-brain/
 │   │   │   ├── media_client.py
 │   │   │   └── fakes.py                     # Deterministic fake clients for unit/contract tests
 │   │   └── providers/
-│   │       └── llm_scripture_adapter.py     # Implements ScriptureKnowledgePort via LlmClient(task_type=scripture_remedy_enrichment)
+│   │       ├── llm_scripture_adapter.py     # Implements ScriptureKnowledgePort via LlmClient(task_type=scripture_remedy_enrichment)
+│   │       └── fake_scripture_adapter.py    # Deterministic fake ScriptureKnowledgePort for unit/contract tests
 │   └── worker/                              # WORKER LAYER (in-process async loops, D-015)
 │       ├── runner.py                        # 1s poll (turn_queue_items), 5s poll (hold_settlement_outbox), 15s poll (delayed_flow_jobs), 30s poll (crisis_checkin_jobs)
 │       └── tasks.py                         # Thin wrappers calling application/ use cases
@@ -141,7 +142,7 @@ services/conversation-brain/
 - `LlmClient`: `generate(task_type, instructions, inputs, expected_output_format, output_schema, ...)`.
 - `AstrologyClient`: `resolve_location(...)`, `get_or_create_chart(...)`, `get_chart(...)`, `get_transits(...)`, `generate_or_get_chart_image(...)`.
 - `OrdersClient`: `check_entitlement(...)`, `reserve_hold(...)`, `heartbeat_hold(...)`, `commit_hold(...)`, `release_hold(...)`, `spend_credits(...)`, `get_catalog_offers(...)`, `start_payment(...)`, `submit_manual_claim(...)`, `get_balance_history(...)`.
-- `MediaClient`: `batch_delete(media_ids)` (used exclusively by `DELETE /v1/admin/users/{user_id}`).
+- `MediaClient`: `check_media_info(media_id)` (`GET /v1/media/{id}` to verify `chart_media_id` liveness before resend), `batch_delete(media_ids)` (used by `DELETE /v1/admin/users/{user_id}`; skipped when `len(media_ids) == 0`).
 - `ScriptureKnowledgePort`: `enrich_remedies(topic, chart_summary, language, constraints) -> ScriptureEnrichment | None` — clean boundary for post-v1 Scripture & Knowledge Service (`F-004`).
 
 ---
@@ -154,7 +155,7 @@ Follows `docs/tech/02-orchestration.md` and `docs/tech/contracts/flows.md` (`D-0
 1. **Inbound Turn & Pre-Queue Deterministic Crisis Bypass (`D-013`):**
    - `messaging-gateway` finishes burst settling and parallel STT, then calls `POST /v1/turns` with transcribed text + modality metadata.
    - `conversation-brain` deduplicates `turn_id`, immediately runs `domain/crisis_gate.py` (pure local regex/keyword/obfuscation rules — **0 LLM, 0 voice, 0 external calls**).
-   - If Self-Harm or Domestic Violence is detected: bypasses the per-user turn queue immediately, sends configured helpline text via `messaging-gateway`, emits urgent `AlertSink` alert, schedules a 30-minute `crisis_checkin_jobs` row (for self-harm), charges **0 credits**, and returns `disposition="crisis_bypassed"`.
+   - If Self-Harm or Domestic Violence is detected: bypasses the per-user turn queue immediately (explicitly overriding `is_opted_out`, `abuse_paused`, `is_underage_blocked`, and `consent_status`, per `D-018`), sends configured helpline text via `messaging-gateway`, immediately enqueues `release(reason="safety_turn")` for any `active_hold_id` via `hold_settlement_outbox`, sets `suppress_delivery=True` on the active in-flight turn so it finishes quietly without delivering to the user, emits urgent `AlertSink` alert, schedules a 30-minute `crisis_checkin_jobs` row (for self-harm), charges **0 credits**, and returns `disposition="crisis_bypassed"`.
    - Otherwise: persists `turn_queue_items` and either acquires the per-user processing lock via worker or enqueues Turn 2. If Turn 1 is an active paid reading (`active_turn_is_paid=true`), sends at most 1 rate-limited *"Pandit ji is preparing your answer"* notice (`last_wait_notice_at` cooldown = 5 minutes).
 2. **Birth Collection & Kundli Generation:**
    - Resolves birthplace via `astrology-kundli` `POST /v1/locations/resolve`, creates chart via `POST /v1/kundlis`, requests image via `POST /v1/kundlis/{knd_id}/chart-image`, and saves `kundli_id` + `chart_media_id` on `birth_profiles`.
@@ -165,15 +166,15 @@ Follows `docs/tech/02-orchestration.md` and `docs/tech/contracts/flows.md` (`D-0
      1. Call `orders-payments` `POST /v1/entitlements/check` (lazily initializes wallet & welcome credits for new users).
      2. If `Insufficient Credits`: fetch offers (`GET /v1/catalog/offers`) + link (`POST /v1/payments/start`), present Pandit ji paywall (respecting anti-spam cadence unless user asked to pay).
      3. If eligible AND this is a **new paid astrology genre** (not the initial welcome overview): persist `pending_precautionary_action` in `conversation_states` and send a **precautionary notice** (*"This will deduct N credit(s) — proceed?"*) with Confirm/Cancel buttons. Do **not** reserve a hold until user confirms.
-     4. Once confirmed (or for initial welcome overview): call `POST /v1/holds` (`X-Idempotency-Key: <turn_id>`).
-     5. Spawn an async heartbeat coroutine calling `POST /v1/holds/{hold_id}/heartbeat` every **60 seconds** while generation is healthy, with a **15-minute (900s) hard ceiling** (`orders-payments` auto-releases orphaned holds after 10 minutes without heartbeat).
-     6. Fetch chart/transits (`astrology-kundli`), optional scripture enrichment (`ScriptureKnowledgePort` → `llm`), generate reading (+ `SAAR` for paid) via `llm`, split voice script into self-contained parts (`<=4,000` chars), call `voice-speech` `POST /v1/tts` (parallelizable across parts, `<=180s`/part, automatic text fallback per part on TTS failure).
-     7. Verify hold is still active (last heartbeat succeeded and elapsed `< 900s`).
-     8. Dispatch **Part 1** (+ chart image on initial overview) via `messaging-gateway` `POST /v1/messages`.
+     4. Once confirmed (or for initial welcome overview): call `POST /v1/holds` (`X-Idempotency-Key: hold:<turn_id>`).
+     5. Spawn an async heartbeat coroutine calling `POST /v1/holds/{hold_id}/heartbeat` every **60 seconds** (and renewing `turn_queue_items.locked_until` by `120s` alongside it) while generation is healthy, with a **15-minute (900s) hard ceiling** (`orders-payments` auto-releases orphaned holds after 10 minutes without heartbeat).
+     6. Fetch chart/transits (`astrology-kundli`, passing `include_marriage_windows=false` when `profile.is_under_12 == True`), optional scripture enrichment (`ScriptureKnowledgePort` → `llm`), generate reading (+ `SAAR` for paid, non-fatal if `SAAR` fails) via `llm`, split voice script into self-contained parts (`<=4,000` chars), call `voice-speech` `POST /v1/tts` (parallelizable across parts, `<=180s`/part, automatic text fallback per part on TTS failure).
+     7. Verify hold is still active (last heartbeat succeeded and elapsed `< 900s`) and `suppress_delivery == False`.
+     8. On `initial_overview`, send Kundli chart image first as best-effort (`X-Idempotency-Key: msg:<turn_id>:chart:a1`, `D-023`); if chart image fails, handle gracefully and still proceed. Then dispatch **Part 1** (`X-Idempotency-Key: msg:<turn_id>:p1:a1`) via `messaging-gateway` `POST /v1/messages`.
      9. **Commit or Release:**
         - Part 1 `Accepted` → `POST /v1/holds/{hold_id}/commit` (`X-Idempotency-Key: commit:<turn_id>`). Deliver Part 2+ & `SAAR` best-effort (up to 2 retries on `Failed`, then text fallback; Ops alert if text also fails).
         - Part 1 `Uncertain` → `POST /v1/holds/{hold_id}/commit` optimistically + emit Ops alert (`AlertSink`); never blindly resend Part 1; deliver Part 2+ & `SAAR` best-effort.
-        - Pre-send failure, Part 1 `Failed`, `Window Closed`, or `Hold Expired / Not Found` → `POST /v1/holds/{hold_id}/release` (`X-Idempotency-Key: release:<turn_id>`, `reason="caller_release"`), send warm Pandit ji apology (if window open).
+        - Pre-send failure, Part 1 `Failed`, `Window Closed`, or `Hold Expired / Not Found` → insert `notified_released_holds` *before* calling `release` on `Failed` (not `Window Closed`), call `POST /v1/holds/{hold_id}/release` (`X-Idempotency-Key: release:<turn_id>`, `reason="caller_release"`), and send warm Pandit ji apology (if window open).
 4. **Async Callback & Scheduled Job Coordination (`D-015`):**
    - `POST /v1/callbacks/payment-confirmed`: Dedup by `event_id` → call `messaging-gateway` `Check Reachability` → if reachable & not opted out, send warm confirmation and schedule a `delayed_flow_jobs` row (`post_payment_settle`, `run_at = now + 90s`, zero credit hold).
    - `POST /v1/callbacks/credits-released`: Dedup by `event_id` → skip user message if `release_reason == "caller_release"` and Brain already notified user in-turn → else `Check Reachability` → send 1 warm Pandit ji notice.
@@ -272,14 +273,16 @@ Durable per-user workflow state, probing state (`D-014`), precautionary confirma
 | `pending_city_candidates_json` | `JSONB` | `NULL` | Disambiguation options + attempt count (max 2) |
 | `pending_precautionary_json` | `JSONB` | `NULL` | Pending `{action_type, credits_required, profile_id, question, topic}` awaiting user confirm (`D-014`) |
 | `pending_utr_claim` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Active Manual UPI UTR side-flow flag |
+| `pending_payment_order_id` | `VARCHAR(40)` | `NULL` | Active `ord_*` linked to the Manual UPI UTR side-flow |
 | `pending_payment_question` | `TEXT` | `NULL` | Pre-payment question used if silent for 90s |
-| `fetched_chart_context_json` | `JSONB` | `NULL` | Cached chart summary + topic for 0-credit in-context follow-ups (`D-014`) |
+| `fetched_chart_context_json` | `JSONB` | `NULL` | Typed `{kundli_id, topic, chart_facts_summary, reading_summary, free_followups_used}` for 0-credit in-context follow-ups (`D-014`, `D-022`) |
 | `last_reading_cache_json` | `JSONB` | `NULL` | Cached last reading text/parts for repeat-request resend without re-charging |
 | `live_sheet_json` | `JSONB` | `NULL` | Optional Conversational v2 live context summary |
 | `active_turn_id` | `VARCHAR(40)` | `NULL` | `trn_*` currently holding per-user lock |
-| `active_turn_locked_until` | `TIMESTAMPTZ` | `NULL` | Stale lock recovery timestamp |
+| `active_turn_locked_until` | `TIMESTAMPTZ` | `NULL` | Stale lock recovery timestamp (`120s` lease renewed every `60s`) |
 | `active_turn_is_paid` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Controls paid-reading wait notice on Turn 2 |
 | `active_hold_id` | `VARCHAR(40)` | `NULL` | Current `hld_*` if reading is generating |
+| `suppress_delivery` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Set `TRUE` by pre-queue Crisis bypass (`D-018`) so any in-flight reading finishes quietly without sending to user |
 | `last_wait_notice_at` | `TIMESTAMPTZ` | `NULL` | 5m rate-limit for Turn-2 wait notice |
 | `paywall_pitches_today` | `INTEGER` | `NOT NULL DEFAULT 0` | Max `3/day` |
 | `paywall_pitch_date_ist` | `DATE` | `NULL` | Reset at `00:00 IST` |
@@ -308,25 +311,106 @@ Per-user durable serialized turn queue (`D-013`, `D-015`).
 - **Indexes:** `INDEX (status, created_at) WHERE status IN ('queued', 'processing')`, `INDEX (user_id, created_at)`.
 
 ### 4.5 `user_long_term_memories`
-Compact ~14-fact memory per user (`REQ-CONV-014`): `user_id` PK FK, `facts_json` JSONB (≤14 facts), `core_worry` TEXT, `current_mood` VARCHAR(32), `updated_at` TIMESTAMPTZ.
+Compact ~14-fact memory per user (`REQ-CONV-014`):
+
+| Column | Type | Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `user_id` | `VARCHAR(40)` | `PK FK -> user_accounts.user_id ON DELETE CASCADE` | |
+| `facts_json` | `JSONB` | `NOT NULL DEFAULT '[]'` | Capped at ≤14 concise facts |
+| `core_worry` | `TEXT` | `NULL` | |
+| `current_mood` | `VARCHAR(32)` | `NULL` | |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
 ### 4.6 `chat_messages` & `compacted_summaries`
 Sliding conversation history + 60% context compaction (`REQ-CONV-014`).
-- `chat_messages`: `id` (`cmsg_*`) PK, `user_id` FK, `turn_id`, `gateway_message_id`, `direction` (`inbound`|`outbound`), `original_modality`, `content_text`, `audio_media_id`, `chart_media_id`, `delivery_status`, `is_compacted`, `token_estimate`, `created_at`. Indexes on `(user_id, created_at DESC)`, `(gateway_message_id)`, `(user_id, is_compacted)`.
-- `compacted_summaries`: `id` (`csum_*`) PK, `user_id` FK, `summary_text`, `compacted_through_message_id`, `token_estimate`, `created_at`.
+
+**`chat_messages`:**
+
+| Column | Type | Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | `VARCHAR(40)` | `PK` | Prefixed UUIDv7 `cmsg_*` |
+| `user_id` | `VARCHAR(40)` | `NOT NULL FK -> user_accounts.user_id ON DELETE CASCADE` | |
+| `turn_id` | `VARCHAR(40)` | `NULL` | `trn_*` |
+| `gateway_message_id` | `VARCHAR(64)` | `NULL` | `msg_*` from `messaging-gateway` |
+| `direction` | `VARCHAR(16)` | `NOT NULL` | `inbound` \| `outbound` |
+| `original_modality` | `VARCHAR(16)` | `NOT NULL DEFAULT 'text'` | `text` \| `voice` \| `interactive` |
+| `content_text` | `TEXT` | `NOT NULL` | |
+| `audio_media_id` | `VARCHAR(40)` | `NULL` | User-private `med_*` |
+| `chart_media_id` | `VARCHAR(40)` | `NULL` | Shared `med_*` (unlinked on delete) |
+| `delivery_status` | `VARCHAR(24)` | `NULL` | `Accepted`, `Delivered`, `Read`, `Failed`, `Uncertain` |
+| `is_compacted` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | |
+| `token_estimate` | `INTEGER` | `NOT NULL DEFAULT 0` | |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
+
+- **Indexes:** `INDEX (user_id, created_at DESC)`, `INDEX (gateway_message_id)`, `INDEX (user_id, is_compacted)`.
+
+**`compacted_summaries`:**
+
+| Column | Type | Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | `VARCHAR(40)` | `PK` | Prefixed UUIDv7 `csum_*` |
+| `user_id` | `VARCHAR(40)` | `NOT NULL FK -> user_accounts.user_id ON DELETE CASCADE` | |
+| `summary_text` | `TEXT` | `NOT NULL` | |
+| `compacted_through_message_id` | `VARCHAR(40)` | `NOT NULL` | High-water `cmsg_*` |
+| `token_estimate` | `INTEGER` | `NOT NULL DEFAULT 0` | |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
 ### 4.7 `shadow_trial_logs`
-Side-by-side Live vs. Shadow comparison logs (`REQ-CONV-005`): `id` (`shd_*`) PK, `user_id` FK, `turn_id`, `trial_mode`, `live_reply_text`, `shadow_reply_text`, `shadow_actions_json`, `guardrail_flags_json`, `reasoning_summary`, `cost_usd_micros`, `latency_ms`, `created_at`.
+Side-by-side Live vs. Shadow comparison logs (`REQ-CONV-005`):
+
+| Column | Type | Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | `VARCHAR(40)` | `PK` | Prefixed UUIDv7 `shd_*` |
+| `user_id` | `VARCHAR(40)` | `NOT NULL FK -> user_accounts.user_id ON DELETE CASCADE` | |
+| `turn_id` | `VARCHAR(40)` | `NOT NULL` | |
+| `trial_mode` | `VARCHAR(16)` | `NOT NULL` | `shadow` \| `live` \| `lead` |
+| `live_reply_text` | `TEXT` | `NULL` | |
+| `shadow_reply_text` | `TEXT` | `NULL` | |
+| `shadow_actions_json` | `JSONB` | `NOT NULL DEFAULT '[]'` | |
+| `guardrail_flags_json` | `JSONB` | `NOT NULL DEFAULT '[]'` | |
+| `reasoning_summary` | `TEXT` | `NULL` | |
+| `cost_usd_micros` | `BIGINT` | `NOT NULL DEFAULT 0` | |
+| `latency_ms` | `INTEGER` | `NOT NULL DEFAULT 0` | |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
 ### 4.8 `crisis_checkin_jobs` & `delayed_flow_jobs`
 Restart-safe scheduled jobs (`D-015`).
-- `crisis_checkin_jobs`: `job_id` (`job_*`) PK, `user_id` FK, `turn_id`, `channel`, `channel_user_id`, `run_at` (`now + 30m`), `status` (`pending`|`processing`|`sent`|`skipped_unreachable`|`failed`), `attempts`, `locked_until`, `created_at`, `completed_at`.
-- `delayed_flow_jobs`: `job_id` (`djob_*`) PK, `user_id` FK, `job_type` (`post_payment_settle`|`paid_probe_timeout`), `payload_json`, `run_at`, `status` (`pending`|`processing`|`completed`|`cancelled`|`skipped_unreachable`), `attempts`, `locked_until`, `created_at`.
-- Indexes on `(status, run_at) WHERE status IN ('pending', 'processing')`.
+
+**`crisis_checkin_jobs`:**
+
+| Column | Type | Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `job_id` | `VARCHAR(40)` | `PK` | Prefixed UUIDv7 `job_*` |
+| `user_id` | `VARCHAR(40)` | `NOT NULL FK -> user_accounts.user_id ON DELETE CASCADE` | |
+| `turn_id` | `VARCHAR(40)` | `NOT NULL` | |
+| `channel` | `VARCHAR(32)` | `NOT NULL` | |
+| `channel_user_id` | `VARCHAR(128)` | `NOT NULL` | |
+| `run_at` | `TIMESTAMPTZ` | `NOT NULL` | `now() + 30 minutes` |
+| `status` | `VARCHAR(24)` | `NOT NULL DEFAULT 'pending'` | `pending`, `processing`, `sent`, `skipped_unreachable`, `failed` |
+| `attempts` | `INTEGER` | `NOT NULL DEFAULT 0` | |
+| `locked_until` | `TIMESTAMPTZ` | `NULL` | |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
+| `completed_at` | `TIMESTAMPTZ` | `NULL` | |
+
+**`delayed_flow_jobs`:**
+
+| Column | Type | Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `job_id` | `VARCHAR(40)` | `PK` | Prefixed UUIDv7 `djob_*` |
+| `user_id` | `VARCHAR(40)` | `NOT NULL FK -> user_accounts.user_id ON DELETE CASCADE` | |
+| `job_type` | `VARCHAR(32)` | `NOT NULL` | `post_payment_settle` \| `paid_probe_timeout` |
+| `payload_json` | `JSONB` | `NOT NULL DEFAULT '{}'` | |
+| `run_at` | `TIMESTAMPTZ` | `NOT NULL` | `+90s` settle / `+120s` probe |
+| `status` | `VARCHAR(24)` | `NOT NULL DEFAULT 'pending'` | `pending`, `processing`, `completed`, `cancelled`, `skipped_unreachable` |
+| `attempts` | `INTEGER` | `NOT NULL DEFAULT 0` | |
+| `locked_until` | `TIMESTAMPTZ` | `NULL` | |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
+
+- **Indexes:** `INDEX (status, run_at) WHERE status IN ('pending', 'processing')` on both tables.
 
 ### 4.9 `processed_events`, `hold_settlement_outbox`, `notified_released_holds` & `service_config`
 - `processed_events`: `event_id VARCHAR(40) PK`, `event_type VARCHAR(64) NOT NULL`, `processed_at TIMESTAMPTZ NOT NULL DEFAULT now()` (90-day callback dedup).
-- `hold_settlement_outbox`: `id VARCHAR(40) PK`, `hold_id VARCHAR(40) NOT NULL`, `action VARCHAR(16) NOT NULL` (`commit`|`release`), `idempotency_key VARCHAR(128) NOT NULL UNIQUE`, `reason VARCHAR(64) NULL`, `status VARCHAR(24) NOT NULL DEFAULT 'pending'` (`pending`|`delivered`|`dead_letter`), `attempts INT NOT NULL DEFAULT 0`, `run_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `locked_until TIMESTAMPTZ NULL`, `last_error TEXT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`. Polled every `5s` by `worker/` so `commit`/`release` mutations never fail silently if `orders-payments` is transiently unreachable (`B-3`).
+- `hold_settlement_outbox`: `id VARCHAR(40) PK`, `hold_id VARCHAR(40) NOT NULL`, `action VARCHAR(16) NOT NULL` (`commit`|`release`), `idempotency_key VARCHAR(128) NOT NULL UNIQUE`, `reason VARCHAR(64) NULL`, `status VARCHAR(24) NOT NULL DEFAULT 'pending'` (`pending`|`delivered`|`dead_letter`), `attempts INT NOT NULL DEFAULT 0`, `run_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `locked_until TIMESTAMPTZ NULL`, `last_error TEXT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`. Polled every `5s` by `worker/` with exponential backoff (`5s → 10s → 20s → ...`, cap `300s`, **max `20` attempts**); HTTP `404`/`400` from `orders-payments` transitions immediately to `dead_letter` + emits `critical` alert (`D-025`).
 - `notified_released_holds`: `hold_id VARCHAR(40) PK`, `notified_at TIMESTAMPTZ NOT NULL DEFAULT now()` (30-day retention; lets `CreditsReleasedUseCase` reliably suppress duplicate `caller_release` notices after `active_hold_id` is cleared).
 - `service_config`: `key VARCHAR(128) PK`, `value_json JSONB NOT NULL`, `updated_at TIMESTAMPTZ NOT NULL`, `updated_by VARCHAR(128) NOT NULL` (`D-009`).
 
@@ -346,8 +430,9 @@ All responses use the uniform JSON envelope `{schema_version, status, data, erro
 | `POST /v1/callbacks/delivery-status` | `X-Internal-Api-Key` (`messaging-gateway`) | `SignalEnvelope` (`event_type="message.delivery.updated"`, `payload: {message_id, turn_id?, channel, channel_user_id, status, failure_reason?, updated_at}`) | `status: "Success"` | Deduped by `event_id`; monotonic status check; `422` invalid enum. |
 | `POST /v1/callbacks/payment-confirmed` | `X-Internal-Api-Key` (`orders-payments` ONLY) | `SignalEnvelope` (`event_type="payment.confirmed"`, `payload: {order_id, user_id, pack_id, credits_granted, new_available_balance, verification_source, amount: {amount_minor, currency}}`) | `status: "Success"` | Rejects non-`orders-payments` caller (`403`); deduped by `event_id`; `404` if `user_id` unknown. |
 | `POST /v1/callbacks/credits-released` | `X-Internal-Api-Key` (`orders-payments` ONLY) | `SignalEnvelope` (`event_type="credits.released"`, `payload: {hold_id, user_id, credits_released, new_available_balance, release_reason, note?}`) | `status: "Success"` | Rejects non-`orders-payments` caller (`403`); deduped by `event_id`. |
-| `POST /v1/admin/users/{user_id}/resume` | `X-Admin-Api-Key` + `X-Operator-Id` | Path `user_id` | `status: "Success"`, `data: {user_id, abuse_paused: false}` | `404` if `user_id` not found; `401`/`403` invalid admin key or missing `X-Operator-Id`. |
-| `DELETE /v1/admin/users/{user_id}` | `X-Admin-Api-Key` + `X-Operator-Id` | Path `user_id` | `status: "Success"`, `data: {user_id, media_deleted_count}` | `404` if not found; cascades `db_brain` + best-effort `media-storage` batch delete. |
+| `POST /v1/admin/users/{user_id}/resume` | `X-Admin-Api-Key` + `X-Operator-Id` | Path `user_id` | `status: "Success"`, `data: {user_id, abuse_paused: false, is_underage_blocked: false}` | `404` if `user_id` not found; `401`/`403` invalid admin key or missing `X-Operator-Id`. |
+| `PATCH /v1/admin/users/{user_id}/routing` | `X-Admin-Api-Key` + `X-Operator-Id` | `{tester_group?, flow_override?}` | `status: "Success"`, `data: {user_id, tester_group, flow_override}` | `404` if user not found; `422` invalid `flow_override`; `401`/`403`. Precedence: `user.flow_override > tester_flow_overrides[tester_group] > default_flow` (`D-025`). |
+| `DELETE /v1/admin/users/{user_id}` | `X-Admin-Api-Key` + `X-Operator-Id` | Path `user_id` | `status: "Success"`, `data: {user_id, media_deleted_count}` | `404` if not found; cascades `db_brain` + best-effort `media-storage` batch delete (skipped if 0 audio IDs). |
 | `GET /v1/admin/config`, `PATCH /v1/admin/config`, `GET /v1/admin/metrics` | `X-Admin-Api-Key` (+ `X-Operator-Id` on PATCH) | Partial config on PATCH | `status: "Success"`, config / metrics | `422` invalid config; immediately invalidates 30s cache (`D-009`). |
 | `GET /healthz`, `GET /readyz` | None | — | `{"status": "ok"|"ready"}` | `503` if `db_brain` unreachable. |
 
@@ -358,45 +443,83 @@ All responses use the uniform JSON envelope `{schema_version, status, data, erro
 ### 6.1 `POST /v1/turns` (`ReceiveTurnUseCase`)
 - **Idempotency:** Primary key `turn_id` on `turn_queue_items`. Duplicate returns `200` with `status="Duplicate Turn"`, `disposition="deduplicated"`.
 - **Step 1 (Upsert User & State):** Look up `(channel, channel_user_id)` in `user_accounts`. If missing, mint `usr_*` (UUIDv7) and insert `user_accounts`, `conversation_states`, `user_long_term_memories`.
-- **Step 2 (Pre-Queue Deterministic Crisis Gate — `D-013`):** Concatenate `items[*].text`. Run `domain/crisis_gate.py` (pure local regex + obfuscation normalization; **0 LLM, 0 voice, 0 external calls**):
+- **Step 2 (Pre-Queue Deterministic Crisis Gate — `D-013`, `D-018`):** Concatenate `items[*].text`. Run `domain/crisis_gate.py` (pure local regex + obfuscation normalization; **0 LLM, 0 voice, 0 external calls**). Crisis **explicitly overrides** `is_opted_out`, `abuse_paused`, `is_underage_blocked`, and `consent_status`:
+  - If `conversation_states.active_hold_id` is non-null: immediately enqueue `(hold_id=active_hold_id, action='release', idempotency_key=f'release:crisis:{turn_id}', reason='safety_turn')` in `hold_settlement_outbox`, clear `active_hold_id`, and set `suppress_delivery = True` so any in-flight reading finishes quietly without being delivered to the user.
   - **Self-Harm / Suicide:** Insert `turn_queue_items(status='crisis_bypassed')`, insert `crisis_checkin_jobs(run_at=now+30m)`, log messages, commit. Send Tele-MANAS `14416` text via `messaging-gateway` (0 credits). Emit `critical` alert. Return `disposition="crisis_bypassed"`.
   - **Domestic Violence:** Insert `turn_queue_items(status='crisis_bypassed')`, commit. Send Emergency `112` / Women's Helpline `181` text (0 credits). Emit urgent alert. Return `disposition="crisis_bypassed"`.
 - **Step 3 (Cancel Pending Delayed Flow Jobs):** Cancel any `pending` `delayed_flow_jobs` for `user_id`.
 - **Step 4 (Per-User Serialization):** Persist `turn_queue_items(status='queued')`. If `active_turn_id` is active and `active_turn_is_paid == True` (and `last_wait_notice_at` cooldown ≥ 5m), send 1 *"Pandit ji is preparing your answer"* notice. Signal worker immediately and return `200` within `<100ms` so Gateway's 5s forward budget is never breached.
 
 ### 6.2 Worker Turn Processing (`ProcessTurnUseCase`)
-Worker polls `turn_queue_items` (`status='queued'`) via `SELECT ... FOR UPDATE SKIP LOCKED` ensuring at most 1 active turn per `user_id`.
+Worker polls `turn_queue_items` (`status='queued'`) via `SELECT ... FOR UPDATE SKIP LOCKED` ensuring at most 1 active turn per `user_id`, claiming a **`120s` lease** (`locked_until = now() + 120s`, renewed every `60s` alongside the hold heartbeat; **max `3` attempts** before marking `status='failed'` + emitting ops alert, `D-025`). On claim, resets `conversation_states.suppress_delivery = False` for the new turn.
 1. **Typing Indicator:** Best-effort `messaging-gateway` `POST /v1/activity/typing`.
-2. **Priority Gates (`REQ-CONV-006`, `REQ-CONV-007`) — Strict Order:** Abuse Pause → Polite Human Request (alert + polite reply without pausing) → Opt-Out & Auto-Resume → Reply-Mode Command (`text`/`voice`/`both`) → Abuse 2-Strike (24h window → `abuse_paused=True`) → Sexual Advances → Hard Refusals (death, sex determination, black magic, gambling/crypto, medical, credentials).
-3. **Smart Language Detection (`REQ-CONV-022`):** Explicit request locks immediately; 2 consecutive non-Hinglish messages append switch button.
-4. **Explicit Consent Gate (`REQ-CONV-008`):** Hold first message until explicit yes; 24h cooldown on decline.
-5. **Underage Self-Use Block (`REQ-CONV-009`):** Block self DOB `<18`.
-6. **Active Side-Flows:** Pending Precautionary Confirmation (`D-014`) → Manual UPI UTR Side-Flow (`POST /v1/manual-claims`) → Balance Check (`GET /v1/users/{id}/balance-history`) → Chart Image Request (reuse `chart_media_id` or `force_regenerate=true` once if expired) → Repeat Last Reading (resend cached text, 0 credits).
-7. **Context Compaction (`REQ-CONV-014`):** At `>=60%` of context budget, summarize oldest messages via `llm` (`context_empathy`) into `compacted_summaries`.
-8. **Flow Routing (`REQ-CONV-002`–`005`):** Route to `conv_v2` (pre-overview only, auto-fallback to `legacy` on error), `legacy` (birth collection, durable probing, free overview, paywall/paid reading, side-talk, Stage 6 Mind Pass), and optional `agent_trial` (`Shadow`/`Live`/`Lead` with guardrails & Mind Pass fallback).
+2. **Priority Gates (`REQ-CONV-006`–`REQ-CONV-009`, `D-019`) — Strict Order & Decision Table:**
 
-### 6.3 Reading & Credit Hold Orchestration (`ReadingOrchestrator` — `D-014`)
-1. **In-Context vs. Fresh Astrology Check:** If `has_received_free_overview == True` and question is answerable from `fetched_chart_context_json` → call `llm` (`chat`), **0 credits**.
-2. **Entitlement Check:** Call `orders-payments` `POST /v1/entitlements/check` (`initial_overview`, `profile_unlock_and_reading`, or `deep_question`). On `Insufficient Credits`, run anti-spam paywall rules and send clickable Razorpay/UPI link.
+| Gate / Condition | Detection | Behaviour & State Mutation |
+| :--- | :--- | :--- |
+| **Abuse Pause** (`abuse_paused=True`) | DB flag | Silent drop (0 messages) until operator calls `POST /v1/admin/users/{user_id}/resume`. |
+| **Polite Human Request** | Deterministic regex | Emit ops alert (6h cooldown) + polite reply without pausing automation. |
+| **Opt-Out & Auto-Resume** | Deterministic keywords (`stop`, `unsubscribe`, `band karo`) | On opt-out: set `is_opted_out=True`, send **1 short goodbye**. On any subsequent normal message: set `is_opted_out=False` and **process the returning turn immediately** in the same pass. |
+| **Reply-Mode Command** | Deterministic keywords (`text only`, `voice only`, `both`) | Update `user_accounts.reply_mode` (`voice`/`text`/`both`) and confirm briefly. |
+| **Abuse 2-Strike** | Deterministic profanity/abuse detector | Strike 1 (within 24h): warm boundary + ops alert (`abuse_strike_count=1`, no auto-decay outside 24h window). Strike 2: set `abuse_paused=True`, send **1 handover goodbye**, then silent drop until operator resume. |
+| **Sexual Advances** | Deterministic + tone rules | Firm polite boundary refusal; does not advance reading flow. |
+| **Hard Refusals** | Deterministic rules (death prediction, pre-natal sex determination, black magic, gambling/crypto, medical, credentials) | Polite refusal aligned with Indian legal/ethical policy; 0 credits. |
+| **Consent Gate** (`consent_status != 'accepted'`) | Explicit yes (button/form/affirmative text) vs decline | Hold first user text in `held_first_message`. On decline: set `consent_status='declined'`, send **1 short goodbye**; if user returns later, show T&C/consent prompt again. On accept: set `consent_status='accepted'` and **immediately replay `held_first_message`**. |
+| **Age / Underage Gate** (`D-019`) | Computed from DOB | **DOB `<10`:** if chat context (LLM-understood, e.g., *"mera beta/putr"*) already mentions a child, assume `relationship='child'` (`is_under_12=True`); else gently ask (*"Kya yeh aapke bete/beti ke liye hai?"*). **Self DOB `10..17`:** set `is_underage_blocked=True`, send polite 18+ refusal on this and subsequent turns (clearable by operator `/resume`). **Child `<12`:** set `is_under_12=True` (child-safe topic filter & `include_marriage_windows=false`). |
+
+3. **Smart Language Detection (`REQ-CONV-022`):** Explicit request locks immediately; 2 consecutive non-Hinglish messages append switch button.
+4. **Active Side-Flows:**
+   - **Pending Precautionary Confirmation (`D-014`):** Handle Confirm/Cancel for pending paid reading or paid post-confirm birth edit.
+   - **Manual UPI UTR Side-Flow:** Entered when user selects Manual UPI or submits a 12–22 char UTR while `pending_payment_order_id` is set (`pending_utr_claim=True`). Calls `orders-payments` `POST /v1/manual-claims` with `{order_id: pending_payment_order_id, user_id, utr}`. On `Success`: clear `pending_utr_claim`/`pending_payment_order_id` and confirm submission. On `Duplicate Claim / UTR` or `Invalid Input`: explain politely and allow retry or `"cancel"` to exit side-flow.
+   - **Balance Check:** `GET /v1/users/{id}/balance-history`.
+   - **Chart Image Request:** Verify `chart_media_id` liveness via `MediaClient.check_media_info(chart_media_id)`; reuse if active, or call `POST /v1/kundlis/{id}/chart-image` (`force_regenerate=true`) once if expired/deleted.
+   - **Repeat Last Reading:** Resend `last_reading_cache_json` text, 0 credits.
+5. **Context Compaction (`REQ-CONV-014`):** At `>=60%` of context budget, summarize oldest messages via `llm` (`context_empathy`) into `compacted_summaries`.
+6. **Flow Routing (`REQ-CONV-002`–`005`, `D-025`):** Resolve effective flow strictly by precedence **`user.flow_override > tester_flow_overrides[tester_group] > default_flow`**. Route to `conv_v2` (pre-overview only, auto-fallback to `legacy` on error), `legacy` (birth collection, durable probing, free overview, paywall/paid reading, side-talk, Stage 6 Mind Pass), and optional `agent_trial` (`Shadow`/`Live`/`Lead` with guardrails & Mind Pass fallback).
+
+#### `llm` `task_type` Mapping Table
+| Brain Step | `llm` `task_type` | `expected_output_format` |
+| :--- | :--- | :--- |
+| General chat, side-talk, 0-credit follow-up | `chat` | `plain_text` |
+| Short notices / paywall / apologies | `short_notice` | `plain_text` |
+| Intent/emotion, follow-up vs new-topic classifier, child-context check, compaction | `context_empathy` | `structured_json` (compaction: `plain_text`) |
+| Agent Trial (`Shadow`/`Live`/`Lead`) & Conv v2 turn | `live_agent` | `structured_json` |
+| Initial free overview reading | `free_reading` | `plain_text` |
+| Paid pre-reading probe question | `paid_probe` | `plain_text` |
+| Paid 8-part reading & `SAAR` summary | `paid_reading` | `plain_text` |
+| Agent Trial quality guardrail judge | `quality_judge` | `structured_json` |
+| V1 scripture & remedy enrichment (`LlmScriptureAdapter`) | `scripture_remedy_enrichment` | `structured_json` |
+
+### 6.3 Reading & Credit Hold Orchestration (`ReadingOrchestrator` — `D-014`, `D-022`, `D-023`)
+1. **In-Context Follow-Up vs. Paid New Topic Classifier (`D-022`):**
+   - If `has_received_free_overview == True` and `fetched_chart_context_json` is populated:
+     - Check `fetched_chart_context_json.free_followups_used < max_free_followups_per_reading` (configurable in `service_config`, default `5`; `0` = unlimited).
+     - Call `llm` (`task_type="context_empathy"`, `expected_output_format="structured_json"`) returning `{is_in_context_followup: bool, detected_topic: enum}` against `fetched_chart_context_json`.
+     - If `is_in_context_followup == True` and under the cap → answer via `llm` (`task_type="chat"`), increment `free_followups_used`, **0 credits**.
+2. **Entitlement Check & Paywall Pack Selection:**
+   - Call `orders-payments` `POST /v1/entitlements/check` (`initial_overview`, `profile_unlock_and_reading`, or `deep_question`).
+   - If `data.eligible == False`: evaluate anti-spam cadence (`3/day`, `6h` gap, skip on simple acknowledgements unless user explicitly asked to pay). If suppressed by anti-spam, send a warm Pandit ji non-link reply without a payment URL. If allowed, fetch `GET /v1/catalog/offers` and show pack selection buttons (or call `POST /v1/payments/start` for the chosen/default pack, storing `pending_payment_order_id` when Manual UPI is selected) with clickable payment link.
 3. **Precautionary Notice (`D-014`):** For any non-`initial_overview` reading not yet confirmed, persist `pending_precautionary_json`, send *"This will deduct N credit(s) — proceed?"* with Confirm/Cancel buttons, and stop (0 credits held).
-4. **Reserve Hold & 60s Heartbeat:** Call `POST /v1/holds` (`X-Idempotency-Key: hold:<turn_id>`). Handle race outcomes explicitly: on `409 Insufficient Credits` (credits spent during precautionary wait), route cleanly to paywall; on `409 Hold Already Active`, queue/wait politely; on `503 Service Disabled` or `400 Invalid Input`, apologize warmly & emit Ops alert. On `200 Success`, start background coroutine heartbeating every **60s** (max **15m / 900s** hard ceiling).
+4. **Reserve Hold & 60s Heartbeat:** Call `POST /v1/holds` (`X-Idempotency-Key: hold:<turn_id>`). Handle race outcomes explicitly: on `409 Insufficient Credits` (credits spent during precautionary wait), route cleanly to paywall; on `409 Hold Already Active`, queue/wait politely; on `503 Service Disabled` or `400 Invalid Input`, apologize warmly & emit Ops alert. On `200 Success`, start background coroutine heartbeating every **60s** (and extending `turn_queue_items.locked_until` by `120s`, max **15m / 900s** hard ceiling).
 5. **Chart, Transits, Scripture & LLM Generation:**
-   - Call `astrology-kundli` `GET /v1/kundlis/{kundli_id}` (if `Not Found`, silently re-submit saved birth details via `POST /v1/kundlis` and update `birth_profiles.kundli_id`) + `GET /v1/kundlis/{kundli_id}/transits`.
+   - Call `astrology-kundli` `GET /v1/kundlis/{kundli_id}` (if `Not Found`, silently re-submit saved birth details via `POST /v1/kundlis` and update `birth_profiles.kundli_id`) + `GET /v1/kundlis/{kundli_id}/transits` (passing `include_marriage_windows=false` when `profile.is_under_12 == True`).
    - Call `ScriptureKnowledgePort.enrich_remedies(...)` (v1: `llm` `task_type=scripture_remedy_enrichment`; ignore failure and proceed with chart facts alone).
    - Apply special content overrides (`is_under_12` strips marriage/career/money; grief/bereavement tone; body/weight focus).
-   - Call `llm` `POST /v1/generate` (`task_type=free_reading` or `paid_reading`). For paid readings, also generate `SAAR` bulleted summary.
-   - If `llm` returns `Invalid Input / Limit Exceeded`: force-compact chat history and retry **once**. If still failing or `All Providers Failed` / `Budget Exceeded` / `Service Disabled`: release hold (`caller_release`), send warm apology, emit Ops alert.
+   - Call `llm` `POST /v1/generate` (`task_type=free_reading` or `paid_reading`). For paid readings, also generate `SAAR` bulleted summary — **`SAAR` failure is non-fatal** (deliver the main reading and emit a `warning` alert).
+   - If `llm` returns `Invalid Input / Limit Exceeded`: force-compact chat history and retry **once**. If still failing or `All Providers Failed` / `Formatting Error` (`502`) / `Budget Exceeded` / `Service Disabled`: release hold (`caller_release`), send warm apology, emit Ops alert.
 6. **Voice Splitting & TTS (with Automatic Text Fallback):**
    - If `reply_mode in ('voice', 'both')` and language voice-enabled (English TTS disabled by default in Brain config):
      - Split script via `domain/script_splitter.py` into **self-contained segments `<=4,000` chars**.
      - Call `voice-speech` `POST /v1/tts` (`priority='paid'` or `'free'`, `protected_terms=[profile.display_name]`, `turn_id`, `part_index`, timeout `185s`/part, **mandated parallel** across all parts via `asyncio.gather`).
      - Any part returning non-`Success` (`Provider Failed / Retry Exhausted`, `Budget Exceeded`, `Service Disabled`, timeout) automatically falls back to written text for that part.
-7. **Verify Hold, Deliver Part 1, Commit or Release:**
+7. **Verify Hold, Deliver Chart (Best-Effort) + Part 1, Commit or Release (`D-018`, `D-023`, `D-025`):**
+   - Re-read `conversation_states.suppress_delivery`: if `True` (Crisis bypass fired while generating), **suppress delivery completely** (hold was already released with `safety_turn`) and exit cleanly.
    - Verify heartbeat task has not exceeded `900s` and hold is not expired (`Hold Expired / Not Found` → abort send, apologize warmly).
-   - Send **Part 1** (+ Kundli chart image `chart_media_id` on `initial_overview`) via `messaging-gateway` `POST /v1/messages` with `X-Idempotency-Key: msg:<turn_id>:p1:a1`.
-   - If `status == 'Accepted'`: call `POST /v1/holds/{hold_id}/commit` (`X-Idempotency-Key: commit:<turn_id>`). If commit still fails after 2 immediate retries, persist `(hold_id, action='commit', idempotency_key='commit:<turn_id>')` into `hold_settlement_outbox` so the `5s` worker retries until `orders-payments` acknowledges (preventing false 10m orphan refunds). Send Part 2+ and `SAAR` best-effort (up to 2 retries on definite `Failed` using distinct per-attempt keys `msg:<turn_id>:p<part>:a<attempt>`, then text fallback; Ops alert if text also fails). Cache reading in `last_reading_cache_json` and update `fetched_chart_context_json`.
+   - On `initial_overview`, send Kundli chart image first as **best-effort** (`X-Idempotency-Key: msg:<turn_id>:chart:a1`); if chart image send fails, log warning and still send Part 1 (`D-023`).
+   - Send **Part 1** via `messaging-gateway` `POST /v1/messages` with `X-Idempotency-Key: msg:<turn_id>:p1:a1`.
+   - If `status == 'Accepted'`: call `POST /v1/holds/{hold_id}/commit` (`X-Idempotency-Key: commit:<turn_id>`). If commit still fails after 2 immediate retries, persist `(hold_id, action='commit', idempotency_key='commit:<turn_id>')` into `hold_settlement_outbox` so the `5s` worker retries with exponential backoff up to 20 attempts (`404`/`400` → immediate `dead_letter` + critical alert). Send Part 2+ and `SAAR` best-effort (up to 2 retries on definite `Failed` using distinct per-attempt keys `msg:<turn_id>:p<part>:a<attempt>`, then text fallback; Ops alert if text also fails). Cache reading in `last_reading_cache_json` and reset `fetched_chart_context_json` (`free_followups_used=0`).
    - If `status == 'Uncertain'`: call `POST /v1/holds/{hold_id}/commit` optimistically (with `hold_settlement_outbox` durability on transient failure) + emit Ops alert (`category="uncertain_delivery_committed"`); never blindly resend Part 1; deliver Part 2+ & `SAAR` best-effort.
-   - If `status in ('Failed', 'Window Closed')`: call `POST /v1/holds/{hold_id}/release` (`X-Idempotency-Key: release:<turn_id>`, `reason="caller_release"`, backed by `hold_settlement_outbox` on transient failure) and insert `hold_id` into `notified_released_holds` when sending the warm Pandit ji apology (if `Failed`, not `Window Closed`).
+   - If `status in ('Failed', 'Window Closed')`: if `status == 'Failed'` (not `Window Closed`), **insert `hold_id` into `notified_released_holds` *before* calling `release`** (preventing race with `orders-payments` `credits-released` callback, `D-025`); then call `POST /v1/holds/{hold_id}/release` (`X-Idempotency-Key: release:<turn_id>`, `reason="caller_release"`, backed by `hold_settlement_outbox`) and send the warm Pandit ji apology (if `Failed`).
 8. **Cleanup:** Cancel heartbeat task, clear `active_hold_id`, `active_turn_id`, `active_turn_is_paid`, mark `turn_queue_items.status = 'completed'`.
 
 ### 6.4 Callbacks & Admin Operations
@@ -404,8 +527,32 @@ Worker polls `turn_queue_items` (`status='queued'`) via `SELECT ... FOR UPDATE S
 - **`PaymentConfirmedUseCase`:** Dedup by `event_id`. Call `messaging-gateway` `Check Reachability`. If `reachable == False` or `user.is_opted_out == True`: drop notice silently. Else send warm Pandit ji payment confirmation and insert `delayed_flow_jobs(job_type='post_payment_settle', run_at=now+90s)` (0 credit hold).
 - **`CreditsReleasedUseCase`:** Dedup by `event_id`. If `release_reason == 'caller_release'` and `hold_id` exists in `notified_released_holds`, skip duplicate notice. Else call `Check Reachability`; if reachable & not opted out, send 1 warm Pandit ji notice.
 - **`AdminUserUseCase`:**
-  - `resume(user_id, operator_id)`: Sets `abuse_paused = False`, `abuse_strike_count = 0`, logs audit event.
-  - `delete(user_id, operator_id)`: Collects ONLY user-private non-null `audio_media_id`s from `chat_messages` (never shared `chart_media_id`s owned by `astrology-kundli`), deletes `user_accounts` (cascading all `db_brain` tables and unlinking `chart_media_id` in one txn), then calls `media-storage` `POST /v1/media/batch-delete` (`X-Idempotency-Key: del-user:<user_id>`, best-effort with Ops alert on failure).
+  - `resume(user_id, operator_id)`: Sets `abuse_paused = False`, `abuse_strike_count = 0`, `is_underage_blocked = False`, logs audit event.
+  - `update_routing(user_id, tester_group, flow_override, operator_id)`: Updates `user_accounts.tester_group` and/or `flow_override` (`legacy`, `conv_v2`, `agent_trial`, or `null`). Effective flow precedence: `user.flow_override > tester_flow_overrides[tester_group] > default_flow`.
+  - `delete(user_id, operator_id)`: Collects ONLY user-private non-null `audio_media_id`s from `chat_messages` (never shared `chart_media_id`s owned by `astrology-kundli`), deletes `user_accounts` (cascading all `db_brain` tables and unlinking `chart_media_id` in one txn), then — **only if `len(audio_media_ids) > 0`** (respecting `media-storage` `minItems: 1`) — calls `media-storage` `POST /v1/media/batch-delete` (`X-Idempotency-Key: del-user:<user_id>`, best-effort with Ops alert on failure).
+
+### 6.5 Legacy 6-Stage + Mind Pass, Birth Uncertainty & Post-Confirm Edit (`D-022`, `D-023`)
+- **6-Stage Pipeline:** (1) Onboarding/Consent → (2) Birth Collection & India City Disambiguation (max 2 attempts → top match) → (3) Read-back & Confirmation (auto-confirms after `2` read-backs) → (4) Durable Probing (`2–3` probes or immediate stop if hurried/detailed; 0 credits held) → (5) Reading Delivery (Free Overview or Paid 8-part + `SAAR`) → (6) **Mind Pass** (prepends warm empathy on worry/grief, answers side-talk without losing stage, emits 6h-cooldown ops alert on anger/human-help request).
+- **5 Birth Uncertainty Rules & Configurable Midpoints (`service_config.birth_uncertainty_defaults`, `D-023`):**
+  1. Daypart-only time → `morning: "09:00:00"`, `afternoon: "14:00:00"`, `evening: "19:00:00"`, `night: "22:00:00"` (`time_accuracy="Approximate"`).
+  2. Unknown time → `"12:00:00"` (`time_accuracy="Approximate"`).
+  3. Month+year only → day `"15"` (`birth_date_is_estimated=True`).
+  4. Year only → `"07-01"` (`birth_date_is_estimated=True`).
+  5. Partial multi-turn DOB → stitched in `partial_dob_json` across turns until complete or estimated.
+- **Post-Confirm Birth Edit Flow (`D-022`):** Collect & confirm updated birth details → call `orders-payments` `POST /v1/entitlements/check` (`action_type="post_confirm_edit"`) → if `credits_required > 0`, persist `pending_precautionary_json` and show precautionary notice (if `eligible == False`, route to paywall) → on user confirmation (or if `credits_required == 0`), call `astrology-kundli` `POST /v1/kundlis` **first**, then (if `credits_required > 0`) call `orders-payments` `POST /v1/credits/spend` (`X-Idempotency-Key: spend:edit:<turn_id>`) and update `birth_profiles` (`kundli_id`, `chart_media_id`, normalized fields).
+
+### 6.6 Conversational v2 Flow (`REQ-CONV-004`)
+- Active **only** post-consent and pre-`has_received_free_overview` when routed to `conv_v2`.
+- Uses `llm` (`task_type="live_agent"`, `structured_json`) to collect birth details and listen fluidly while maintaining `live_sheet_json`.
+- **Anti-Hallucination & Automatic Legacy Fallback:** Validates extracted fields against user turns (never invents DOB/time/city); if an estimate is applied in `conv_v2`, transitions directly to `confirmed`. On any `llm` error, invalid schema, or guardrail breach, seamlessly falls back to `legacy` flow for the current turn without losing collected fields.
+
+### 6.7 Agent Trial (`Shadow` / `Live` / `Lead`) & `delayed_flow_jobs` (`REQ-CONV-005`, `D-015`)
+- **Agent Trial Modes:**
+  - `Shadow`: Runs `live_agent` asynchronously in parallel with `legacy`, evaluates `quality_judge` + `persona_guardrails`, and writes `shadow_trial_logs` without altering the user-visible Legacy reply.
+  - `Live`: Uses `live_agent` reply only if `persona_guardrails` and `quality_judge` pass; otherwise falls back to Legacy + Mind Pass.
+  - `Lead`: `live_agent` drives tool/flow decisions with Mind Pass safety fallback on any guardrail violation.
+- **`delayed_flow_jobs` (`90s` / `120s`):**
+  - `post_payment_settle` (`run_at = now + 90s`, scheduled on `payment.confirmed`): checks `Check Reachability`; if user hasn't replied and `paid_probe_enabled=True`, asks 1 focused paid probe and schedules `paid_probe_timeout` (`+120s`, 0 credits held). If user already gave a clear pre-payment question (`pending_payment_question`) and `paid_probe_enabled=False` (or `paid_probe_timeout` fires), initiates `ReadingOrchestrator` **with precautionary notice skipped only if user explicitly confirmed credit deduction before paying**, otherwise sends precautionary notice first.
 
 ---
 
@@ -482,10 +629,10 @@ Single-layer retry ownership (`D-014`): `conversation-brain` never duplicates ve
 | :--- | :--- | :-: | :--- | :--- |
 | `messaging-gateway` (`:8001`) | `POST /v1/messages`, `POST /v1/activity/typing`, `GET /v1/users/{ch}/{id}/reachability` | `15s` / `5s` | **0 retries on `Uncertain`** (`REQ-MSG-025`); Part 2+ `Failed`: max 2 retries then text fallback | Part 1 `Failed`/`Window Closed` → `Release Hold`; Part 1 `Uncertain` → optimistic `Commit` + Ops alert; `typing` ignored; `reachability` error drops async notice safely |
 | `voice-speech` (`:8002`) | `POST /v1/tts` *(STT is Gateway-side per `D-013`)* | `185s` | **0 retries** (owned by `voice-speech`) | Auto text fallback for that self-contained part + Ops alert on `Budget Exceeded`/`Service Disabled` |
-| `llm` (`:8003`) | `POST /v1/generate` | `50s` interactive / `130s` long-form (above `llm`'s `45s`/`120s` ceilings) | **0 generic retries**; 1 compaction retry ONLY on `Invalid Input / Limit Exceeded` | `Refused / Blocked` → safe alternative; `All Providers Failed`/`Budget`/`Disabled` → `Release Hold`, warm apology + Ops alert; `scripture_remedy_enrichment` error → chart facts alone |
-| `astrology-kundli` (`:8005`) | `POST /v1/locations/resolve`, `POST /v1/kundlis`, `GET /v1/kundlis/{id}`, `GET /v1/kundlis/{id}/transits`, `POST /v1/kundlis/{id}/chart-image` | `25s` / `10s` | **0 retries** (backup owned by `astrology-kundli`) | `Not Found` → silently re-create from saved birth details; `Partial Result`/`Image Storage Failed` → proceed with core reading + Ops alert; `Needs Location` → ask user (0 credits); `Quota`/`Disabled`/`All Failed` → `Release Hold`, warm pause + Ops alert |
+| `llm` (`:8003`) | `POST /v1/generate` | `50s` interactive / `130s` long-form (above `llm`'s `45s`/`120s` ceilings) | **0 generic retries**; 1 compaction retry ONLY on `Invalid Input / Limit Exceeded` | `Refused / Blocked by Provider` → safe alternative; `All Providers Failed`/`Formatting Error` (`502`)/`Budget Exceeded`/`Service Disabled` → `Release Hold`, warm apology + Ops alert; `scripture_remedy_enrichment` error → chart facts alone; `SAAR` error → non-fatal (deliver main reading + warning alert) |
+| `astrology-kundli` (`:8005`) | `POST /v1/locations/resolve`, `POST /v1/kundlis`, `GET /v1/kundlis/{id}`, `GET /v1/kundlis/{id}/transits`, `POST /v1/kundlis/{id}/chart-image` | `25s` / `10s` | **0 retries** (backup owned by `astrology-kundli`) | `Not Found` → silently re-create from saved birth details; `Partial Result`/`Image Storage Failed` → proceed with core reading + Ops alert; `Needs Location / Boundary Review` → ask user (0 credits); `Quota`/`Disabled`/`All Failed` → `Release Hold`, warm pause + Ops alert |
 | `orders-payments` (`:8006`) | `entitlements/check`, `holds` + `heartbeat`/`commit`/`release`, `credits/spend`, `catalog/offers`, `payments/start`, `manual-claims`, `balance-history` | `10s` | 2× idempotent backoff on network/5xx for `commit`/`release`/`heartbeat` (same `X-Idempotency-Key`) | `Hold Already Active` → queue/wait; `Hold Expired` → abort send & apologize; `Duplicate Claim / UTR` → inform user; `Payment Provider Unavailable`/`Disabled` → retry shortly + Ops alert |
-| `media-storage` (`:8007`) | `POST /v1/media/batch-delete` (admin delete only) | `15s` | 1 retry on 5xx | Log & emit Ops alert; `db_brain` PII deletion still succeeds |
+| `media-storage` (`:8007`) | `GET /v1/media/{id}` (`check_media_info`), `POST /v1/media/batch-delete` (admin delete only, skipped if 0 IDs) | `15s` | 1 retry on 5xx | Log & emit Ops alert; `db_brain` PII deletion still succeeds |
 | `db_brain` (Postgres 18) | Local DB | `5s` | Pool reconnect | `/readyz` & `POST /v1/turns` return `503` (Gateway retries) |
 
 ---
@@ -525,7 +672,7 @@ Single-layer retry ownership (`D-014`): `conversation-brain` never duplicates ve
 | `LOG_LEVEL` | No | `INFO` | `structlog` level |
 
 ### Runtime Config (`service_config` Defaults, Hot-Updatable via `PATCH /v1/admin/config`)
-`default_flow="legacy"`, `tester_flow_overrides={}`, `agent_trial_mode="off"`, `default_language="hinglish"`, `language_auto_switch_streak=2`, `default_reply_mode="voice"`, `english_voice_enabled=false`, `in_chat_birth_form_enabled=true` (Web Form dropped, `D-NA-01`), `consent_decline_cooldown_hours=24`, `auto_confirm_readback_count=2`, `max_city_disambiguation_attempts=2`, `max_free_probes=2` (max 3), `paid_probe_enabled=true`, `paid_probe_timeout_sec=120`, `post_payment_settle_sec=90`, `hold_heartbeat_interval_sec=60`, `hold_max_ceiling_sec=900`, `voice_fallback_timeout_sec=180`, `voice_part_max_chars=4000`, `context_compaction_threshold_pct=60`, `paywall_daily_cap=3`, `paywall_min_gap_hours=6`, `abuse_handover_strikes=2` (`abuse_window_hours=24`), `underage_cutoff_years=18`, `child_safe_cutoff_years=12`, `crisis_helplines={"self_harm":"14416","emergency":"112","women":"181"}`.
+`default_flow="legacy"`, `tester_flow_overrides={}`, `agent_trial_mode="off"`, `default_language="hinglish"`, `language_auto_switch_streak=2`, `default_reply_mode="voice"`, `english_voice_enabled=false`, `in_chat_birth_form_enabled=true` (Web Form dropped, `D-NA-01`), `consent_decline_cooldown_hours=24`, `auto_confirm_readback_count=2`, `max_city_disambiguation_attempts=2`, `max_free_probes=2` (max 3), `max_free_followups_per_reading=5` (`D-022`), `paid_probe_enabled=true`, `paid_probe_timeout_sec=120`, `post_payment_settle_sec=90`, `hold_heartbeat_interval_sec=60`, `hold_max_ceiling_sec=900`, `voice_fallback_timeout_sec=180`, `voice_part_max_chars=4000`, `context_compaction_threshold_pct=60`, `paywall_daily_cap=3`, `paywall_min_gap_hours=6`, `abuse_handover_strikes=2` (`abuse_window_hours=24`), `underage_cutoff_years=18`, `child_safe_cutoff_years=12`, `crisis_helplines={"self_harm":"14416","emergency":"112","women":"181"}`, `birth_uncertainty_defaults={"morning":"09:00:00","afternoon":"14:00:00","evening":"19:00:00","night":"22:00:00","unknown":"12:00:00","month_only_day":15,"year_only_month_day":"07-01"}` (`D-023`).
 
 ---
 
@@ -550,10 +697,17 @@ Single-layer retry ownership (`D-014`): `conversation-brain` never duplicates ve
 | 15 | `REQ-CONV-004`–`005` | `conv_v2` throws error; `agent_trial_mode="shadow"` | Turns processed | `conv_v2` falls back to `legacy`; Shadow logs to `shadow_trial_logs` without altering live reply |
 | 16 | `REQ-CONV-014` | Uncompacted history hits 60% context budget | Next turn runs | Compacts oldest turns into `compacted_summaries` weighting recent turns higher |
 | 17 | `REQ-CONV-003`, `013` | Legacy user expresses worry/anger or asks side-talk mid-birth-collection | Turn processed | Answers side-talk without losing birth stage; Mind Pass prepends empathy on worry, alerts team (6h cooldown) on anger |
-| 18 | `REQ-CONV-017`, `024` | Free overview & paid grief/body/minor readings | Readings generated | Free overview delivers 2–3 msgs + chart image; Paid delivers 8 structured parts + `SAAR` with grief/body/minor overrides; if `orders-payments` fails on commit, `hold_settlement_outbox` retries until committed |
+| 18 | `REQ-CONV-017`, `024` | Free overview & paid grief/body/minor readings | Readings generated | Free overview sends chart image first best-effort (`msg:<turn_id>:chart:a1`) then Part 1 (`msg:<turn_id>:p1:a1`) committing on Part 1; Paid delivers 8 parts + `SAAR` (non-fatal if `SAAR` fails) with grief/body/minor overrides; `hold_settlement_outbox` retries up to 20 attempts (`404`/`400` → `dead_letter` + critical alert) |
+| 19 | `REQ-CONV-007` (`D-018`) | Paid reading is in flight (`active_hold_id` set) AND user is `is_opted_out=true` or `abuse_paused=true` | Domestic violence (`112`/`181`) or self-harm turn arrives | Crisis bypasses all 4 gates, sends helpline immediately, enqueues `release(reason="safety_turn")` via `hold_settlement_outbox`, and sets `suppress_delivery=true` so in-flight reading is not sent |
+| 20 | `REQ-CONV-006` (`D-019`) | Active user sends `"STOP"`, then later sends a question; another sends `"text only"` | Turns processed | Opt-out sends 1 short goodbye & sets `is_opted_out=true`; returning turn auto-resumes & processes immediately; reply-mode command updates `reply_mode="text"` |
+| 21 | `REQ-CONV-007` (`D-019`) | User sends sexual advance or hard-refusal topic (sex determination / black magic / death) | Turn processed | Firm polite boundary / legal refusal; 0 credits charged; does not advance reading flow |
+| 22 | `REQ-CONV-008` (`D-019`) | User declines consent, then returns later and accepts | Turns processed | Decline sends 1 short goodbye; returning turn re-shows T&C/consent prompt; on accept, replays `held_first_message` |
+| 23 | `REQ-CONV-015` | Paid reading holds per-user lock (`active_turn_is_paid=true`) | Turn 2 arrives | Queued in `turn_queue_items`; sends 1 rate-limited (5m) wait notice; processed after Turn 1 finishes |
+| 24 | `REQ-CONV-020` | User has `pending_payment_order_id` and submits 12-char UTR | Turn processed | Calls `orders-payments` `POST /v1/manual-claims`; clears `pending_utr_claim` on `Success`; handles `Duplicate Claim / UTR` politely |
+| 25 | `F-023`, `D-025` | User has 2 voice messages + 1 shared `chart_media_id` (and another user has 0 audio IDs) | `DELETE /v1/admin/users/{id}` called | Cascades `db_brain` PII, calls `media-storage` `batch-delete` ONLY for user-private audio IDs (never `chart_media_id`; skips `batch-delete` when 0 audio IDs) |
 
 ---
 
 ## 14. Open Questions
 
-None — all decisions are APPROVED (`D-001`–`D-015`, `D-NA-01`–`D-NA-03`) and all cross-service contracts are aligned.
+None — all decisions are APPROVED (`D-001`–`D-025`, `D-NA-01`–`D-NA-03`) and all cross-service contracts are aligned.

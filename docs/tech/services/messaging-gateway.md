@@ -139,15 +139,16 @@ services/messaging-gateway/
 Follows [02-orchestration.md](../02-orchestration.md) and [flows.md](../contracts/flows.md) (`D-013`, `D-014`, `D-015`):
 
 ### Flows Coordinated / Joined
-1. **Inbound Webhook → Media Store → Burst Settle → Parallel STT → Forward to Brain (Owner):**
-   - Receives WhatsApp webhook → verifies HMAC → persists dedup & gating check → for voice items, resolves WhatsApp media URL and calls `media-storage` (`POST /v1/media`, `30s` timeout) → appends item to `burst_buffers` & `burst_items`.
-   - `worker/` polls due bursts every `1s` (`SELECT ... FOR UPDATE SKIP LOCKED`), marks burst `transcribing` (`stt_started_at = now()`), runs `asyncio.gather` parallel `POST /v1/stt` to `voice-speech` for all voice items (`≤180s`).
-   - On all items succeeding: builds `user.turn.received` payload (all items as text + `original_modality`, `audio_media_id`, `detected_language`, `audio_duration_sec`) and writes it to `callback_outbox` atomically with `burst_buffers.status = 'completed'`.
+1. **Inbound Webhook → Async Media Store → Burst Settle → Parallel STT → Forward to Brain (Owner):**
+   - Receives WhatsApp webhook → verifies HMAC → persists dedup & gating check (normalizing `channel_user_id` to digits-only E.164 without `+`) → appends item to `burst_buffers` & `burst_items` (voice items start with `media_fetch_status = 'pending'` and `provider_media_id`, returning HTTP `200` within `<500ms`).
+   - `worker/` (`1s` poll) claims pending voice `burst_items` via `fetch_locked_until`, resolves WhatsApp media URL, and calls `media-storage` (`POST /v1/media`, `35s` timeout) to populate `audio_media_id` (`media_fetch_status = 'stored'`). If any voice item fails `Store Media`, the worker marks the item `'failed'`, marks the parent `burst_buffers.status = 'failed'` (never forwarding a partial burst, `D-024`), and sends the rate-limited `voice_store_error` notice.
+   - `worker/` polls due bursts every `1s` (`SELECT ... FOR UPDATE SKIP LOCKED`), marks burst `transcribing` (`stt_started_at = now()`, `locked_until = now() + 210s`), runs `asyncio.gather` parallel `POST /v1/stt` to `voice-speech` for all voice items (`≤180s`), and re-claims stale `transcribing` bursts when `locked_until <= now()` within `stuck_voice_timeout_sec`.
+   - On all items succeeding: builds complete `SignalEnvelope` JSON for `user.turn.received` (all items as text + `original_modality`, `audio_media_id`, `detected_language`, `audio_duration_sec`, `interactive_reply`) and writes it to `callback_outbox.payload_json` atomically with `burst_buffers.status = 'completed'`.
    - On any STT failure / `Needs Clarification` / stuck-voice timeout (`>360s`): marks burst `failed`, sends rate-limited (5m cooldown) polite retry notice to user, and emits an `AlertSink` event on provider/budget/service failures.
 2. **Outbound Message Delivery (Participant called by `conversation-brain`):**
-   - Validates input limits → enforces 24h window (`Window Closed` if expired) → if `voice`/`image`, fetches internal temp link from `media-storage`, downloads bytes into memory, sends via `ChannelAdapter`, discards bytes immediately → persists `outbound_messages` → returns `Accepted` / `Window Closed` / `Failed` / `Uncertain` synchronously.
+   - Validates input limits → reserves `outbound_messages(status='Pending')` in a short tx (`409` on concurrent duplicate `Pending`, replay on settled duplicate) → enforces `blocklist_entries` (`Failed`, `failure_reason="Blocked"`) and 24h window (`Window Closed` if expired) → if `voice`/`image`, fetches internal temp link from `media-storage`, downloads bytes into memory (`3s` timeout, 1 retry = `6s`), sends via `ChannelAdapter` (`9s` timeout), discards bytes immediately → updates `outbound_messages` → returns `Accepted` / `Window Closed` / `Failed` / `Uncertain` synchronously.
 3. **WhatsApp Delivery Receipt Callback (Owner):**
-   - Receives WhatsApp `statuses` webhook → updates `outbound_messages` monotonically (`Accepted → Delivered → Read`; or `Failed`) → inserts `message.delivery.updated` into `callback_outbox` → `worker/` delivers to `conversation-brain` (`POST /v1/callbacks/delivery-status`).
+   - Receives WhatsApp `statuses` webhook → updates `outbound_messages` monotonically (`Accepted → Delivered → Read`; `Accepted`/`Delivered → Failed` only, never `Read → Failed`) → inserts complete `SignalEnvelope` JSON for `message.delivery.updated` into `callback_outbox.payload_json` → `worker/` delivers verbatim to `conversation-brain` (`POST /v1/callbacks/delivery-status`).
 
 ### State Owned
 `blocklist_entries`, `allowlist_entries`, `channel_session_states`, `inbound_dedup_records`, `burst_buffers`, `burst_items`, `outbound_messages`, `notice_cooldowns`, `callback_outbox`, `service_config` ([ownership.md](../contracts/ownership.md)).
@@ -156,7 +157,7 @@ Follows [02-orchestration.md](../02-orchestration.md) and [flows.md](../contract
 - **Webhook HTTP ACK (`02-orchestration.md` §1):** `< 500ms` for ALL webhooks (text, voice, interactive, status). Inbound voice notes are persisted immediately as `pending_media_fetch` inside `burst_items`, returning HTTP `200` right away while `worker/` runs `resolve_media_download()` + `media-storage` `POST /v1/media` (`35s` timeout) asynchronously before settling the burst.
 - **Inbound Voice Burst End-to-End (Flow A):** `Store Media (≤30s)` + `Burst Settle (≤60s)` + `Parallel STT (≤180s)` + `Forward to Brain (≤5s)` = **`275s` worst-case**.
 - **Stuck-Voice Safety Ceiling:** Default **`360s` (6 minutes)** from `stt_started_at` (strictly above `voice-speech`'s `180s` retry ceiling).
-- **Outbound `POST /v1/messages`:** `≤ 15s` (temp link + download + WhatsApp upload/send).
+- **Outbound `POST /v1/messages`:** `≤ 15s` (`media-storage` temp-link + download `3s` with 1 retry = `6s` max + WhatsApp upload/send `9s` = `15s` worst-case, matching `02-orchestration.md` §5 Flow B).
 
 ### Compensation & Retry Ownership (`D-014`)
 - `messaging-gateway` **never** retries `voice-speech` STT (`voice-speech` owns the 180s provider failover loop) and **never** retries `media-storage` source downloads (`media-storage` owns the 30s fetch retry).
@@ -179,21 +180,21 @@ Shared runtime configuration table (`D-009`).
 | `updated_by` | `VARCHAR(100)` | `NOT NULL DEFAULT 'system'` | Operator ID or `'system'` |
 
 ### 4.2 `blocklist_entries`
-Uniform cross-channel blocklist (`REQ-MSG-011`).
+Uniform cross-channel blocklist (`REQ-MSG-011`). WhatsApp `channel_user_id` values are always normalized to **digits-only E.164 without leading `+`** (strip spaces, hyphens, parentheses, and `+`) on both admin endpoints and webhooks (`D-024`).
 | Column | Type | Constraints | Notes |
 | :--- | :--- | :--- | :--- |
 | `id` | `VARCHAR(40)` | `PRIMARY KEY` | Prefixed UUIDv7 (`blk_...`) |
-| `channel_user_id` | `VARCHAR(128)` | `NOT NULL UNIQUE` | Normalized phone/user ID (uniform across channels) |
+| `channel_user_id` | `VARCHAR(128)` | `NOT NULL UNIQUE` | Normalized phone/user ID (digits-only E.164 without `+` for WhatsApp) |
 | `reason` | `TEXT` | `NULL` | Optional operator reason |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 | `created_by` | `VARCHAR(100)` | `NOT NULL` | `X-Operator-Id` |
 
 ### 4.3 `allowlist_entries`
-Allowlist & designated tester registry (`REQ-MSG-012`, `REQ-MSG-013`).
+Allowlist & designated tester registry (`REQ-MSG-012`, `REQ-MSG-013`). Same `channel_user_id` normalization as `blocklist_entries`.
 | Column | Type | Constraints | Notes |
 | :--- | :--- | :--- | :--- |
 | `id` | `VARCHAR(40)` | `PRIMARY KEY` | Prefixed UUIDv7 (`alw_...`) |
-| `channel_user_id` | `VARCHAR(128)` | `NOT NULL UNIQUE` | Normalized phone/user ID |
+| `channel_user_id` | `VARCHAR(128)` | `NOT NULL UNIQUE` | Normalized phone/user ID (digits-only E.164 without `+` for WhatsApp) |
 | `is_tester` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Bypasses Global Pause & Approved-Only gating |
 | `note` | `TEXT` | `NULL` | |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
@@ -260,11 +261,14 @@ Ordered items inside a burst (`REQ-MSG-005`, `REQ-MSG-020`).
 | `audio_media_id` | `VARCHAR(40)` | `NULL` | `med_...` populated once worker finishes `Store Media` |
 | `provider_media_id` | `VARCHAR(128)` | `NULL` | WhatsApp media ID queued for async `Store Media` fetch |
 | `media_fetch_status` | `VARCHAR(16)` | `NOT NULL DEFAULT 'stored'` | `'pending' \| 'stored' \| 'failed'` (voice starts `'pending'`) |
+| `fetch_locked_until` | `TIMESTAMPTZ` | `NULL` | Worker lease (`now() + 45s`) for `1s` async voice-fetch worker |
 | `audio_duration_sec` | `DOUBLE PRECISION` | `NULL` | Returned by `voice-speech` |
 | `detected_language` | `VARCHAR(32)` | `NULL` | Returned by `voice-speech` |
-| `interactive_reply_json` | `JSONB` | `NULL` | Raw structured interactive selection |
+| `interactive_reply_json` | `JSONB` | `NULL` | Typed structured interactive selection (`button_reply \| list_reply \| flow_reply`) |
 | `arrived_at` | `TIMESTAMPTZ` | `NOT NULL` | |
-- **Constraint:** `UNIQUE (burst_id, item_index)`.
+- **Constraints & Indexes:**
+  - `UNIQUE (burst_id, item_index)`.
+  - Partial index `idx_burst_items_pending_fetch ON burst_items (arrived_at) WHERE media_fetch_status = 'pending'` (fast `1s` async voice-fetch worker poll).
 
 ### 4.8 `outbound_messages`
 Tracks every outbound send attempt & delivery receipt lifecycle (`REQ-MSG-006`, `REQ-MSG-009`, `REQ-MSG-025`).
@@ -274,13 +278,14 @@ Tracks every outbound send attempt & delivery receipt lifecycle (`REQ-MSG-006`, 
 | `idempotency_key` | `VARCHAR(128)` | `NOT NULL UNIQUE` | From `X-Idempotency-Key` |
 | `turn_id` | `VARCHAR(40)` | `NULL` | Correlated `trn_...` |
 | `channel` | `VARCHAR(32)` | `NOT NULL` | `'whatsapp'` |
-| `channel_user_id` | `VARCHAR(128)` | `NOT NULL` | |
+| `channel_user_id` | `VARCHAR(128)` | `NOT NULL` | Normalized digits-only E.164 without `+` |
 | `message_type` | `VARCHAR(32)` | `NOT NULL` | `text \| voice \| image \| interactive` |
 | `media_id` | `VARCHAR(40)` | `NULL` | `med_...` if voice/image |
 | `provider_message_id` | `VARCHAR(128)` | `NULL` | WhatsApp `wamid.*` returned on `Accepted` |
-| `status` | `VARCHAR(32)` | `NOT NULL` | `Accepted \| Delivered \| Read \| Failed \| Uncertain \| Window Closed` |
+| `status` | `VARCHAR(32)` | `NOT NULL` | `Pending \| Accepted \| Delivered \| Read \| Failed \| Uncertain \| Window Closed` |
 | `used_text_fallback` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | `TRUE` if voice fell back to text |
-| `failure_reason` | `TEXT` | `NULL` | Sanitized reason |
+| `failure_reason` | `TEXT` | `NULL` | Sanitized reason (e.g., `"Blocked"`) |
+| `response_json` | `JSONB` | `NULL` | Settled `SendMessageEnvelope` JSON replayed on idempotent retry |
 | `trace_id` | `VARCHAR(40)` | `NOT NULL` | |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
@@ -305,7 +310,7 @@ Durable Postgres outbox for at-least-once callbacks to `conversation-brain` (`D-
 | `event_id` | `VARCHAR(40)` | `PRIMARY KEY` | `evt_...` |
 | `event_type` | `VARCHAR(64)` | `NOT NULL` | `user.turn.received \| message.delivery.updated` |
 | `target_path` | `VARCHAR(128)` | `NOT NULL` | `/v1/turns` or `/v1/callbacks/delivery-status` |
-| `payload_json` | `JSONB` | `NOT NULL` | Exact contract payload |
+| `payload_json` | `JSONB` | `NOT NULL` | Complete `SignalEnvelope` JSON (POSTed verbatim by `DispatchOutboxUseCase`) |
 | `trace_id` | `VARCHAR(40)` | `NOT NULL` | |
 | `turn_id` | `VARCHAR(40)` | `NULL` | |
 | `status` | `VARCHAR(32)` | `NOT NULL DEFAULT 'pending'` | `pending \| delivered \| dead_letter` |
@@ -347,7 +352,7 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
     "fallback_text": "string | null",
     "caption": "string | null",
     "interactive": {
-      "subtype": "buttons | list | cta_url | flow",
+      "subtype": "buttons | list | cta_url | flow_form",
       "body_text": "string",
       "header_text": "string | null",
       "footer_text": "string | null",
@@ -364,15 +369,17 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
     }
   }
   ```
-- **Validation (`400 Invalid Input`):**
+  *(Typed discriminated union on `subtype` in [messaging-gateway.yaml](../contracts/api/messaging-gateway.yaml): `buttons`, `list`, `cta_url`, `flow_form`.)*
+- **Validation (`400 Invalid Input` via `ErrorEnvelope` for domain limits; `422` via `ErrorEnvelope` for schema/type errors):**
   - `message_type == "text"`: `text` required, non-empty, `len(text) <= 4096` (`REQ-MSG-021`).
   - `message_type == "voice"`: `media_id` required; if `fallback_text` provided, `len(fallback_text) <= 4096`.
   - `message_type == "image"`: `media_id` required; if `caption` provided, `len(caption) <= 1024` (`REQ-MSG-023`).
-  - `message_type == "interactive"`: `interactive` required; `buttons`: `1..3` items; `list`: `1..10` items; `cta_url`: valid HTTPS URL; `flow`: `flow_id` and `flow_cta` required (`REQ-MSG-024`).
+  - `message_type == "interactive"`: `interactive` required; `buttons`: `1..3` items; `list`: `1..10` items; `cta_url`: valid HTTPS URL; `flow_form`: `flow_id` and `flow_cta` required (`REQ-MSG-024`).
+- **Concurrency Conflict (`409` via `ErrorEnvelope`):** Returned if an identical `X-Idempotency-Key` is currently in-flight (`status == "Pending"`).
 - **Response (`200 OK`):** `SendMessageEnvelope`:
   - `status`: `"Accepted" | "Window Closed" | "Failed" | "Uncertain"`
   - `data`: `{ "message_id": "msg_019...", "used_text_fallback": false }`
-  - `error`: populated on `Failed`, `Window Closed`, or `Uncertain`.
+  - `error`: populated on `Failed` (including `failure_reason="Blocked"`), `Window Closed`, or `Uncertain`.
 
 ### 5.4 `POST /v1/activity/typing`
 - **Auth:** `X-Internal-Api-Key` + `X-Caller-Service`.
@@ -381,6 +388,11 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
 
 ### 5.5 `GET /v1/users/{channel}/{channel_user_id}/reachability`
 - **Auth:** `X-Internal-Api-Key` + `X-Caller-Service`.
+- **Evaluation Priority (`D-024`):** Normalizes `channel_user_id` (digits-only E.164 without `+` for WhatsApp), then evaluates strictly in order:
+  1. `blocklist_entries` match → `reachable: false, reason: "Blocked"`
+  2. `access_mode == "approved_only"` and not in `allowlist_entries` → `reachable: false, reason: "Disallowed"`
+  3. `last_inbound_at is None` or `now() > last_inbound_at + 24h` → `reachable: false, reason: "Window Closed"`
+  4. Else → `reachable: true, reason: "Window Open"`
 - **Response (`200 OK`):**
   ```json
   {
@@ -397,11 +409,11 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
   ```
 
 ### 5.6 Admin & Health Endpoints
-- `GET /v1/admin/config` (`X-Admin-Api-Key`) → returns effective runtime config map.
+- `GET /v1/admin/config` (`X-Admin-Api-Key` + `X-Operator-Id`) → returns effective runtime config map.
 - `PATCH /v1/admin/config` (`X-Admin-Api-Key` + `X-Operator-Id`) → validates and updates `service_config` keys; invalidates 30s cache immediately (`D-009`).
-- `POST /v1/admin/blocklist` (`X-Admin-Api-Key` + `X-Operator-Id`) → `{ "action": "add | remove", "channel_user_id": "...", "reason": "..." }`.
-- `POST /v1/admin/allowlist` (`X-Admin-Api-Key` + `X-Operator-Id`) → `{ "action": "add | remove", "channel_user_id": "...", "is_tester": false, "note": "..." }`.
-- `GET /v1/admin/metrics` (`X-Admin-Api-Key`) → counters: `inbound_received`, `inbound_deduped`, `inbound_blocked`, `inbound_paused`, `bursts_flushed`, `stt_succeeded`, `stt_failed`, `outbound_accepted`, `outbound_window_closed`, `outbound_failed`, `outbound_uncertain`, `outbox_pending`, `outbox_dead_letter`.
+- `POST /v1/admin/blocklist` (`X-Admin-Api-Key` + `X-Operator-Id`) → `{ "action": "add | remove", "channel_user_id": "...", "reason": "..." }` (normalizes WhatsApp `channel_user_id` to digits-only E.164 without `+`).
+- `POST /v1/admin/allowlist` (`X-Admin-Api-Key` + `X-Operator-Id`) → `{ "action": "add | remove", "channel_user_id": "...", "is_tester": false, "note": "..." }` (normalizes WhatsApp `channel_user_id` to digits-only E.164 without `+`).
+- `GET /v1/admin/metrics` (`X-Admin-Api-Key` + `X-Operator-Id`) → counters (`inbound_received`, `inbound_deduped`, `inbound_blocked`, `inbound_paused`, `bursts_flushed`, `stt_succeeded`, `stt_failed`, `outbound_accepted`, `outbound_window_closed`, `outbound_failed`, `outbound_uncertain`) are process-local in-memory counters (reset on restart); `outbox_pending` and `outbox_dead_letter` are live DB-queried gauges from `callback_outbox`.
 - `GET /healthz` → `200 { "status": "ok" }`.
 - `GET /readyz` → executes `SELECT 1` on `db_gateway`; `200` or `503`.
 
@@ -414,12 +426,13 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
 2. Parse payload via `ChannelAdapter.parse_webhook()` into normalized inbound messages and delivery status events.
 3. For each **delivery status event**:
    - Open `UnitOfWork`: look up `outbound_messages` by `(channel, provider_message_id)`. If not found, ignore.
-   - Apply monotonic transition (`Accepted → Delivered → Read`, or `* → Failed`). If status did not advance (duplicate/out-of-order webhook), commit no-op.
-   - Else update `outbound_messages.status`, `failure_reason`, `updated_at`, and insert `message.delivery.updated` into `callback_outbox` in the **same transaction**.
+   - Apply monotonic transition (`Accepted → Delivered → Read`, or `Accepted`/`Delivered → Failed` only — never `Read → Failed`). If status did not advance (duplicate/out-of-order webhook), commit no-op.
+   - Else update `outbound_messages.status`, `failure_reason`, `updated_at`, and insert complete `SignalEnvelope` JSON for `message.delivery.updated` into `callback_outbox.payload_json` in the **same transaction**.
 4. For each **inbound message event**:
+   - **Normalize ID (`D-024`):** Normalize WhatsApp `channel_user_id` to digits-only E.164 without leading `+` (strip whitespace, hyphens, parentheses, `+`).
    - **Dedup (`REQ-MSG-019`):** `INSERT INTO inbound_dedup_records ... ON CONFLICT DO NOTHING`. If 0 rows inserted, skip silently.
    - **Gating (`REQ-MSG-011`..`013`):**
-     1. Check `blocklist_entries` by `channel_user_id` → if present, **silent drop**.
+     1. Check `blocklist_entries` by normalized `channel_user_id` → if present, **silent drop**.
      2. If `access_mode == "approved_only"` and user not in `allowlist_entries` → **silent drop**.
      3. Check `channel_session_states` for `(channel, channel_user_id)`:
         - Update `last_inbound_at = arrived_at` and `last_inbound_provider_msg_id = provider_message_id` (WhatsApp 24h window reopens whenever a non-blocked/allowed user messages).
@@ -429,24 +442,33 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
      - `sticker` / `reaction`: **silent ignore**.
      - `image` / `document` / `video` / `location` (unsupported v1): send rate-limited `unsupported_media` polite notice (5m cooldown) and stop.
      - `text` with `len(text) > max_inbound_text_chars (3000)`: send rate-limited `text_too_long` polite notice (5m cooldown) and stop.
-     - `voice`: insert immediately into `burst_items` with `media_fetch_status = 'pending'` (storing `provider_media_id`) so `POST /v1/webhooks/whatsapp` returns HTTP `200` within `<500ms` (`02-orchestration.md` §1). The `1s` `worker/` resolves the WhatsApp download URL via `ChannelAdapter.resolve_media_download()`, calls `media-storage` `POST /v1/media` (`category="user_voice_notes"`, `source_url`, `source_auth_header`, `X-Idempotency-Key: wa-voice:<provider_message_id>`, timeout `35s`), and updates `audio_media_id` (`media_fetch_status = 'stored'`). If `media-storage` returns non-`Success` or times out, the worker marks the item `failed`, sends a rate-limited `voice_store_error` notice (5m cooldown), and emits `AlertSink` (`severity="error"`, `category="media_storage_inbound_error"`) on `Service Disabled`/`Storage Unavailable`/timeout. A burst waits for all `pending` voice fetches to finish before entering `transcribing`.
+     - `interactive`: derive `text` and typed `interactive_reply_json` explicitly:
+       - `button_reply`: `text = title`, `interactive_reply_json = {"type": "button_reply", "id": id, "title": title}`.
+       - `list_reply`: `text = title`, `interactive_reply_json = {"type": "list_reply", "id": id, "title": title, "description": description}`.
+       - `nfm_reply` (WhatsApp Flow): `text = body` if non-empty else canonical JSON string of `response_json`; `interactive_reply_json = {"type": "flow_reply", "name": name, "body": body, "response_json": parsed_json}`.
+     - `voice`: insert immediately into `burst_items` with `media_fetch_status = 'pending'` (storing `provider_media_id`) so `POST /v1/webhooks/whatsapp` returns HTTP `200` within `<500ms` (`02-orchestration.md` §1). The `1s` `worker/` claims rows where `media_fetch_status = 'pending' AND (fetch_locked_until IS NULL OR fetch_locked_until <= now())` (`FOR UPDATE SKIP LOCKED`, setting `fetch_locked_until = now() + 45s`), resolves the WhatsApp download URL via `ChannelAdapter.resolve_media_download()`, calls `media-storage` `POST /v1/media` (`category="user_voice_notes"`, `source_url`, `source_auth_header`, `X-Idempotency-Key: wa-voice:<provider_message_id>`, timeout `35s`), and updates `audio_media_id` (`media_fetch_status = 'stored'`, `fetch_locked_until = NULL`). If `media-storage` returns non-`Success` or times out, the worker marks `burst_items.media_fetch_status = 'failed'`, marks the parent `burst_buffers.status = 'failed'` (`failure_reason = 'voice_store_error'`, never forwarding a partial burst per `D-024`), sends a rate-limited `voice_store_error` notice (5m cooldown), and emits `AlertSink` (`severity="error"`, `category="media_storage_inbound_error"`) on `Service Disabled`/`Storage Unavailable`/timeout. A burst waits for all `pending` voice fetches to finish before entering `transcribing`.
    - **Burst enqueue (`REQ-MSG-020`):**
      - Acquire `pg_advisory_xact_lock(hashtext(channel || ':' || channel_user_id))` inside `UnitOfWork`.
      - Fetch or create `burst_buffers` row where `status = 'collecting'`.
      - Insert `burst_items` row with `item_index = burst.item_count`.
      - Increment `item_count` (and `voice_count` if `voice`).
-     - Compute quiet wait: `voice_count >= 2 → 34s`; `voice_count == 1 → 18s`; `text <= 3 words → 12s`; else `6s`.
-     - If `not burst_enabled` OR `item_count >= max_burst_items (5)`: set `run_at = now()`.
+     - Compute quiet wait: `voice_count >= 2 → 34s`; `voice_count == 1 → 18s`; `original_modality == 'interactive'` → `0s` immediate flush if sole item (`item_count == 1`), else `6s`; latest item `text` has `<= 3 words` → `12s`; else `6s`.
+     - If `not burst_enabled` OR `item_count >= max_burst_items (5)` OR `quiet_wait == 0s`: set `run_at = now()`.
      - Else: `run_at = min(now() + quiet_wait, first_item_at + max_burst_wait_sec (60s))`.
      - Commit transaction.
 
 ### 6.2 Burst Settling & Parallel STT (`FlushBurstUseCase`, `D-013`)
 Triggered by `worker/` every `1s`:
 1. Claim up to 5 due bursts in a short transaction:
-   `SELECT ... FROM burst_buffers b WHERE b.status = 'collecting' AND b.run_at <= now() AND NOT EXISTS (SELECT 1 FROM burst_items bi WHERE bi.burst_id = b.burst_id AND bi.media_fetch_status = 'pending') FOR UPDATE SKIP LOCKED`
-   - If `voice_count > 0`: update `status = 'transcribing'`, `stt_started_at = now()`, `locked_until = now() + 210s`.
-   - If `voice_count == 0`: skip STT and jump directly to step 4.
-2. Load ordered `burst_items`. For all items with `original_modality == 'voice'`, invoke `voice-speech` `POST /v1/stt` in parallel (`asyncio.gather`) passing `audio_media_id`, `turn_id`, `part_index = item_index` (HTTP timeout `190s` to accommodate `voice-speech`'s `180s` failover window).
+   - First, check for due `collecting` bursts:
+     `SELECT ... FROM burst_buffers b WHERE b.status = 'collecting' AND b.run_at <= now() AND NOT EXISTS (SELECT 1 FROM burst_items bi WHERE bi.burst_id = b.burst_id AND bi.media_fetch_status = 'pending') FOR UPDATE SKIP LOCKED`
+     - If any `burst_items` row has `media_fetch_status = 'failed'`: mark `burst_buffers.status = 'failed'`, `failure_reason = 'voice_store_error'`, commit, send rate-limited `voice_store_error` notice, and do **not** call STT or forward partial burst (`D-024`).
+     - If `voice_count > 0`: update `status = 'transcribing'`, `stt_started_at = now()`, `locked_until = now() + 210s`.
+     - If `voice_count == 0`: skip STT and jump directly to step 4.
+   - Also re-claim stale crashed `transcribing` bursts:
+     `SELECT ... FROM burst_buffers b WHERE b.status = 'transcribing' AND b.locked_until <= now() AND b.stt_started_at > now() - stuck_voice_timeout_sec FOR UPDATE SKIP LOCKED`
+     - Renew `locked_until = now() + 210s` and proceed to step 2 (only transcribing voice items where `text IS NULL`).
+2. Load ordered `burst_items`. For all items with `original_modality == 'voice'` (and `text IS NULL`), invoke `voice-speech` `POST /v1/stt` in parallel (`asyncio.gather`) passing `audio_media_id`, `turn_id`, `part_index = item_index` (HTTP timeout `190s` to accommodate `voice-speech`'s `180s` failover window).
 3. Evaluate STT results:
    - If **any** voice item returns status != `Success` (e.g., `Needs Clarification`, `Invalid Input / Limit Exceeded`, `Budget Exceeded`, `Service Disabled`, `Provider Failed / Retry Exhausted`) or raises timeout/network error:
      - Open `UnitOfWork`: set `burst_buffers.status = 'failed'`, `failure_reason = ...`; commit.
@@ -455,8 +477,8 @@ Triggered by `worker/` every `1s`:
      - Return (do **not** forward partial/broken burst to `conversation-brain`).
    - If **all** voice items succeed: update each voice `burst_items` row with `text = transcript`, `detected_language`, `audio_duration_sec`.
 4. Open `UnitOfWork`:
-   - Build `user.turn.received` payload with all `burst_items` ordered by `item_index` (`is_burst_combined = item_count > 1`).
-   - Insert into `callback_outbox` (`target_path = "/v1/turns"`, `turn_id = burst.turn_id`).
+   - Build complete `SignalEnvelope` JSON for `user.turn.received` with all `burst_items` ordered by `item_index` (`is_burst_combined = item_count > 1`).
+   - Insert into `callback_outbox` (`target_path = "/v1/turns"`, `turn_id = burst.turn_id`, `payload_json = complete SignalEnvelope JSON`).
    - Update `burst_buffers.status = 'completed'`.
    - Commit.
 
@@ -469,28 +491,33 @@ Triggered by `worker/` every `15s`:
 ### 6.4 Outbox Delivery to `conversation-brain` (`DispatchOutboxUseCase`)
 Triggered by `worker/` every `2s`:
 1. Claim due `callback_outbox` rows (`status = 'pending' AND run_at <= now() FOR UPDATE SKIP LOCKED`).
-2. `POST` to `conversation-brain` (`target_path`) with `X-Trace-Id`, `X-Turn-Id`, `X-Idempotency-Key = event_id`, `X-Internal-Api-Key`, `X-Caller-Service = messaging-gateway`.
+2. `POST` `payload_json` (complete `SignalEnvelope` JSON) verbatim to `conversation-brain` (`target_path`) with `X-Trace-Id`, `X-Turn-Id`, `X-Idempotency-Key = event_id`, `X-Internal-Api-Key`, `X-Caller-Service = messaging-gateway`.
 3. On `2xx`: mark `status = 'delivered'`.
 4. On permanent `4xx` (except `429`): mark `status = 'dead_letter'` immediately and emit `AlertSink` (`severity="critical"`, `category="brain_callback_dead_letter"`) — never retry malformed payloads infinitely.
 5. On `429`/`5xx`/timeout/network error: increment `attempts`; if `attempts >= 10`, mark `status = 'dead_letter'` and emit `AlertSink` (`severity="critical"`, `category="brain_callback_dead_letter"`). Else schedule exponential backoff (`2s, 4s, 8s, ..., max 60s`).
 
 ### 6.5 Outbound Message Delivery (`SendMessageUseCase`)
-1. **Idempotency:** Check `outbound_messages` by `idempotency_key`. If found, replay stored `SendMessageEnvelope` immediately (callers retrying a definite `Failed` Part 2+ send use a fresh per-attempt `X-Idempotency-Key` such as `msg:<turn_id>:p<part>:a<attempt>`, and never retry `Uncertain`).
-2. **Validation:** Enforce text ≤4,096 chars, image caption ≤1,024 chars, interactive subtype constraints → `400 Invalid Input` on violation.
-3. **24h Window Check (`REQ-MSG-026`):** Read `channel_session_states`. If `last_inbound_at is None` OR `now() > last_inbound_at + 24h`:
-   - Persist `outbound_messages(status="Window Closed")` and return `status="Window Closed"`.
+1. **Normalize & Validate:** Normalize WhatsApp `channel_user_id` to digits-only E.164 without `+`. Enforce text ≤4,096 chars, image caption ≤1,024 chars, interactive subtype constraints → `400 Invalid Input` (`ErrorEnvelope`) on domain-limit violation (`422` on schema error).
+2. **Reserve-First Idempotency (`D-025`):** Open a short `UnitOfWork` and attempt `INSERT INTO outbound_messages (message_id, idempotency_key, ..., status='Pending') ON CONFLICT (idempotency_key) DO NOTHING`:
+   - If conflict occurred, read existing row:
+     - If `status == 'Pending'` (concurrent duplicate in flight): return HTTP `409` (`ErrorEnvelope`).
+     - Else (settled): replay stored `response_json` (`SendMessageEnvelope`) immediately (callers retrying a definite `Failed` Part 2+ send use a fresh per-attempt `X-Idempotency-Key` such as `msg:<turn_id>:p<part>:a<attempt>`, and never retry `Uncertain`).
+   - Else commit the `'Pending'` reservation before any external HTTP I/O.
+3. **Blocklist Check (`D-024`):** Check `blocklist_entries` by normalized `channel_user_id`. If present, update `outbound_messages(status="Failed", failure_reason="Blocked", response_json=...)` and return `200` with `status="Failed"`, `error={code: "Blocked", ...}`.
+4. **24h Window Check (`REQ-MSG-026`):** Read `channel_session_states`. If `last_inbound_at is None` OR `now() > last_inbound_at + 24h`:
+   - Update `outbound_messages(status="Window Closed", response_json=...)` and return `status="Window Closed"`.
    - *(Note: Global Pause does **not** block outbound messages per `REQ-MSG-013`.)*
-4. **Media Relay (for `voice` / `image`):**
-   - Call `media-storage` `POST /v1/media/{media_id}/temp-link`, then download bytes into memory via `GET /v1/internal/download/{token}` inside a `try ... finally` block that zeroes/discards bytes immediately after send (`REQ-MSG-022`, `REQ-MSG-023`).
+5. **Media Relay (for `voice` / `image`):**
+   - Call `media-storage` `POST /v1/media/{media_id}/temp-link`, then download bytes into memory via `GET /v1/internal/download/{token}` (`3s` timeout, 1 retry on transient connect error = `6s` max) inside a `try ... finally` block that zeroes/discards bytes immediately after send (`REQ-MSG-022`, `REQ-MSG-023`).
    - If `media-storage` returns `Not Found`, `Expired / Deleted`, `Service Disabled`, or `Storage Unavailable` (or network error):
      - Emit `AlertSink` on `Service Disabled` / `Storage Unavailable` / network error.
      - If `message_type == "voice"` and `fallback_text` is provided: send `fallback_text` as text (`used_text_fallback = True`).
-     - Else persist `outbound_messages(status="Failed", failure_reason=...)` and return `status="Failed"`.
-5. **Channel Send:** Call `ChannelAdapter.send_*()`.
+     - Else update `outbound_messages(status="Failed", failure_reason=..., response_json=...)` and return `status="Failed"`.
+6. **Channel Send:** Call `ChannelAdapter.send_*()` (`9s` timeout).
    - If `voice` send fails with definite provider rejection and `fallback_text` is provided: attempt `send_text(fallback_text)` (`used_text_fallback = True`).
-   - **Never retry `Uncertain`** (network timeout / connection drop after request left gateway, `REQ-MSG-025`): persist `status="Uncertain"`, emit `AlertSink` (`severity="critical"`, `category="outbound_send_uncertain"`), return `Uncertain`.
-   - On `Accepted`: persist `status="Accepted"`, `provider_message_id`, update `channel_session_states.last_activity_at = now()`, return `Accepted` with `message_id`.
-   - On definite `Failed`: persist `status="Failed"`, return `Failed`.
+   - **Never retry `Uncertain`** (network timeout / connection drop after request left gateway, `REQ-MSG-025`): update `outbound_messages(status="Uncertain", response_json=...)`, emit `AlertSink` (`severity="critical"`, `category="outbound_send_uncertain"`), return `Uncertain`.
+   - On `Accepted`: update `outbound_messages(status="Accepted", provider_message_id=..., response_json=...)`, update `channel_session_states.last_activity_at = now()`, return `Accepted` with `message_id`.
+   - On definite `Failed`: update `outbound_messages(status="Failed", failure_reason=..., response_json=...)`, return `Failed`.
 
 ### 6.6 Rate-Limited Gateway Notice Helper
 Before sending any gateway-generated notice (`voice_store_error`, `voice_stt_error`, `global_pause`, `unsupported_media`, `text_too_long`):
@@ -507,6 +534,7 @@ Before sending any gateway-generated notice (`voice_store_error`, `voice_stt_err
 stateDiagram-v2
     [*] --> collecting : First inbound item
     collecting --> collecting : Additional item (cap < 5 & < 60s)
+    collecting --> failed : Any voice item media_fetch_status = 'failed'
     collecting --> transcribing : Due & voice_count > 0
     collecting --> completed : Due & voice_count == 0 (enqueued to outbox)
     transcribing --> completed : All parallel STT succeeded (enqueued to outbox)
@@ -516,10 +544,11 @@ stateDiagram-v2
 ### 7.2 `OutboundMessageRecord.status`
 ```mermaid
 stateDiagram-v2
-    [*] --> Window_Closed : Outside 24h window
-    [*] --> Accepted : WhatsApp accepted (wamid)
-    [*] --> Failed : Definite send/media failure
-    [*] --> Uncertain : Timeout/drop after send (NEVER auto-retried)
+    [*] --> Pending : Reserve-first idempotency row
+    Pending --> Window_Closed : Outside 24h window
+    Pending --> Accepted : WhatsApp accepted (wamid)
+    Pending --> Failed : Blocked or definite send/media failure
+    Pending --> Uncertain : Timeout/drop after send (NEVER auto-retried)
     Accepted --> Delivered : WhatsApp delivered webhook
     Accepted --> Read : WhatsApp read webhook
     Accepted --> Failed : WhatsApp failed webhook
@@ -551,10 +580,10 @@ Per [events.md](../contracts/events.md):
 | Dependency | Purpose | Timeout | Retries (Gateway-side) | Fallback When Down |
 | :--- | :--- | :-: | :--- | :--- |
 | `media-storage` (`:8007`) | Inbound `Store Media` (source URL) | `35s` (above `media-storage` 30s fetch) | **0** (`media-storage` owns fetch retry) | Send rate-limited (5m) `voice_store_error` notice + Ops alert |
-| `media-storage` (`:8007`) | Outbound `temp-link` + download | `10s` | **1** on transient connect error | Voice: send `fallback_text` if provided + Ops alert; Image/Voice without fallback: return `Failed` + Ops alert |
+| `media-storage` (`:8007`) | Outbound `temp-link` + download | `3s` per attempt (`6s` max) | **1** on transient connect error | Voice: send `fallback_text` if provided + Ops alert; Image/Voice without fallback: return `Failed` + Ops alert |
 | `voice-speech` (`:8002`) | Parallel `POST /v1/stt` | `190s` (above `voice-speech` 180s failover) | **0** (`voice-speech` owns 180s failover) | Abort burst, send rate-limited (5m) `voice_stt_error` notice + Ops alert |
 | `conversation-brain` (`:8004`) | `POST /v1/turns`, `POST /v1/callbacks/delivery-status` | `10s` | **10** exponential backoff in `callback_outbox` | Remains queued in `db_gateway`; recovers automatically when Brain restarts; dead-letter alert after 10 attempts |
-| WhatsApp Cloud API (External) | Outbound messages, media upload, typing | `12s` | **0** on `POST` send (`REQ-MSG-025`) | On timeout/drop after send → `Uncertain` + critical Ops alert; on definite 4xx/5xx → `Failed` (or `fallback_text` for voice) |
+| WhatsApp Cloud API (External) | Outbound messages, media upload, typing | `9s` | **0** on `POST` send (`REQ-MSG-025`) | On timeout/drop after send → `Uncertain` + critical Ops alert; on definite 4xx/5xx → `Failed` (or `fallback_text` for voice) |
 | PostgreSQL (`db_gateway`) | All state & outbox | `5s` | Connection pool reconnect | `/readyz` returns `503`; webhooks return `500` (WhatsApp retries) |
 
 ---

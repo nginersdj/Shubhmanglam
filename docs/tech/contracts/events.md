@@ -48,6 +48,10 @@
     ]
   }
   ```
+- **Interactive Item Mapping (`D-025`):** When `original_modality == "interactive"`, `text` is derived deterministically (`button_reply` → `title`, `list_reply` → `title`, `flow_reply` → JSON string of `data`) and `interactive_reply` carries a typed discriminated object:
+  - `{"subtype": "button_reply", "id": "<btn_id>", "title": "<btn_title>"}`
+  - `{"subtype": "list_reply", "id": "<row_id>", "title": "<row_title>", "description": "<optional>"}`
+  - `{"subtype": "flow_reply", "name": "<flow_name>", "body": "<optional>", "data": { ... }}`
 
 ### 2. `message.delivery.updated`
 - **Producer:** `messaging-gateway` (triggered by WhatsApp delivery status webhook)
@@ -87,7 +91,7 @@
 - **Producer:** `orders-payments` (`worker/` on `caller_release`, `timeout_auto_release`, or `admin_refund`)
 - **Consumer:** `conversation-brain` **ONLY** (`POST /v1/callbacks/credits-released`, `REQ-PAY-023`)
 - **Delivery Guarantee:** At-least-once via Postgres outbox; Brain deduplicates by `event_id`, skips duplicate user notice if `caller_release` was already handled in-turn, and checks reachability before messaging user.
-- **Payload Schema:**
+- **Payload Schema:** (`hold_id` is `nullable` so `admin_refund` callbacks for `DIRECT_SPEND` or `PaymentOrder` refunds work cleanly per `D-020`; `release_reason` is strictly `caller_release | timeout_auto_release | admin_refund`, with any free-form caller reason carried in `note`.)
   ```json
   {
     "hold_id": "hld_019...",

@@ -11,6 +11,10 @@ paths:
   /v1/generate:
     post:
       summary: Generate plain text or validated structured JSON by task_type
+      parameters:
+        - $ref: "#/components/parameters/CallerServiceHeader"
+        - $ref: "#/components/parameters/TraceIdHeader"
+        - $ref: "#/components/parameters/TurnIdHeader"
       requestBody:
         required: true
         content:
@@ -21,35 +25,27 @@ paths:
               properties:
                 task_type:
                   type: string
-                  enum:
-                    - chat
-                    - short_notice
-                    - context_empathy
-                    - live_agent
-                    - free_reading
-                    - paid_probe
-                    - paid_reading
-                    - quality_judge
-                    - script_rewrite
-                    - scripture_remedy_enrichment
-                    - evaluation
+                  minLength: 1
+                  description: "Dynamic task type validated against llm_task_profiles (v1 seeded: chat, short_notice, context_empathy, live_agent, free_reading, paid_probe, paid_reading, quality_judge, script_rewrite, scripture_remedy_enrichment, evaluation)"
+                  example: chat
                 execution_mode: { type: string, enum: [Live, Offline], default: Live }
-                instructions: { type: string }
+                instructions: { type: string, minLength: 1 }
                 inputs:
                   type: array
+                  minItems: 1
                   items:
                     type: object
                     required: [role, content]
                     properties:
                       role: { type: string, enum: [user, assistant, system] }
-                      content: { type: string }
+                      content: { type: string, minLength: 1 }
                 expected_output_format: { type: string, enum: [plain_text, structured_json], default: plain_text }
                 output_schema: { type: object, nullable: true }
                 variability: { type: number, minimum: 0, maximum: 1, nullable: true }
-                max_output_length: { type: integer, nullable: true }
-                custom_time_limit_sec: { type: integer, nullable: true }
+                max_output_length: { type: integer, minimum: 1, nullable: true }
+                custom_time_limit_sec: { type: integer, minimum: 1, nullable: true }
                 allow_response_caching: { type: boolean, default: false }
-                source_tag: { type: string, default: whatsapp }
+                source_tag: { type: string, minLength: 1, default: whatsapp }
       responses:
         "200":
           description: Generation outcome (Success)
@@ -57,26 +53,117 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenerateEnvelope"
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         "422": { description: Invalid Input / Limit Exceeded or Refused / Blocked by Provider, content: { application/json: { schema: { $ref: "#/components/schemas/GenerateEnvelope" } } } }
         "429": { description: Budget Exceeded, content: { application/json: { schema: { $ref: "#/components/schemas/GenerateEnvelope" } } } }
         "502": { description: Formatting Error, content: { application/json: { schema: { $ref: "#/components/schemas/GenerateEnvelope" } } } }
         "503": { description: Service Disabled or All Providers Failed, content: { application/json: { schema: { $ref: "#/components/schemas/GenerateEnvelope" } } } }
   /v1/admin/config:
-    get: { summary: Get LLM config, task profiles, budgets, kill switches, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
-    patch: { summary: Update routing, circuit breaker, budgets, kill switches, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+    get:
+      summary: Get LLM config, task profiles, budgets, kill switches, key metadata
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+        - $ref: "#/components/parameters/TraceIdHeader"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AdminConfigEnvelope" } } } }
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    patch:
+      summary: Update routing, circuit breaker, budgets, kill switches, pricing
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeaderRequired"
+        - $ref: "#/components/parameters/TraceIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminConfigPatch"
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/AdminConfigEnvelope" } } } }
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "422": { description: Invalid Config, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
   /v1/admin/provider-keys:
-    put: { summary: Add/rotate/disable encrypted external provider API key, security: [{ AdminApiKey: [] }], responses: { "200": { description: Updated } } }
+    put:
+      summary: Add/rotate/disable encrypted external provider API key
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeaderRequired"
+        - $ref: "#/components/parameters/TraceIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderKeyUpsertRequest"
+      responses:
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/ProviderKeyEnvelope" } } } }
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "404": { description: Provider key not found when disabling, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "422": { description: Validation Error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
   /v1/admin/metrics:
-    get: { summary: PII-safe usage, spend, cache hit rate, provider health, security: [{ AdminApiKey: [] }], responses: { "200": { description: OK } } }
+    get:
+      summary: PII-safe usage, spend, cache hit rate, provider health
+      security: [{ AdminApiKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/OperatorIdHeader"
+        - $ref: "#/components/parameters/TraceIdHeader"
+        - name: window_hours
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 720, default: 24 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/LlmMetricsEnvelope" } } } }
+        "401": { description: Unauthorized, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "403": { description: Forbidden, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
   /healthz:
     get: { summary: Liveness, security: [], responses: { "200": { description: OK } } }
   /readyz:
-    get: { summary: Readiness, security: [], responses: { "200": { description: Ready } } }
+    get:
+      summary: Readiness
+      security: []
+      responses:
+        "200": { description: Ready }
+        "503": { description: DB or Cipher Unavailable }
 components:
   securitySchemes:
     InternalApiKey: { type: apiKey, in: header, name: X-Internal-Api-Key }
     AdminApiKey: { type: apiKey, in: header, name: X-Admin-Api-Key }
+  parameters:
+    CallerServiceHeader:
+      name: X-Caller-Service
+      in: header
+      required: true
+      schema: { type: string, minLength: 1 }
+    OperatorIdHeader:
+      name: X-Operator-Id
+      in: header
+      required: false
+      schema: { type: string }
+    OperatorIdHeaderRequired:
+      name: X-Operator-Id
+      in: header
+      required: true
+      schema: { type: string, minLength: 1 }
+    TraceIdHeader:
+      name: X-Trace-Id
+      in: header
+      required: false
+      schema: { type: string }
+    TurnIdHeader:
+      name: X-Turn-Id
+      in: header
+      required: false
+      schema: { type: string }
   schemas:
+    ProviderName:
+      type: string
+      enum: [anthropic, openai, gemini, groq, cerebras]
     LlmStatus:
       type: string
       enum:
@@ -87,6 +174,19 @@ components:
         - Refused / Blocked by Provider
         - Formatting Error
         - All Providers Failed
+    ErrorEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string }
+        data: { type: object, nullable: true }
+        error:
+          type: object
+          nullable: true
+          properties:
+            code: { type: string }
+            message: { type: string }
+        trace_id: { type: string }
     GenerateEnvelope:
       type: object
       properties:
@@ -97,11 +197,79 @@ components:
           nullable: true
           properties:
             result_text: { type: string, nullable: true }
-            result_json: { type: object, nullable: true }
+            result_json:
+              type: [object, array, "null"]
             from_cache: { type: boolean }
             input_tokens: { type: integer }
             output_tokens: { type: integer }
             estimated_cost_usd_micros: { type: integer }
             latency_ms: { type: integer }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    ProviderKeyUpsertRequest:
+      type: object
+      required: [provider_name, status]
+      properties:
+        provider_name: { $ref: "#/components/schemas/ProviderName" }
+        api_key: { type: string, minLength: 1, nullable: true }
+        status: { type: string, enum: [active, disabled] }
+    ProviderKeyMetadata:
+      type: object
+      properties:
+        provider_name: { $ref: "#/components/schemas/ProviderName" }
+        key_fingerprint: { type: string, example: "...a1b2" }
+        status: { type: string, enum: [active, disabled] }
+        rotated_at: { type: string, format: date-time }
+    ProviderKeyEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string, example: Success }
+        data: { $ref: "#/components/schemas/ProviderKeyMetadata" }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    AdminConfigPatch:
+      type: object
+      properties:
+        global_enabled: { type: boolean }
+        offline_mode_enabled: { type: boolean }
+        disabled_providers: { type: array, items: { $ref: "#/components/schemas/ProviderName" } }
+        circuit_breaker_failure_threshold: { type: integer, minimum: 1 }
+        circuit_breaker_cooldown_sec: { type: integer, minimum: 5 }
+        task_profiles: { type: array, items: { type: object } }
+        budget_policies: { type: array, items: { type: object } }
+        model_pricing_usd_per_1m_tokens: { type: object, additionalProperties: { type: object } }
+    AdminConfigEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string, example: Success }
+        data:
+          type: object
+          properties:
+            service_config: { type: object }
+            task_profiles: { type: array, items: { type: object } }
+            budget_policies: { type: array, items: { type: object } }
+            provider_keys: { type: array, items: { $ref: "#/components/schemas/ProviderKeyMetadata" } }
+        error: { type: object, nullable: true }
+        trace_id: { type: string }
+    LlmMetricsEnvelope:
+      type: object
+      properties:
+        schema_version: { type: string }
+        status: { type: string, example: Success }
+        data:
+          type: object
+          properties:
+            window_hours: { type: integer }
+            total_calls: { type: integer }
+            total_spend_usd_micros: { type: integer }
+            cache_hit_rate: { type: number }
+            backup_failover_rate: { type: number }
+            latency_p50_ms: { type: integer }
+            latency_p95_ms: { type: integer }
+            by_task_type: { type: object, additionalProperties: { type: object } }
+            by_status: { type: object, additionalProperties: { type: integer } }
+            circuit_breakers: { type: object, additionalProperties: { type: object } }
         error: { type: object, nullable: true }
         trace_id: { type: string }

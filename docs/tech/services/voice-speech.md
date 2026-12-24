@@ -55,7 +55,7 @@ Follows the approved system baseline (`docs/tech/00-baseline.md`):
 | Validation & Settings | Pydantic `>=2.14,<2.15` + `pydantic-settings` | `D-002` |
 | HTTP Client | `httpx >=0.28` (async, via `libs/shared/http_client.py`) | `D-002` |
 | Database & Migrations | PostgreSQL 18 (`db_voice`), SQLAlchemy `>=2.1,<2.2` async + `asyncpg` + Alembic `>=1.20` | `D-003` |
-| Ephemeral Cache / Locks | PostgreSQL-backed `KeyValueStore` / `LockStore` (`libs/shared/kv_store.py`) | `D-004` |
+| Ephemeral Cache / Locks | PostgreSQL-backed `KeyValueStore` / `LockStore` (`libs/shared/kv_store.py`) + `stt_dedup_leases` lease table | `D-004` |
 | Auth, Envelope, Logging, Alerts | `libs/shared/` (`auth.py`, `envelope.py`, `ids.py`, `errors.py`, `logging.py`, `alerts.py`, `config_store.py`) | `D-006`, `D-007`, `D-008`, `D-009`, `D-010` |
 | Quality & Tests | `pytest`, `pytest-asyncio`, `ruff`, `mypy --strict`, `import-linter` | `D-010`, `D-012` |
 | Audio Probing & Stitching | `ffmpeg` + `ffprobe` installed in `services/voice-speech/Dockerfile` (WhatsApp-native `audio/ogg; codecs=opus` output, pause stitching, `<=180s` STT duration probe) | `D-017` |
@@ -135,7 +135,7 @@ services/voice-speech/
 - `TtsProvider(Protocol)`: `provider_id: str`; `async def synthesize(self, text: str, language: str, persona: PersonaProfile, timeout_sec: float) -> ProviderTtsOutput` (returns raw audio bytes, `mime_type`, `duration_sec`, `estimated_cost_usd_micros`).
 - `AudioProcessor(Protocol)`: `def probe_duration_sec(self, audio_bytes: bytes, mime_type: str) -> float | None`; `def concat_with_pauses(self, segments: list[tuple[bytes, float]]) -> tuple[bytes, str, float]` (stitches synthesized segments with exact silence durations into final audio bytes + mime type + total duration).
 - `MediaStorageClient(Protocol)`: `get_media_info(media_id)`, `get_temp_link(media_id)`, `download_bytes(temp_url)`, `store_media(category, file_bytes, file_type, idempotency_key, ttl_seconds)`.
-- `LlmClient(Protocol)`: `rewrite_script(instructions, input_text, custom_time_limit_sec, source_tag)` (strictly `task_type="script_rewrite"`, `execution_mode="Live"`).
+- `LlmClient(Protocol)`: `rewrite_script(instructions, input_text, max_output_length, custom_time_limit_sec, allow_response_caching, source_tag)` (strictly `task_type="script_rewrite"`, `execution_mode="Live"`, `max_output_length=2500`, `allow_response_caching=True`, `source_tag="voice-speech"`).
 
 ---
 
@@ -146,7 +146,7 @@ Follows `docs/tech/02-orchestration.md` (`D-013`, `D-014`, `D-015`) and `docs/te
 - **Flows Joined (Participant Only — Never Coordinates User Flows):**
   1. **Flow A — Inbound Voice Burst (`D-013`):** Invoked in parallel by `messaging-gateway` (`POST /v1/stt`) after `messaging-gateway` stores voice notes in `media-storage` and settles the burst, **before** forwarding the transcribed turn to `conversation-brain`.
   2. **Flow B — Outbound Voice Replies & Paid Readings (`D-014`):** Invoked by `conversation-brain` (`POST /v1/tts`) per self-contained reply part (`<=4,000` chars) while `conversation-brain` holds and heartbeats the user's credit hold (`60s` cadence, `15m` ceiling).
-- **State Owned:** `persona_profiles`, `stt_transcript_cache`, `daily_voice_counters`, `voice_usage_logs`, `voice_provider_health`, `service_config` (all in `db_voice`).
+- **State Owned:** `persona_profiles`, `stt_transcript_cache`, `stt_dedup_leases`, `daily_voice_counters`, `voice_usage_logs`, `voice_provider_health`, `service_config` (all in `db_voice`).
 - **Time Budgets (`F-026`):**
   - `POST /v1/stt`: Total provider retry/failover window default **`180s`** (3 min, configurable), fitting well inside `messaging-gateway`'s 6-minute stuck-voice notice. Multi-voice bursts are called in parallel by `messaging-gateway`.
   - `POST /v1/tts`: Total provider retry/failover window default **`180s`** (3 min, configurable) per part, matching `conversation-brain`'s `180s` voice-fallback timeout. Any `llm` `script_rewrite` call runs *within* this `180s` deadline (bounded by remaining time budget).
@@ -197,6 +197,18 @@ Single logical PostgreSQL 18 database (`db_voice`), zero cross-DB foreign keys (
 - **Indexes:** `idx_stt_cache_expires_at ON stt_transcript_cache (expires_at)` (for daily worker purge).
 - **Retention:** 30 days (cleaned daily by `worker/tasks.py`).
 
+### 4.2a `stt_dedup_leases` (Postgres Lease-Table Lock for STT Deduplication)
+Prevents holding a PostgreSQL connection / advisory lock open during the `180s` STT provider failover window (`D-025`):
+
+| Column | Type | Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `audio_media_id` | `VARCHAR(64)` | `PRIMARY KEY` | Opaque `med_*` being actively transcribed |
+| `holder_id` | `VARCHAR(64)` | `NOT NULL` | Request/worker UUIDv7 owning the lease |
+| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | `now() + 200 seconds` (`> stt_retry_window_sec`) |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
+
+- **Acquire Rule:** `INSERT INTO stt_dedup_leases ... ON CONFLICT (audio_media_id) DO UPDATE SET holder_id = EXCLUDED.holder_id, expires_at = EXCLUDED.expires_at WHERE stt_dedup_leases.expires_at <= now() RETURNING holder_id`. Waiters poll `stt_transcript_cache` + lease expiry every `500ms` (within remaining budget) without pinning a DB connection. Deleted on completion in a `finally` block.
+
 ### 4.3 `daily_voice_counters`
 | Column | Type | Constraints | Notes |
 | :--- | :--- | :--- | :--- |
@@ -210,8 +222,8 @@ Single logical PostgreSQL 18 database (`db_voice`), zero cross-DB foreign keys (
 | `estimated_cost_usd_micros` | `BIGINT` | `NOT NULL DEFAULT 0` | Integer micro-USD (no floats) |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
-- **Concurrency:** Budget check + reservation uses `INSERT ... ON CONFLICT (ist_date) DO NOTHING` followed by `SELECT ... FOR UPDATE` on the `ist_date` row to prevent race conditions across concurrent requests.
-- **Retention:** 365 days (lightweight daily aggregates).
+- **Concurrency & IST Date Pinning (`D-025`):** Both STT and TTS pin `ist_date = clock.today_ist()` once at request start so IST midnight rollover never splits reservation and commit across two dates. TTS reserves `len(text)` upfront via `INSERT ... ON CONFLICT (ist_date) DO NOTHING` followed by `SELECT ... FOR UPDATE` on `daily_voice_counters` (refunding the reservation on failure and reconciling `final_delta = len(final_spoken_script) - reserved_chars` on commit).
+- **Retention:** 365 days (lightweight daily aggregates; pruned daily by `worker/tasks.py`).
 
 ### 4.4 `voice_usage_logs`
 | Column | Type | Constraints | Notes |
@@ -225,7 +237,7 @@ Single logical PostgreSQL 18 database (`db_voice`), zero cross-DB foreign keys (
 | `persona_id` | `VARCHAR(64)` | `NULL` | For TTS |
 | `chars_billed` | `INTEGER` | `NOT NULL DEFAULT 0` | TTS characters |
 | `audio_duration_sec` | `NUMERIC(8,2)` | `NULL` | Seconds |
-| `estimated_cost_usd_micros` | `BIGINT` | `NOT NULL DEFAULT 0` | Integer micro-USD |
+| `estimated_cost_usd_micros` | `BIGINT` | `NOT NULL DEFAULT 0` | Integer micro-USD summed across **all billable provider attempts** (using `provider_pricing_usd_micros` in `service_config`; `0` + warning alert if unpriced) |
 | `latency_ms` | `INTEGER` | `NOT NULL` | End-to-end use-case latency |
 | `attempts_count` | `INTEGER` | `NOT NULL DEFAULT 1` | Total provider attempts across failover |
 | `from_cache` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | True on STT dedup hit |
@@ -307,31 +319,33 @@ All request/response Pydantic models use `ConfigDict(extra="ignore")` (`D-008`).
 ## 6. Logic
 
 ### 6.1 `TranscribeVoiceUseCase` (`POST /v1/stt`)
-1. **Kill Switch Check:** Read `stt_enabled` from `RuntimeConfigStore` (30s cache). If `false`, log usage and return `Service Disabled`.
+1. **Kill Switch Check & IST Date Pin:** Read `stt_enabled` from `RuntimeConfigStore` (30s cache) and pin `ist_date = clock.today_ist()` for this request. If `false`, log usage and return `Service Disabled`.
 2. **Input Validation:** Validate `audio_media_id` non-empty and `language_hint` (if set) in `supported_languages`. On failure, return `Invalid Input / Limit Exceeded`.
-3. **Deduplication Check (`REQ-VOICE-011`):** Query `stt_transcript_cache` by `audio_media_id` where `expires_at > now()`.
+3. **Deduplication Check & Lease Acquisition (`REQ-VOICE-011`, `D-025`):** Query `stt_transcript_cache` by `audio_media_id` where `expires_at > now()`.
    - On cache hit: record `voice_usage_logs` (`from_cache=TRUE`, `estimated_cost_usd_micros=0`), echo `turn_id` and `part_index`, and return cached `status`, `transcript`, `detected_language`, `audio_duration_sec` immediately (does **not** consume daily STT budget or call providers).
-4. **Daily STT Budget Pre-Check (`REQ-VOICE-028`):** Read today's `daily_voice_counters` row (`Asia/Kolkata` date). If `stt_seconds_used >= stt_daily_cap_minutes * 60`, emit `voice_budget_exceeded` ops alert, log usage, and return `Budget Exceeded`.
+   - On cache miss: acquire row lease in `stt_dedup_leases` (`200s` TTL). If another request holds a live lease, poll `stt_transcript_cache` every `500ms` until cached result appears or lease expires (re-acquiring if expired). Release lease in `finally`.
+4. **Daily STT Budget Pre-Check (`REQ-VOICE-028`):** Read pinned `ist_date`'s `daily_voice_counters` row. If `stt_seconds_used >= stt_daily_cap_minutes * 60`, emit `voice_budget_exceeded` ops alert, log usage, and return `Budget Exceeded`.
 5. **Fetch Audio from `media-storage` (`REQ-VOICE-006`, `REQ-VOICE-025`):**
-   - Call `media-storage` `POST /v1/media/{audio_media_id}/temp-link` (timeout `10s`).
+   - Call `media-storage` `POST /v1/media/{audio_media_id}/temp-link` (timeout `10s`) and read `mime_type = response.data.file_type` (fallback `application/octet-stream` if absent).
    - Map `media-storage` error statuses:
      - `Not Found` / `Expired / Deleted` → return `Invalid Input / Limit Exceeded`.
      - `Service Disabled` → emit ops alert, return `Service Disabled`.
      - `Storage Unavailable` / network failure → emit ops alert, return `Provider Failed / Retry Exhausted`.
    - Download audio bytes into local memory via `GET` on the internal temp link (timeout `30s`, max stream guard `stt_max_file_bytes + 1` bytes so oversized files are aborted early).
    - Wrap steps 6–8 in `try ... finally: audio_bytes = b""` so raw audio is retained in memory across retries (avoiding temp-link expiry) and **discarded immediately** when the job finishes.
-6. **Size & Duration Limit Checks (`REQ-VOICE-009`):**
+6. **Size & Duration Limit Checks (`REQ-VOICE-009`, `D-025`):**
    - If `len(audio_bytes) == 0` → return `Needs Clarification`.
    - If `len(audio_bytes) > stt_max_file_bytes` (`6 MB`) → return `Invalid Input / Limit Exceeded`.
-   - Probe duration via `AudioProcessor.probe_duration_sec`. If `duration_sec > stt_max_duration_sec` (`180s`) → return `Invalid Input / Limit Exceeded`.
+   - Probe duration via `AudioProcessor.probe_duration_sec(audio_bytes, mime_type)`. If `duration_sec is None` (corrupt/unprobeable audio) or `duration_sec > stt_max_duration_sec` (`180s`) → return `Invalid Input / Limit Exceeded` (`422`).
 7. **Provider Failover Loop (`<= stt_retry_window_sec`, default `180s`, `F-026`):**
    - Compute `deadline = monotonic() + stt_retry_window_sec`.
-   - Select ordered STT providers from `stt_provider_order`, skipping providers currently in `manually_bypassed` or `unhealthy` (unless `cooldown_until <= now()`). If all non-manually-bypassed providers are in cooldown, fall back to attempting the ordered list rather than failing prematurely.
+   - Select ordered STT providers from `stt_provider_order`, skipping providers listed in `bypassed_providers` or currently in `manually_bypassed` / `unhealthy` (unless `cooldown_until <= now()`). If all non-manually-bypassed providers are in cooldown, fall back to attempting the ordered list rather than failing prematurely.
+   - Track `total_cost_usd_micros = 0` across all billable provider attempts using `provider_pricing_usd_micros` (summing every attempt that incurred vendor billing).
    - For each attempt while `monotonic() < deadline`:
-     - Call `provider.transcribe(audio_bytes, mime_type, language_hint, noise_filter=True, timeout_sec=min(per_attempt_timeout, remaining))`.
+     - Call `provider.transcribe(audio_bytes, mime_type, language_hint, noise_filter=True, timeout_sec=min(30.0, remaining))`.
      - On transport/5xx/timeout/invalid-payload error: increment provider `consecutive_failures` in `voice_provider_health` (transitioning to `unhealthy` with `cooldown_until = now() + provider_cooldown_sec` at threshold `3`), rotate to next healthy provider with jittered backoff (`1s → 2s → 4s → 8s` cap).
      - On success: reset provider `consecutive_failures = 0`, `state = healthy`, break loop.
-   - If deadline exhausted with no success: emit `voice_provider_retry_exhausted` ops alert, log usage, return `Provider Failed / Retry Exhausted`.
+   - If deadline exhausted with no success: emit `voice_provider_retry_exhausted` ops alert, log usage (with accumulated `total_cost_usd_micros`), return `Provider Failed / Retry Exhausted`.
 8. **Transcript Validation & Quality Guard (`REQ-VOICE-009`, `REQ-VOICE-010`):**
    - Normalize whitespace.
    - If empty, `< 2` characters, or flagged by `transcript_rules.py` as pure silence/noise/hallucinated single-word repetition → `outcome_status = "Needs Clarification"`, `transcript = ""`.
@@ -339,7 +353,7 @@ All request/response Pydantic models use `ConfigDict(extra="ignore")` (`D-008`).
    - Else → `outcome_status = "Success"`.
 9. **Atomic Persist (Single `UnitOfWork` Transaction):**
    - Upsert `stt_transcript_cache` (`ON CONFLICT (audio_media_id) DO NOTHING`) with `expires_at = now() + 30 days`.
-   - Atomically increment `daily_voice_counters.stt_seconds_used` (by probed/returned `audio_duration_sec`), `stt_requests_count`, and `estimated_cost_usd_micros` for today's `Asia/Kolkata` date.
+   - Atomically increment `daily_voice_counters.stt_seconds_used` (by probed/returned `audio_duration_sec`), `stt_requests_count`, and `estimated_cost_usd_micros` (`total_cost_usd_micros`) on the pinned start `ist_date`.
    - Insert `voice_usage_logs` row.
    - Commit and return `SttEnvelope` echoing `turn_id` and `part_index`.
 
@@ -349,47 +363,54 @@ All request/response Pydantic models use `ConfigDict(extra="ignore")` (`D-008`).
    - Validate non-empty `text`, `language` in `supported_languages`, `priority` in `{"paid", "free"}`.
    - Enforce length cap: `4,000` (`extended_mode=false`) or `12,000` (`extended_mode=true`). Reject excess with `Invalid Input / Limit Exceeded`.
    - Load `PersonaProfile` (`persona_profile_id` or default `pandit_ji_v1`). If missing/inactive, return `Invalid Input / Limit Exceeded`.
-3. **Daily TTS Budget & Paid-Priority Reserve Check (`REQ-VOICE-027`):**
-   - Compute `char_count = len(text)` (pre-check before LLM/TTS work) and `ist_date` in `Asia/Kolkata`.
+3. **Upfront Daily TTS Budget & Paid-Priority Reserve Reservation (`REQ-VOICE-027`, `D-025`):**
+   - Pin `ist_date = clock.today_ist()` and compute `reserved_chars = len(text)`.
    - Compute `free_cap = int(tts_daily_char_cap * (100 - tts_paid_reserve_pct) / 100)` (default: `70%` of `120,000` = `84,000` chars).
-   - Check against `daily_voice_counters`:
-     - If `priority == "free"` and `tts_chars_used_total + char_count > free_cap` → emit `voice_budget_exceeded` alert, log usage, return `Budget Exceeded`.
-     - If `priority == "paid"` and `tts_chars_used_total + char_count > tts_daily_char_cap` → emit `voice_budget_exceeded` alert, log usage, return `Budget Exceeded`.
+   - In a short `UnitOfWork` transaction (`INSERT ... ON CONFLICT (ist_date) DO NOTHING`, then `SELECT ... FOR UPDATE` on `daily_voice_counters` for `ist_date`):
+     - If `priority == "free"` and `tts_chars_used_total + reserved_chars > free_cap` → emit `voice_budget_exceeded` alert, log usage, return `Budget Exceeded`.
+     - If `priority == "paid"` and `tts_chars_used_total + reserved_chars > tts_daily_char_cap` → emit `voice_budget_exceeded` alert, log usage, return `Budget Exceeded`.
+     - Otherwise **reserve upfront**: increment `tts_chars_used_total += reserved_chars` and `tts_chars_used_paid` (or `tts_chars_used_free`) `+= reserved_chars`, commit.
+   - Wrap Steps 4–8 so that **any failure before Step 8 commit refunds `reserved_chars`** (decrementing the same pinned `ist_date` row, clamped `>= 0`) while still recording `estimated_cost_usd_micros` for any billable provider attempts that ran.
 4. **Start Deadline Clock:** `deadline = monotonic() + tts_retry_window_sec` (default **`180s`**, `F-026`).
-5. **Script Preparation (`REQ-VOICE-013`–`REQ-VOICE-018`):**
-   - **Step 5a — Deterministic Cleanup & Verbalization (`domain/script_prep.py`):**
+5. **Script Preparation (`REQ-VOICE-013`–`REQ-VOICE-018`, `D-025`):**
+   - **Step 5a — Deterministic Non-Spoken Cleanup (`domain/script_prep.py`):**
      - Strip URLs, emojis, markdown bullets/symbols, internal system notes.
      - Convert short parenthetical remarks into natural spoken phrasing (e.g., *"yaani…"*).
+   - **Step 5b — Hinglish → Spoken Devanagari Rewrite (`REQ-VOICE-015`–`REQ-VOICE-017`, `D-025`):**
+     - Runs *after* non-spoken cleanup and *before* number/date verbalization so `meaning_guard` verifies exact digits/numbers before they are expanded into words.
+     - Triggered when `language == "hinglish"` (or Hindi text containing Romanized Hindi segments).
+     - Split cleaned text into `<= 1,200`-character paragraph chunks and rewrite concurrently with `asyncio.Semaphore(3)` (preserving paragraph order).
+     - Each chunk calls `llm` `POST /v1/generate` with `task_type="script_rewrite"`, `execution_mode="Live"`, `expected_output_format="plain_text"`, `max_output_length=2500`, `allow_response_caching=True`, `source_tag="voice-speech"`, `custom_time_limit_sec=min(45, remaining_budget)` (HTTP client timeout `min(50, remaining_budget)`).
+     - **Quality-First LLM Failure Rule (`REQ-VOICE-017`):** If `llm` returns any non-`Success` status (`Refused / Blocked by Provider`, `Invalid Input / Limit Exceeded`, `Budget Exceeded`, `Service Disabled`, `Formatting Error`, `All Providers Failed`) or times out, refund `reserved_chars`, emit `voice_script_rewrite_failed` ops alert, log usage, and **fail cleanly with `Provider Failed / Retry Exhausted`** (never fall back to degraded rule-only rewrite).
+     - **Meaning-Preservation Verification (`domain/meaning_guard.py`, `REQ-VOICE-016`):** Verify each rewritten chunk preserves (1) exact numbers, (2) negations (*not/never/nahi/mat*), (3) uncertainty markers (*maybe/approx/lagbhag/shayad*), (4) any caller-supplied `protected_terms` (customer names/proper nouns passed in `POST /v1/tts`), and (5) question tone (`?`).
+     - If verification fails: retry that chunk once with explicit mismatch feedback; if still failing, split chunk into individual sentences and rewrite + verify sentence-by-sentence; if any sentence still fails meaning verification, refund `reserved_chars` and fail cleanly with `Provider Failed / Retry Exhausted`.
+   - **Step 5c — Verbalization & Pronunciation Rules (`domain/script_prep.py`):**
      - Verbalize numbers, years, dates/months, clock times (with morning/afternoon/evening/night phrasing), currency (`₹`/Rs), percentages, ordinals (`1st`, `2nd`, `5th house`), acronyms, and common astrology terms.
      - Apply `persona.pronunciation_dict_json` (e.g. *dharm → dharam*, *karm → karam*, *vivah → biyah*, *samay → samai*, *janm → janam*).
-   - **Step 5b — Hinglish → Spoken Devanagari Rewrite (`REQ-VOICE-015`–`REQ-VOICE-017`):**
-     - Triggered when `language == "hinglish"` (or Hindi text containing Romanized Hindi segments).
-     - Call `llm` `POST /v1/generate` with `task_type="script_rewrite"`, `execution_mode="Live"`, `expected_output_format="plain_text"`, `custom_time_limit_sec=min(45, remaining_budget)` (HTTP client timeout `min(50, remaining_budget)` so `llm`'s `45s` interactive failover ceiling can complete).
-     - **Quality-First LLM Failure Rule (`REQ-VOICE-017`):** If `llm` returns any non-`Success` status (`Refused / Blocked by Provider`, `Invalid Input / Limit Exceeded`, `Budget Exceeded`, `Service Disabled`, `Formatting Error`, `All Providers Failed`) or times out, emit `voice_script_rewrite_failed` ops alert, log usage, and **fail cleanly with `Provider Failed / Retry Exhausted`** (never fall back to degraded rule-only rewrite).
-     - **Meaning-Preservation Verification (`domain/meaning_guard.py`, `REQ-VOICE-016`):** Verify rewritten paragraph preserves (1) exact numbers, (2) negations (*not/never/nahi/mat*), (3) uncertainty markers (*maybe/approx/lagbhag/shayad*), (4) any caller-supplied `protected_terms` (customer names/proper nouns passed in `POST /v1/tts`), and (5) question tone (`?`).
-     - If verification fails: retry paragraph rewrite once with explicit mismatch feedback; if still failing, split paragraph into individual sentences and rewrite + verify sentence-by-sentence; if any sentence still fails meaning verification, fail cleanly with `Provider Failed / Retry Exhausted`.
-   - **Step 5c — Natural Pause Segmentation (`REQ-VOICE-018`):**
-     - Split final spoken script into ordered `(segment_text, trailing_pause_sec)` tuples using `persona.pause_timings_json`: paragraph break `1.3s`, `?` `1.0s`, sentence end (`.` / `।` / `!`) `0.8s`, ellipsis `...` `0.65s`, long-clause comma `0.28s`.
-6. **Provider Failover Loop (`<= remaining deadline`):**
-   - Iterate healthy ordered TTS providers from `tts_provider_order` (respecting `voice_provider_health`).
-   - Synthesize segments and stitch via `AudioProcessor.concat_with_pauses` into final audio bytes + `audio_duration_sec` (or pass native SSML pauses if supported by the adapter).
+   - **Step 5d — Natural Pause Segmentation (`REQ-VOICE-018`):**
+     - Split `final_spoken_script` into ordered `(segment_text, trailing_pause_sec)` tuples using `persona.pause_timings_json`: paragraph break `1.3s`, `?` `1.0s`, sentence end (`.` / `।` / `!`) `0.8s`, ellipsis `...` `0.65s`, long-clause comma `0.28s`.
+6. **Provider Failover Loop (`<= remaining deadline`, `D-017`, `D-025`):**
+   - Iterate healthy ordered TTS providers from `tts_provider_order` (skipping `bypassed_providers` and `manually_bypassed`/`unhealthy` providers per `voice_provider_health`).
+   - Synthesize each segment with a **`30s` per-segment timeout** (`min(30.0, remaining_deadline)`), summing `estimated_cost_usd_micros` across **all billable attempts** (via `provider_pricing_usd_micros`).
+   - Stitch segments via `AudioProcessor.concat_with_pauses` (or transcode native SSML output via `ffmpeg`) so the **final TTS audio is always transcoded to WhatsApp-native `audio/ogg; codecs=opus` (mono, 16 kHz / 24 kbps)** even when a provider supports native SSML (`D-017`).
    - On provider error/timeout/empty audio: update `voice_provider_health` (`consecutive_failures`), rotate to next healthy provider with jittered backoff until `deadline`.
-   - If deadline exhausted: emit `voice_provider_retry_exhausted` ops alert, log usage, return `Provider Failed / Retry Exhausted`.
-7. **Upload Audio to `media-storage` (`REQ-VOICE-007`, `REQ-VOICE-025`):**
+   - If deadline exhausted: refund `reserved_chars`, emit `voice_provider_retry_exhausted` ops alert, log usage (with accumulated billable cost), return `Provider Failed / Retry Exhausted`.
+7. **Upload Audio to `media-storage` (`REQ-VOICE-007`, `REQ-VOICE-025`, `D-025`):**
+   - Mint one `upload_idempotency_key = f"tts-upload:{uuidv7()}"` per TTS job and reuse it on the 1 transient upload retry so duplicate blobs are never orphaned.
    - Wrap upload in `try ... finally: final_audio_bytes = b""` so local memory buffer is discarded immediately afterward.
-   - Call `media-storage` `POST /v1/media` (multipart direct upload, `category="generated_voice_replies"`, `file_type`, default 30d TTL).
-   - Map `media-storage` failures:
+   - Call `media-storage` `POST /v1/media` (multipart direct upload, `category="generated_voice_replies"`, `file_type="audio/ogg; codecs=opus"`, `X-Idempotency-Key: upload_idempotency_key`, default 30d TTL).
+   - Map `media-storage` failures (refunding `reserved_chars`):
      - `Invalid File / Limit Exceeded` → return `Invalid Input / Limit Exceeded`.
      - `Service Disabled` → emit ops alert, return `Service Disabled`.
      - `Storage Unavailable` / network error → emit ops alert, return `Provider Failed / Retry Exhausted`.
-8. **Atomic Usage & Budget Commit (Single `UnitOfWork` Transaction):**
-   - Lock today's `daily_voice_counters` row (`SELECT ... FOR UPDATE`), increment `tts_chars_used_total`, `tts_chars_used_paid` or `tts_chars_used_free`, `tts_requests_count`, and `estimated_cost_usd_micros`.
-   - Insert `voice_usage_logs` row.
+8. **Atomic Usage & Budget Reconciliation Commit (Single `UnitOfWork` Transaction):**
+   - Lock pinned start `ist_date`'s `daily_voice_counters` row (`SELECT ... FOR UPDATE`), reconcile `delta = len(final_spoken_script) - reserved_chars` onto `tts_chars_used_total` and `tts_chars_used_paid`/`tts_chars_used_free`, increment `tts_requests_count += 1`, and add accumulated `estimated_cost_usd_micros`.
+   - Insert `voice_usage_logs` row (`chars_billed = len(final_spoken_script)`).
    - Commit and return `TtsEnvelope` (`audio_media_id`, `audio_duration_sec`, `final_spoken_script` if `include_final_script=true`, echoing `turn_id` and `part_index`).
 
 ### 6.3 Idempotency
-- **`POST /v1/stt`:** Naturally idempotent via `stt_transcript_cache` keyed by `audio_media_id` (`REQ-VOICE-011`). Concurrent duplicate requests for the same `audio_media_id` serialize via `LockStore.acquire(f"stt:{audio_media_id}")` so only one provider call runs and the second reads the cached result.
-- **`POST /v1/tts`:** Non-cached by default (fresh synthesis per request); callers propagate `X-Idempotency-Key` / `turn_id` + `part_index` for tracing.
+- **`POST /v1/stt`:** Naturally idempotent via `stt_transcript_cache` keyed by `audio_media_id` (`REQ-VOICE-011`). Concurrent duplicate requests for the same `audio_media_id` serialize via the Postgres `stt_dedup_leases` lease table (`200s` TTL, `500ms` waiter poll) so only one provider call runs and waiters read the cached result without pinning DB connections (`D-025`).
+- **`POST /v1/tts`:** Non-cached by default (fresh synthesis per request); callers propagate `X-Idempotency-Key` / `turn_id` + `part_index` for tracing, and `voice-speech` mints `tts-upload:<uuidv7>` per job reused on retry when uploading to `media-storage`.
 - **Admin Config / Persona Mutations:** Idempotent `PATCH` / `PUT` inside a single `UnitOfWork` transaction.
 
 ---
@@ -449,7 +470,7 @@ stateDiagram-v2
 | `media-storage` (`http://media-storage:8007`) | Outbound (`POST /v1/media/{id}/temp-link`, `GET` temp URL, `POST /v1/media`) | `10s` (temp-link), `30s` (download/upload) | 1 immediate retry on transient network/5xx only | Map `Not Found`/`Expired` → `Invalid Input / Limit Exceeded`; `Service Disabled` → `Service Disabled` + ops alert; `Storage Unavailable`/timeout → `Provider Failed / Retry Exhausted` + ops alert |
 | `llm` (`http://llm:8003`, `task_type="script_rewrite"` ONLY) | Outbound (`POST /v1/generate`) | `min(50s, remaining TTS budget)` (above `llm`'s `45s` interactive ceiling) | No vendor-level retry (`llm` owns its backup chain); semantic retry only on meaning-guard mismatch (1 paragraph retry + sentence split) | **Quality-first clean fail:** emit ops alert & return `Provider Failed / Retry Exhausted` (never degraded rule-only rewrite) so `conversation-brain` sends written text |
 | External STT Providers (Navana / Bolna / Local) | Outbound | `30s` per attempt | Failover across ordered healthy providers up to **`180s`** (`stt_retry_window_sec`, `F-026`) with jittered backoff (`1s→2s→4s→8s`) & circuit-breaker cooldown (`3` failures → `60s`) | Emit ops alert & return `Provider Failed / Retry Exhausted` (`messaging-gateway` sends rate-limited 5m retry/type notice) |
-| External TTS Providers (Navana / Bolna / Local) | Outbound | `30s` per attempt | Failover across ordered healthy providers up to **`180s`** (`tts_retry_window_sec`, `F-026`) with jittered backoff & circuit-breaker cooldown (`3` failures → `60s`) | Emit ops alert & return `Provider Failed / Retry Exhausted` (`conversation-brain` falls back to written text for that part) |
+| External TTS Providers (Navana / Bolna / Local) | Outbound | `30s` per segment | Failover across ordered healthy providers up to **`180s`** (`tts_retry_window_sec`, `F-026`) with jittered backoff & circuit-breaker cooldown (`3` failures → `60s`) | Emit ops alert & return `Provider Failed / Retry Exhausted` (`conversation-brain` falls back to written text for that part) |
 | PostgreSQL (`db_voice`) | Local DB | `5s` query timeout | Pool reconnect via `asyncpg` | `/readyz` returns `503`; requests fail fast with `500` sanitized error |
 
 ---
@@ -499,8 +520,10 @@ stateDiagram-v2
 | `LLM_BASE_URL` | No | `http://llm:8003` | Internal `llm` URL |
 | `ALERT_WEBHOOK_URL` | No | `""` (disabled) | Optional webhook alert sink (`D-009`) |
 | `NAVANA_MODE` | No | `real` (`fake` in pytest) | `real` or `fake` (`D-009`) |
+| `NAVANA_BASE_URL` | If `real` | `https://api.navana.ai` | Navana STT/TTS base URL (`D-016`) |
 | `NAVANA_API_KEY` | If `real` | `""` | Navana vendor credential |
 | `BOLNA_MODE` | No | `real` (`fake` in pytest) | `real` or `fake` (`D-009`) |
+| `BOLNA_BASE_URL` | If `real` | `https://api.bolna.ai` | Bolna STT/TTS base URL (`D-016`) |
 | `BOLNA_API_KEY` | If `real` | `""` | Bolna vendor credential |
 | `LOCAL_VOICE_MODE` | No | `fake` | `real` or `fake` for local/self-hosted adapter |
 | `LOCAL_VOICE_BASE_URL` | If `real` | `""` | Self-hosted STT/TTS server URL |
@@ -525,6 +548,9 @@ stateDiagram-v2
 | `tts_daily_char_cap` | `120000` | `REQ-VOICE-027` |
 | `tts_paid_reserve_pct` | `30` (free stops at 70% = `84,000`) | `REQ-VOICE-027` |
 | `stt_daily_cap_minutes` | `1000` | `REQ-VOICE-028` |
+| `bypassed_providers` | `[]` (list of provider IDs manually bypassed) | `REQ-VOICE-022` |
+| `provider_models_json` | `{"navana_stt":"bodhi-v2","bolna_stt":"bolna-stt-v1","navana_tts":"navana-tts-v1","bolna_tts":"bolna-tts-v1"}` | `D-016` |
+| `provider_pricing_usd_micros` | `{"navana_stt_per_min":10000,"bolna_stt_per_min":12000,"navana_tts_per_1k_chars":15000,"bolna_tts_per_1k_chars":18000,"local_stt_per_min":0,"local_tts_per_1k_chars":0}` | `REQ-VOICE-029`, `D-025` |
 
 ---
 
@@ -559,9 +585,9 @@ stateDiagram-v2
    - **When** `domain/script_prep.py` prepares the script under `pandit_ji_v1`,
    - **Then** URLs/emojis are stripped, numbers/money/dates/times/ordinals are verbalized naturally, pronunciation rules (`vivah → biyah`, `samay → samai`) are applied, and pause segments (`1.3s`, `1.0s`, `0.8s`, `0.65s`, `0.28s`) are emitted.
 8. **`REQ-VOICE-015`, `REQ-VOICE-016` (Hinglish `Script Rewrite` & Meaning Preservation):**
-   - **Given** Hinglish text `"Aapki shaadi 2027 mein nahi hogi, lagbhag 2028 mein ho sakti hai, kya aap samjhe Ramesh ji?"`,
-   - **When** `llm` `script_rewrite` drops `"nahi"` on attempt 1,
-   - **Then** `meaning_guard` detects the missing negation, retries the paragraph (or splits into sentences), and only succeeds once exact numbers (`2027`, `2028`), negation, uncertainty (`lagbhag`), name (`Ramesh`), and question tone are all preserved.
+   - **Given** Hinglish text `"Aapki shaadi 2027 mein nahi hogi, lagbhag 2028 mein ho sakti hai, kya aap samjhe Ramesh ji?"` with `protected_terms=["Ramesh"]`,
+   - **When** `llm` `script_rewrite` drops `"nahi"` on attempt 1 (running before number verbalization),
+   - **Then** `meaning_guard` detects the missing negation, retries the paragraph (or splits into sentences), and only succeeds once exact numbers (`2027`, `2028`), negation, uncertainty (`lagbhag`), protected name (`Ramesh`), and question tone are all preserved.
 9. **`REQ-VOICE-017` (Quality-First Clean Fail on `llm` Failure):**
    - **Given** `llm` returns `All Providers Failed` (or `Budget Exceeded`) for `task_type="script_rewrite"`,
    - **When** `POST /v1/tts` runs for Hinglish text,
@@ -588,15 +614,18 @@ stateDiagram-v2
     - **Given** `tts_enabled=false` and `stt_enabled=true` via `PATCH /v1/admin/config`,
     - **When** `POST /v1/tts` and `POST /v1/stt` are called,
     - **Then** `POST /v1/tts` returns HTTP `503` (`Service Disabled`) immediately, while `POST /v1/stt` continues to return `Success`.
-15. **`REQ-VOICE-027`, `REQ-VOICE-028`, `REQ-VOICE-029`, `REQ-VOICE-030` (Daily Budgets, 30% Paid-Priority Reserve & Metrics):**
+15. **`REQ-VOICE-027`, `REQ-VOICE-028`, `REQ-VOICE-029`, `REQ-VOICE-030` (Daily Budgets, 30% Paid-Priority Reserve, STT Cap & Metrics):**
     - **Given** `tts_daily_char_cap=120000`, `tts_paid_reserve_pct=30`, and today's `Asia/Kolkata` usage is `83,500` chars,
     - **When** a `priority="free"` TTS request of `1,000` chars arrives,
     - **Then** it is rejected immediately with HTTP `429` (`Budget Exceeded`);
     - **When** a `priority="paid"` TTS request of `1,000` chars arrives,
-    - **Then** it succeeds (`Success`) and increments `tts_chars_used_paid`, and `GET /v1/admin/metrics` reflects updated totals, remaining reserve, and cost.
+    - **Then** it reserves upfront, succeeds (`Success`), reconciles to `len(final_spoken_script)` on `tts_chars_used_paid`, and `GET /v1/admin/metrics` reflects updated totals, remaining reserve, and cost.
+    - **Given** `stt_daily_cap_minutes=1000` and `stt_seconds_used=60000`,
+    - **When** a new uncached `POST /v1/stt` request arrives,
+    - **Then** it is rejected immediately with HTTP `429` (`Budget Exceeded`) without calling external STT providers.
 
 ---
 
 ## 14. Open Questions
 
-None — all decisions (`D-001`–`D-017`) and contracts (`voice-speech.yaml`) are approved and complete.
+None — all decisions (`D-001`–`D-017`, `D-025`) and contracts (`voice-speech.yaml`) are approved and complete.

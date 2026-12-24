@@ -159,10 +159,10 @@ services/llm/
 Follows `docs/tech/02-orchestration.md` (`D-013`, `D-014`, `D-015`):
 - **Role:** Pure synchronous leaf service. Joins flows initiated by `conversation-brain` (chat, triage, probing, free/paid readings + `SAAR`, quality judge, v1 scripture enrichment), `voice-speech` (`script_rewrite` for Hinglish→Devanagari), and `tools/eval-cli` (`evaluation` in `Offline` mode). Never calls other internal microservices.
 - **State Owned:** `db_llm` exclusively — encrypted provider API keys, task profiles (Live/Offline chains), budget policies & atomic counters, PII-safe usage/cost logs, runtime `service_config`, and Postgres-backed `KeyValueStore` entries for 24h response cache and circuit breaker state.
-- **Time Budgets:**
-  - Interactive tasks (`chat`, `short_notice`, `context_empathy`, `live_agent`, `paid_probe`, `quality_judge`, `script_rewrite`): `12–25s` per attempt, total request ceiling `≤ 45s`.
-  - Long-form tasks (`free_reading`, `paid_reading`, `scripture_remedy_enrichment`, `evaluation`): `45–80s` per attempt, total request ceiling `≤ 120s` (fits cleanly inside `conversation-brain`'s `240s` `2×120s` LLM budget and `60s` credit-hold heartbeat loop).
-  - Caller-supplied `custom_time_limit_sec` is clamped to `[5, task_profile.max_timeout_sec]` so no caller can stall a worker indefinitely.
+- **Time Budgets (`D-025`):**
+  - Interactive tasks (`chat`, `short_notice`, `context_empathy`, `live_agent`, `paid_probe`, `quality_judge`, `script_rewrite`): `12–25s` per attempt, `request_ceiling_sec = 45s` (`script_rewrite` ceiling raised to `45s`).
+  - Long-form tasks (`free_reading`, `paid_reading`, `scripture_remedy_enrichment`, `evaluation`): `45–80s` per attempt, `request_ceiling_sec = 120s` (fits cleanly inside `conversation-brain`'s `240s` `2×120s` LLM budget and `60s` credit-hold heartbeat loop).
+  - Caller-supplied `custom_time_limit_sec` clamps the **total request ceiling** to `min(task_profile.request_ceiling_sec, max(5, custom_time_limit_sec))` (each individual attempt uses `min(task_profile.default_timeout_sec, remaining_deadline)`).
 - **Single-Layer Retry & Compensation (`D-014`):**
   - `llm` is the **sole retry owner** for external AI vendor calls (targeted single retry on unsupported option or empty response + ordered backup chain failover + circuit breaker).
   - Callers do **not** wrap `llm` in blind retry loops for vendor outages. On `All Providers Failed` or `Budget Exceeded`, `conversation-brain` releases any active credit hold (`caller_release`) and sends a polite Pandit-ji apology; `voice-speech` fails TTS cleanly (`Provider Failed / Retry Exhausted`) so `conversation-brain` falls back to written text.
@@ -180,7 +180,7 @@ Stores Fernet-encrypted API keys for the 5 external providers (`REQ-LLM-025`, `D
 | :--- | :--- | :--- | :--- |
 | `provider_name` | `VARCHAR(32)` | `PRIMARY KEY` | `anthropic`, `openai`, `gemini`, `groq`, `cerebras` |
 | `encrypted_api_key` | `TEXT` | `NOT NULL` | Fernet token (never logged or returned in API responses) |
-| `key_fingerprint` | `VARCHAR(16)` | `NOT NULL` | Last 4 chars masked / SHA-256 prefix for operator visibility |
+| `key_fingerprint` | `VARCHAR(16)` | `NOT NULL` | Standardized masked suffix `...<last4>` for operator visibility |
 | `status` | `VARCHAR(16)` | `NOT NULL DEFAULT 'active'` | `active` \| `disabled` |
 | `rotated_at` | `TIMESTAMPTZ` | `NOT NULL` | Last rotation timestamp |
 | `updated_by` | `VARCHAR(64)` | `NOT NULL` | `X-Operator-Id` or `system_seed` |
@@ -196,7 +196,8 @@ Stores routing and default execution parameters per task type (`REQ-LLM-006`–`
 | `live_chain_json` | `JSONB` | `NOT NULL` | Ordered array: `[{"provider": "anthropic", "model": "..."}, ...]` |
 | `offline_chain_json` | `JSONB` | `NOT NULL` | Ordered array for `Offline` mode |
 | `default_timeout_sec` | `INTEGER` | `NOT NULL` | Default per-attempt timeout |
-| `max_timeout_sec` | `INTEGER` | `NOT NULL` | Upper clamp for `custom_time_limit_sec` |
+| `max_timeout_sec` | `INTEGER` | `NOT NULL` | Upper clamp for per-attempt timeout |
+| `request_ceiling_sec` | `INTEGER` | `NOT NULL` | Total end-to-end request deadline (`45` interactive / `120` long-form, `D-025`) |
 | `default_max_output_tokens` | `INTEGER` | `NOT NULL` | Default output cap |
 | `max_input_chars` | `INTEGER` | `NOT NULL` | Input size guard (aligned with model context window) |
 | `default_variability` | `DOUBLE PRECISION` | `NOT NULL` | `0.0`–`1.0` (mapped to vendor temperature) |
@@ -303,7 +304,7 @@ All endpoints wrap responses in the uniform `ApiResponse` envelope (`schema_vers
 ### 5.1 `POST /v1/generate`
 - **Auth:** `X-Internal-Api-Key` + `X-Caller-Service` (`libs/shared/auth.py`, `D-007`).
 - **Request Body (`GenerateRequest`, `extra="ignore"`):**
-  - `task_type` (required, enum of 11 v1 types: `chat`, `short_notice`, `context_empathy`, `live_agent`, `free_reading`, `paid_probe`, `paid_reading`, `quality_judge`, `script_rewrite`, `scripture_remedy_enrichment`, `evaluation`)
+  - `task_type` (required, non-empty dynamic string validated against `llm_task_profiles`; v1 seeds 11 types: `chat`, `short_notice`, `context_empathy`, `live_agent`, `free_reading`, `paid_probe`, `paid_reading`, `quality_judge`, `script_rewrite`, `scripture_remedy_enrichment`, `evaluation`, extensible via `/v1/admin/config`)
   - `execution_mode` (optional, `Live` | `Offline`, default `Live`)
   - `instructions` (required, non-empty trimmed string)
   - `inputs` (required, non-empty array of `{role: "user"|"assistant"|"system", content: string}`)
@@ -311,12 +312,12 @@ All endpoints wrap responses in the uniform `ApiResponse` envelope (`schema_vers
   - `output_schema` (optional JSON Schema object; required when `expected_output_format == "structured_json"`)
   - `variability` (optional float `[0.0, 1.0]`, defaults to task profile)
   - `max_output_length` (optional int `> 0`, defaults to task profile)
-  - `custom_time_limit_sec` (optional int `> 0`, clamped to `[5, task_profile.max_timeout_sec]`)
+  - `custom_time_limit_sec` (optional int `> 0`, clamps `task_profile.request_ceiling_sec` to `[5, task_profile.request_ceiling_sec]`)
   - `allow_response_caching` (optional bool, default `false`)
   - `source_tag` (optional string, default `whatsapp`)
 - **Validation:** Rejects empty `instructions`, empty `inputs`, empty message content, missing `output_schema` for `structured_json`, unknown `task_type`, or total character count `> task_profile.max_input_chars` with `Invalid Input / Limit Exceeded`.
 - **Response (`GenerateEnvelope`):**
-  - `data` (non-null on `Success`): `result_text` (or `null`), `result_json` (or `null`), `from_cache`, `input_tokens`, `output_tokens`, `estimated_cost_usd_micros`, `latency_ms`. Never includes provider name, model ID, or API key (`REQ-LLM-003`).
+  - `data` (non-null on `Success`): `result_text` (or `null`), `result_json` (JSON `object` or `array`, or `null`), `from_cache`, `input_tokens`, `output_tokens`, `estimated_cost_usd_micros` (summed across all billable attempts), `latency_ms`. Never includes provider name, model ID, or API key (`REQ-LLM-003`).
 - **HTTP Status & `LlmStatus` Mapping (`D-006`, `D-012`):**
 
 | `status` (`LlmStatus`) | HTTP Code | Meaning |
@@ -337,7 +338,7 @@ All endpoints wrap responses in the uniform `ApiResponse` envelope (`schema_vers
 ### 5.3 `PUT /v1/admin/provider-keys`
 - **Auth:** `X-Admin-Api-Key` + `X-Operator-Id` (`D-007`).
 - **Request:** `{ "provider_name": "anthropic"|"openai"|"gemini"|"groq"|"cerebras", "api_key": "<secret or null if disabling>", "status": "active"|"disabled" }`.
-- **Behavior:** Encrypts `api_key` with Fernet, upserts `llm_provider_keys`, returns `{ provider_name, key_fingerprint, status, rotated_at }` (never echoes plaintext key).
+- **Behavior:** Encrypts `api_key` with Fernet, upserts `llm_provider_keys`, returns `{ provider_name, key_fingerprint, status, rotated_at }` (never echoes plaintext key). If `status == "disabled"` and `api_key` is `null` for a provider that does not yet exist in `llm_provider_keys`, returns HTTP `404` (`Not Found`).
 
 ### 5.4 `GET /v1/admin/metrics`
 - **Auth:** `X-Admin-Api-Key` (`D-007`).
@@ -365,47 +366,56 @@ All endpoints wrap responses in the uniform `ApiResponse` envelope (`schema_vers
      - Compute deterministic SHA-256 cache key over `(task_type, execution_mode, instructions, inputs, expected_output_format, canonical_json(output_schema), effective_variability, effective_max_output_tokens)`.
      - Read `kv_store.get("llm:cache:<sha256>")`.
      - On cache hit (not expired): write PII-safe `llm_usage_logs` (`from_cache=True`, `estimated_cost_usd_micros=0`, `status="Success"`) without touching budget counters, and return `200 Success`.
-5. **Pre-Call Budget Hard-Stop Check (`REQ-LLM-018`–`REQ-LLM-020`):**
+5. **Pre-Call Budget Hard-Stop Check & Upfront Call Reservation (`REQ-LLM-018`–`REQ-LLM-020`, `D-025`):**
    - Resolve all enabled `llm_budget_policies` matching `(global, *)`, `(execution_mode, request.execution_mode)`, and `(source_tag, request.source_tag)` for current IST `daily` (`YYYY-MM-DD`) and `monthly` (`YYYY-MM`) period keys.
-   - If any matching counter already has `spend_usd_micros >= max_spend_usd_micros` OR `call_count >= max_call_count`:
-     - Emit `ops.alert.emitted` (`severity="critical"`, `category="llm_budget_exceeded"`) if `hard_stop_alerted_at` is null (atomically stamp it).
-     - Write `llm_usage_logs` (`status="Budget Exceeded"`) and raise `BudgetExceededError` (`429`).
-6. **Ordered Provider Failover Loop (`REQ-LLM-014`–`REQ-LLM-017`):**
+   - In a short `uow` transaction (`INSERT ... ON CONFLICT DO NOTHING` + `SELECT ... FOR UPDATE` ordered by `policy_id ASC`):
+     - If any matching counter has `spend_usd_micros >= max_spend_usd_micros` OR `call_count >= max_call_count`:
+       - Emit `ops.alert.emitted` (`severity="critical"`, `category="llm_budget_exceeded"`) if `hard_stop_alerted_at` is null (atomically stamp it).
+       - Write `llm_usage_logs` (`status="Budget Exceeded"`) and raise `BudgetExceededError` (`429`).
+     - Otherwise **reserve `call_count += 1` upfront** on all matching counters and commit so concurrent requests cannot overshoot `max_call_count`.
+6. **Ordered Provider Failover Loop (`REQ-LLM-014`–`REQ-LLM-017`, `D-025`):**
    - Select `live_chain_json` (if `Live`) or `offline_chain_json` (if `Offline`).
    - Filter out globally `disabled_providers`, providers without an `active` row in `llm_provider_keys`, and providers whose circuit breaker (`kv_store.get("llm:cb:<provider>")`) is `OPEN` with `open_until > now()`.
-   - Track remaining total request time budget (`request_ceiling_sec = min(default_ceiling_sec, request.custom_time_limit_sec)` if `custom_time_limit_sec` is supplied, else `45s` interactive / `120s` long-form; `deadline = monotonic() + request_ceiling_sec`).
+   - **Atomic `OPEN → HALF_OPEN` Single-Probe Lease (`D-025`):** When `state == 'OPEN'` and `open_until <= now()` (or `state == 'HALF_OPEN'` and `probe_expires_at <= now()`), execute an atomic SQL `UPDATE kv_store SET value_json = jsonb_set(jsonb_set(value_json, '{state}', '"HALF_OPEN"'), '{probe_expires_at}', to_jsonb(now() + interval '90 seconds')) WHERE key = :k AND ((value_json->>'state' = 'OPEN' AND (value_json->>'open_until')::timestamptz <= now()) OR (value_json->>'state' = 'HALF_OPEN' AND (value_json->>'probe_expires_at')::timestamptz <= now())) RETURNING key`. Only the single request whose `UPDATE` matches a row runs the probe; concurrent callers treat the provider as still `OPEN` and skip to the next backup.
+   - Track remaining total request time budget: `effective_ceiling_sec = min(task_profile.request_ceiling_sec, max(5, request.custom_time_limit_sec))` if `custom_time_limit_sec` is supplied, else `task_profile.request_ceiling_sec` (`45s` interactive / `120s` long-form); `deadline = monotonic() + effective_ceiling_sec`.
+   - Maintain running totals across **all billable attempts** (`total_input_tokens`, `total_cached_input_tokens`, `total_output_tokens`, `total_cost_usd_micros`) and a boolean `saw_formatting_error = False`. Every vendor response that returns usage/tokens adds to these totals (using `model_pricing_usd_per_1m_tokens`; if a model is missing from the pricing map, record `0` micros and emit a warning alert `llm_unpriced_model`).
    - For each `(idx, target)` in remaining chain:
      - Decrypt API key via `FernetCipher` (in memory only, never logged).
-     - Compute `attempt_timeout = min(effective_timeout_sec, remaining_deadline)`. If `attempt_timeout < 2s`, stop loop.
+     - Compute `attempt_timeout = min(task_profile.default_timeout_sec, remaining_deadline)`. If `attempt_timeout < 2s`, stop loop.
      - Invoke `adapter.generate(...)` with `thinking_effort` and Anthropic prompt-reuse breakpoints if supported (`REQ-LLM-012`, `REQ-LLM-013`).
      - **Targeted Single Retry (`REQ-LLM-011`):**
        - On `ProviderUnsupportedOptionError` (e.g., model rejects `response_format` or `thinking_effort`): retry **once** on the same provider with the unsupported option stripped.
        - On empty response text: retry **once** on the same provider with `max_output_tokens = min(int(effective_max_output * 1.5), 16384)`.
-     - **Structured Output Cleanup & Validation (`REQ-LLM-010`):**
-       - If `expected_output_format == "structured_json"`: strip markdown code fences (` ```json ... ``` `) and leading/trailing prose around outermost `{...}` / `[...]`, parse JSON, validate against `output_schema`.
-       - If invalid after targeted retry: do not trip circuit breaker; if another backup exists in chain, continue to next backup; if last provider fails formatting, return `Formatting Error` (`502`).
+     - **Structured Output Cleanup, Same-Provider JSON-Fix Retry & Validation (`REQ-LLM-010`, `D-025`):**
+       - If `expected_output_format == "structured_json"`: strip markdown code fences (` ```json ... ``` `) and leading/trailing prose around outermost `{...}` or `[...]`, parse JSON, validate against `output_schema`.
+       - If parse or schema validation fails on attempt 1: perform **1 same-provider JSON-fix retry** (appending the exact validation error to the prompt, if remaining deadline permits).
+       - If still invalid after the same-provider JSON-fix retry: set `saw_formatting_error = True`, do **not** trip the circuit breaker, and continue to the next backup provider in the chain.
      - **Provider Safety Refusal (`REQ-LLM-024`):**
-       - On `ProviderRefusalError`: do **not** trip circuit breaker and do **not** blindly retry next provider; log `Refused / Blocked by Provider` and raise `ProviderRefusedError` (`422`).
-     - **Retryable Vendor Failure (`ProviderTimeoutError`, `ProviderRateLimitError`, `ProviderUnavailableError`, `ProviderAuthError`):**
-       - Update circuit breaker in `kv_store` (increment `consecutive_failures`; if `>= threshold` or state was `HALF_OPEN`, transition to `OPEN` for `cooldown_sec` and emit `ops.alert.emitted` `severity="warning"`, `category="llm_circuit_open"`).
+       - On `ProviderRefusalError`: do **not** trip circuit breaker and do **not** blindly retry next provider; persist accumulated billable tokens/cost, log `Refused / Blocked by Provider`, and raise `ProviderRefusedError` (`422`).
+     - **Provider Auth Failure (`ProviderAuthError` — HTTP 401/403, `D-025`):**
+       - **Trip circuit immediately on 1 `ProviderAuthError`** (transition to `OPEN` for `cooldown_sec`) and emit `llm_provider_auth_error` (`critical`) **once per `OPEN` transition** (deduped via transition check). Continue to next backup in chain.
+     - **Retryable Vendor Failure (`ProviderTimeoutError`, `ProviderRateLimitError`, `ProviderUnavailableError`):**
+       - Update circuit breaker in `kv_store` (increment `consecutive_failures`; if `>= threshold` or state was `HALF_OPEN`, transition to `OPEN` for `cooldown_sec` and emit `ops.alert.emitted` `severity="warning"`, `category="llm_circuit_open"` once per `OPEN` transition).
        - Continue to next provider in chain.
      - **Success:**
        - Reset circuit breaker to `CLOSED` (`consecutive_failures = 0`).
        - Break loop with result.
-   - If loop finishes with no success: emit `ops.alert.emitted` (`severity="critical"`, `category="llm_all_providers_failed"`), write `llm_usage_logs` (`status="All Providers Failed"`), raise `AllProvidersFailedError` (`503`).
+   - **Exhaustion Precedence (`D-025`):** If loop finishes with no success:
+     - Persist accumulated billable tokens/cost to `llm_budget_counters` (reconciling `spend_usd_micros += total_cost_usd_micros`; `call_count` was already reserved upfront).
+     - If `saw_formatting_error == True`: write `llm_usage_logs` (`status="Formatting Error"`) and raise `FormattingError` (`502`) — `502 Formatting Error` takes precedence over `503 All Providers Failed` whenever any provider returned invalid structured output.
+     - Otherwise: emit `ops.alert.emitted` (`severity="critical"`, `category="llm_all_providers_failed"`), write `llm_usage_logs` (`status="All Providers Failed"`), raise `AllProvidersFailedError` (`503`).
 7. **Post-Call Accounting, Cache Write & Alerts (Single DB Transaction for Logs + Budgets):**
-   - Calculate `estimated_cost_usd_micros` from `input_tokens`, `cached_input_tokens`, `output_tokens`, and `model_pricing_usd_per_1m_tokens`.
    - Open `async with uow:`:
-     - Insert `llm_usage_logs` row (zero raw prompt/output text).
-     - Atomically upsert `llm_budget_counters` (`spend_usd_micros += cost`, `call_count += 1`) for all matching policies (`daily` + `monthly`).
+     - Insert `llm_usage_logs` row with summed `total_input_tokens`, `total_cached_input_tokens`, `total_output_tokens`, `total_cost_usd_micros` across all billable attempts (zero raw prompt/output text).
+     - Atomically update `llm_budget_counters` (`spend_usd_micros += total_cost_usd_micros`; `call_count` already reserved upfront) for all matching policies (`daily` + `monthly`).
      - Check if any policy crossed `warn_threshold_1_pct` (75%) or `warn_threshold_2_pct` (90%) with null `warn_*_alerted_at`; stamp timestamp and queue `ops.alert.emitted` after commit.
      - If `allow_response_caching` and `task_profile.cache_enabled`: upsert `kv_store` key `llm:cache:<sha256>` with `expires_at = now() + task_profile.cache_ttl_sec`.
-   - Commit `uow`, emit any queued threshold alerts via `AlertSink`, and return `200 Success`.
+   - Commit `uow`, emit any queued threshold alerts via `AlertSink`, and return `200 Success` (reporting summed `input_tokens`, `output_tokens`, `estimated_cost_usd_micros`).
 
 ### 6.2 `ManageKeysUseCase.upsert_key` (`PUT /v1/admin/provider-keys`)
 - Validates `provider_name` ∈ 5 supported providers.
 - If `status == "active"`, requires non-empty `api_key`, encrypts via `FernetCipher`, computes `key_fingerprint` (e.g., `...<last4>`), and upserts `llm_provider_keys` in one `uow` transaction.
-- If `status == "disabled"`, updates `status = 'disabled'` without requiring a new key.
+- If `status == "disabled"`, updates `status = 'disabled'` without requiring a new key; if no row exists for `provider_name`, raises `NotFoundError` (`404`).
 - Idempotent by `provider_name`.
 
 ### 6.3 `AdminConfigUseCase` (`GET/PATCH /v1/admin/config`)
@@ -426,8 +436,8 @@ stateDiagram-v2
     [*] --> CLOSED
     CLOSED --> CLOSED : Success (consecutive_failures = 0)
     CLOSED --> CLOSED : Failure (consecutive_failures < threshold [3])
-    CLOSED --> OPEN : Failure (consecutive_failures >= threshold [3], open_until = now + 60s)
-    OPEN --> HALF_OPEN : now() >= open_until (allow single probe)
+    CLOSED --> OPEN : Failure (consecutive_failures >= threshold [3] OR 1 ProviderAuthError, open_until = now + 60s)
+    OPEN --> HALF_OPEN : now() >= open_until (atomic SQL lease, probe_expires_at = now + 90s)
     HALF_OPEN --> CLOSED : Probe Success (consecutive_failures = 0)
     HALF_OPEN --> OPEN : Probe Failure (open_until = now + 60s)
 ```
@@ -454,7 +464,8 @@ stateDiagram-v2
 | `llm_budget_warning_75` | `warning` | Policy crosses `warn_threshold_1_pct` | Deduped once per `(policy_id, period_key)` via `warn_1_alerted_at` |
 | `llm_budget_warning_90` | `critical` | Policy crosses `warn_threshold_2_pct` | Deduped once per `(policy_id, period_key)` via `warn_2_alerted_at` |
 | `llm_budget_exceeded` | `critical` | Policy hits 100% hard stop | Deduped once per `(policy_id, period_key)` via `hard_stop_alerted_at` |
-| `llm_provider_auth_error` | `critical` | Provider returns HTTP 401/403 (bad/revoked key) | Emitted on auth failure; fails over to next backup |
+| `llm_provider_auth_error` | `critical` | Provider returns HTTP 401/403 (bad/revoked key) | Immediately trips circuit to `OPEN`; emitted once per `OPEN` transition; fails over to next backup |
+| `llm_unpriced_model` | `warning` | Provider/model not found in `model_pricing_usd_per_1m_tokens` | Records `0` micros and emits warning alert |
 
 - **Webhook Alert Failure:** `StdoutJsonAlertSink` always succeeds synchronously; optional `WebhookAlertSink` is fire-and-forget with a 3s timeout and never fails a `/v1/generate` response.
 
@@ -519,22 +530,43 @@ stateDiagram-v2
 | `LOG_LEVEL` | No | `INFO` | `structlog` level |
 | `PORT` | No | `8003` | Uvicorn listen port |
 
-### Default Seeded Task Profiles (`REQ-LLM-006`–`REQ-LLM-008`)
+### Default Seeded Task Profiles (`REQ-LLM-006`–`REQ-LLM-008`, `D-025`)
 *(All editable at runtime via `PATCH /v1/admin/config` without restart)*:
 
-| `task_type` | Default Timeout / Max | Default Max Output | Variability | Thinking | Cache Enabled |
-| :--- | :-: | :-: | :-: | :-: | :-: |
-| `chat` | `20s` / `35s` | `600` | `0.7` | `off` | `false` |
-| `short_notice` | `15s` / `25s` | `300` | `0.3` | `off` | `true` |
-| `context_empathy` | `25s` / `45s` | `800` | `0.2` | `off` | `false` |
-| `live_agent` | `16s` / `30s` | `700` | `0.3` | `off` | `false` |
-| `free_reading` | `50s` / `90s` | `1800` | `0.6` | `off` | `false` |
-| `paid_probe` | `20s` / `35s` | `400` | `0.5` | `off` | `false` |
-| `paid_reading` | `80s` / `120s` | `3500` | `0.6` | `low` | `false` |
-| `quality_judge` | `20s` / `35s` | `500` | `0.1` | `off` | `false` |
-| `script_rewrite` | `20s` / `35s` | `1500` | `0.1` | `off` | `true` |
-| `scripture_remedy_enrichment` | `45s` / `80s` | `1500` | `0.4` | `off` | `false` |
-| `evaluation` | `60s` / `120s` | `2000` | `0.1` | `off` | `false` |
+| `task_type` | Per-Attempt Timeout / Max | `request_ceiling_sec` | Default Max Output | `max_input_chars` | Variability | Thinking | Cache | Default `live_chain_json` (Provider / Model) | Default `offline_chain_json` |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :--- | :--- |
+| `chat` | `20s` / `35s` | `45s` | `600` | `40000` | `0.7` | `off` | `false` | `anthropic/claude-sonnet-4-5`, `openai/gpt-4o-mini`, `gemini/gemini-2.5-flash` | `groq/llama-3.3-70b-versatile`, `cerebras/llama3.3-70b` |
+| `short_notice` | `15s` / `25s` | `45s` | `300` | `16000` | `0.3` | `off` | `true` | `openai/gpt-4o-mini`, `gemini/gemini-2.5-flash`, `groq/llama-3.3-70b-versatile` | `groq/llama-3.3-70b-versatile`, `cerebras/llama3.3-70b` |
+| `context_empathy` | `25s` / `45s` | `45s` | `800` | `60000` | `0.2` | `off` | `false` | `openai/gpt-4o-mini`, `anthropic/claude-sonnet-4-5`, `gemini/gemini-2.5-flash` | `groq/llama-3.3-70b-versatile`, `openai/gpt-4o-mini` |
+| `live_agent` | `16s` / `30s` | `45s` | `700` | `60000` | `0.3` | `off` | `false` | `anthropic/claude-sonnet-4-5`, `openai/gpt-4o`, `gemini/gemini-2.5-flash` | `groq/llama-3.3-70b-versatile`, `openai/gpt-4o-mini` |
+| `free_reading` | `50s` / `90s` | `120s` | `1800` | `80000` | `0.6` | `off` | `false` | `anthropic/claude-sonnet-4-5`, `openai/gpt-4o`, `gemini/gemini-2.5-pro` | `openai/gpt-4o-mini`, `gemini/gemini-2.5-flash` |
+| `paid_probe` | `20s` / `35s` | `45s` | `400` | `40000` | `0.5` | `off` | `false` | `anthropic/claude-sonnet-4-5`, `openai/gpt-4o-mini`, `gemini/gemini-2.5-flash` | `groq/llama-3.3-70b-versatile`, `cerebras/llama3.3-70b` |
+| `paid_reading` | `80s` / `120s` | `120s` | `3500` | `120000` | `0.6` | `low` | `false` | `anthropic/claude-sonnet-4-5`, `openai/gpt-4o`, `gemini/gemini-2.5-pro` | `openai/gpt-4o`, `gemini/gemini-2.5-pro` |
+| `quality_judge` | `20s` / `35s` | `45s` | `500` | `60000` | `0.1` | `off` | `false` | `openai/gpt-4o-mini`, `anthropic/claude-sonnet-4-5`, `gemini/gemini-2.5-flash` | `groq/llama-3.3-70b-versatile`, `openai/gpt-4o-mini` |
+| `script_rewrite` | `20s` / `45s` | `45s` | `2500` | `16000` | `0.1` | `off` | `true` | `openai/gpt-4o-mini`, `gemini/gemini-2.5-flash`, `anthropic/claude-sonnet-4-5` | `groq/llama-3.3-70b-versatile`, `openai/gpt-4o-mini` |
+| `scripture_remedy_enrichment` | `45s` / `80s` | `120s` | `1500` | `60000` | `0.4` | `off` | `false` | `anthropic/claude-sonnet-4-5`, `openai/gpt-4o`, `gemini/gemini-2.5-flash` | `openai/gpt-4o-mini`, `gemini/gemini-2.5-flash` |
+| `evaluation` | `60s` / `120s` | `120s` | `2000` | `120000` | `0.1` | `off` | `false` | `anthropic/claude-sonnet-4-5`, `openai/gpt-4o`, `gemini/gemini-2.5-pro` | `groq/llama-3.3-70b-versatile`, `openai/gpt-4o-mini` |
+
+### Default Seeded Budget Policies (`llm_budget_policies`, `D-025`)
+| `scope_type` | `scope_value` | `period_type` | `max_spend_usd_micros` | `max_call_count` | Warn % |
+| :--- | :--- | :-: | :-: | :-: | :-: |
+| `global` | `*` | `daily` | `25_000_000` ($25) | `5000` | `75 / 90` |
+| `global` | `*` | `monthly` | `300_000_000` ($300) | `100000` | `75 / 90` |
+| `execution_mode` | `Offline` | `daily` | `5_000_000` ($5) | `1000` | `75 / 90` |
+| `source_tag` | `voice-speech` | `daily` | `5_000_000` ($5) | `2000` | `75 / 90` |
+
+### Default Seeded Pricing Map (`service_config.model_pricing_usd_per_1m_tokens`, `D-025`)
+*(USD micros per 1M tokens; unpriced models log `0` micros and emit a `llm_unpriced_model` warning alert)*:
+
+| `provider/model` | `input_micros` | `cached_input_micros` | `output_micros` |
+| :--- | :-: | :-: | :-: |
+| `anthropic/claude-sonnet-4-5` | `3_000_000` | `300_000` | `15_000_000` |
+| `openai/gpt-4o` | `2_500_000` | `1_250_000` | `10_000_000` |
+| `openai/gpt-4o-mini` | `150_000` | `75_000` | `600_000` |
+| `gemini/gemini-2.5-pro` | `1_250_000` | `312_500` | `10_000_000` |
+| `gemini/gemini-2.5-flash` | `150_000` | `37_500` | `600_000` |
+| `groq/llama-3.3-70b-versatile` | `590_000` | `590_000` | `790_000` |
+| `cerebras/llama3.3-70b` | `600_000` | `600_000` | `600_000` |
 
 ---
 
@@ -560,4 +592,4 @@ stateDiagram-v2
 
 ## 14. Open Questions
 
-*(None — all architectural, storage, encryption, caching, circuit-breaker, budget, and API details are resolved by approved decisions `D-001`–`D-015` and `docs/tech/contracts/api/llm.yaml`.)*
+*(None — all architectural, storage, encryption, caching, circuit-breaker, budget, and API details are resolved by approved decisions `D-001`–`D-015`, `D-025` and `docs/tech/contracts/api/llm.yaml`.)*

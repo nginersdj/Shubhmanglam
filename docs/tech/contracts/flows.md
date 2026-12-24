@@ -15,10 +15,11 @@ sequenceDiagram
     participant BR as conversation-brain
 
     WA->>GW: Webhook (voice note + text burst)
-    GW->>GW: Verify HMAC, dedup, check Blocklist/Allowlist/Pause
-    GW->>MS: POST /v1/media (source_url, category=user_voice_notes)
+    GW->>GW: Verify HMAC, dedup, check Blocklist/Allowlist/Pause; persist BurstItem (media_fetch_status=pending) & ACK 200 (<500ms)
+    GW->>MS: Worker (1s poll): POST /v1/media (source_url, category=user_voice_notes)
     alt Store Media fails (30s timeout / storage error)
         MS-->>GW: Source Download Failed / Storage Unavailable
+        GW->>GW: Mark entire BurstBuffer status=failed (never forward partial burst, D-024)
         GW->>WA: Rate-limited (5m) "Please try again or type" + Ops Alert
     else Store Media succeeds
         MS-->>GW: Success (med_xxx)
@@ -99,8 +100,8 @@ sequenceDiagram
         BR->>GW: POST /v1/messages (0 credits deducted)
     else Fresh astrology reading required
         BR->>OP: POST /v1/entitlements/check (user_id, action)
-        alt Insufficient Credits
-            OP-->>BR: Insufficient Credits
+        alt eligible == false (HTTP 200 Success, shortfall_credits > 0)
+            OP-->>BR: Success (eligible=false, shortfall_credits=N)
             BR->>OP: POST /v1/payments/start (user_id, pack_id)
             BR->>GW: Send Pandit ji paywall + clickable Razorpay/UPI link
         else Eligible

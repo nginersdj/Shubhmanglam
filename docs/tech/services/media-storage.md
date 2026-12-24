@@ -183,7 +183,7 @@ Follows [02-orchestration.md](../02-orchestration.md) and [flows.md](../contract
   - **Flow 2 (Kundli Chart Image):** Called by `astrology-kundli` (`POST /v1/media` direct multipart upload, `category="chart_images"`, No Expiry). Time budget: **≤ 5s**.
   - **Flow 3 (TTS & Outbound Delivery):** Called by `voice-speech` (`POST /v1/media/{id}/temp-link` + download for STT; `POST /v1/media` direct upload for `generated_voice_replies`) and `messaging-gateway` (`POST /v1/media/{id}/temp-link` + download for outbound voice/image delivery). Time budget: **≤ 3s** for link issuance.
 - **Flow Coordinated (Background Worker, `D-015`):**
-  - **Daily Media TTL Cleanup:** Scheduled in `db_media` (`cleanup_jobs`) and executed daily at **`02:00 IST`** (`20:30 UTC`) by `worker/runner.py` using `SELECT ... FOR UPDATE SKIP LOCKED`. Deletes expired files from `StorageAdapter`, invalidates any active links, marks `media_records.status = 'expired'`, and records cleanup counts.
+  - **Daily Media TTL Cleanup:** Scheduled in `db_media` (`cleanup_runs`) and executed daily at **`02:00 IST`** (`20:30 UTC`) by `worker/runner.py` using `SELECT ... FOR UPDATE SKIP LOCKED` with a `15m` worker lease (`locked_until`), up to `3` retry attempts, and same-day catch-up if the scheduled slot was missed during downtime. Deletes expired files from `StorageAdapter`, invalidates any active links, marks `media_records.status = 'expired'`, and records cleanup counts.
   - **Expired Temp-Link Hygiene:** Periodic sweep (every 15 minutes) removes expired/invalidated `temp_access_links` rows older than 24h to keep the table compact (expiry itself is enforced immediately at read time via `expires_at > now()`).
 - **State Owned:** `media_records`, `temp_access_links`, `idempotency_records`, `cleanup_runs`, `service_config`, and binary files on `/data/media`.
 - **Compensation & Single-Layer Retry (`D-014`):**
@@ -308,7 +308,7 @@ Authoritative OpenAPI 3.1 contract: [docs/tech/contracts/api/media-storage.yaml]
 | `Success` | `200` | Operation succeeded |
 | `Not Found` | `404` | `media_id` does not exist (or download token unknown) |
 | `Expired / Deleted` | `410` (or `404` on `/v1/internal/download/{token}` per OpenAPI) | `media_id` expired via TTL or was deleted; or download link expired |
-| `Invalid File / Limit Exceeded` | `400` / `422` | Empty/corrupt file, unknown/disabled category, disallowed MIME type, invalid `ttl_seconds`, or active size limit exceeded |
+| `Invalid File / Limit Exceeded` | `400` / `409` / `422` | Empty/corrupt file (including magic-byte mismatch), unknown/disabled category, disallowed MIME type, invalid `ttl_seconds`, active size limit exceeded, blocked private/non-HTTPS `source_url`, or `409` idempotency `request_hash` mismatch |
 | `Source Download Failed` | `502` | External `source_url` unreachable, 4xx/5xx, expired, or timed out (>30s) |
 | `Service Disabled` | `503` | Global `maintenance_mode` enabled, or `writes_paused` enabled on store |
 | `Storage Unavailable` | `503` | Underlying `StorageAdapter` unreachable, I/O error, or disk full |
@@ -320,13 +320,13 @@ Authoritative OpenAPI 3.1 contract: [docs/tech/contracts/api/media-storage.yaml]
 - **Content-Type A (`multipart/form-data` — Direct Upload):**
   - `category` (required, string — validated against enabled categories in `service_config`; v1 defaults: `user_voice_notes`, `generated_voice_replies`, `chart_images`)
   - `file` (required, binary stream)
-  - `file_type` (optional, MIME string; inferred from multipart `Content-Type` if omitted)
+  - `file_type` (optional, MIME string; inferred from multipart `Content-Type` if omitted; defaults to `application/octet-stream` if both absent)
   - `ttl_seconds` (optional, positive integer; if omitted/null, uses category default TTL)
 - **Content-Type B (`application/json` — External Source URL Fetch):**
   - `category` (required, string)
-  - `source_url` (required, `http`/`https` URI)
+  - `source_url` (required, `https://` URI; private/loopback/link-local IPs blocked by default unless `MEDIA_ALLOW_PRIVATE_SOURCE_URLS=true`)
   - `source_auth_header` (optional, string — e.g., `Bearer <wa_token>`; **never logged or persisted**)
-  - `file_type` (optional, MIME string; falls back to source HTTP `Content-Type`)
+  - `file_type` (optional, MIME string; falls back to source HTTP `Content-Type`, then `application/octet-stream` if both absent)
   - `ttl_seconds` (optional, positive integer)
 - **Response (`200` / `Success`):**
   ```json
@@ -345,7 +345,7 @@ Authoritative OpenAPI 3.1 contract: [docs/tech/contracts/api/media-storage.yaml]
     "trace_id": "trc_019..."
   }
   ```
-- **Errors:** `Invalid File / Limit Exceeded` (`400`/`422`), `Source Download Failed` (`502`), `Service Disabled` (`503`), `Storage Unavailable` (`503`).
+- **Errors:** `Invalid File / Limit Exceeded` (`400`/`422`, or `409` on idempotency `request_hash` mismatch), `Source Download Failed` (`502`), `Service Disabled` (`503`), `Storage Unavailable` (`503`).
 
 #### 2. `POST /v1/media/{media_id}/temp-link` — Retrieve Temporary Access Link
 - **Auth:** `InternalApiKey` + `X-Caller-Service`.
@@ -409,7 +409,7 @@ Authoritative OpenAPI 3.1 contract: [docs/tech/contracts/api/media-storage.yaml]
 #### 7. Admin & Health Endpoints
 - `GET /v1/admin/config` (`AdminApiKey` + `X-Operator-Id`): Returns all current runtime config keys and category definitions.
 - `PATCH /v1/admin/config` (`AdminApiKey` + `X-Operator-Id`): Validates and persists partial config updates to `service_config`, records `updated_by = X-Operator-Id`, and invalidates the 30s cache immediately.
-- `GET /v1/admin/metrics` (`AdminApiKey` + `X-Operator-Id`): Returns `total_bytes`, `total_active_files`, `by_category` (`count`, `bytes`), `active_temp_links`, `disk_usage` (`total_bytes`, `used_bytes`, `free_bytes`, `used_pct`), `last_cleanup_run`, and `storage_error_count_24h`.
+- `GET /v1/admin/metrics` (`AdminApiKey` + `X-Operator-Id`): Returns `total_bytes`, `total_active_files`, `by_category` (`count`, `bytes`), `active_temp_links`, `disk_usage` (`total_bytes`, `used_bytes`, `free_bytes`, `used_pct`), `last_cleanup_run`, and `storage_error_count_24h` (process-local in-memory rolling 24h counter; resets on restart).
 - `GET /healthz`: Returns `200 {"status": "ok"}`.
 - `GET /readyz`: Verifies PostgreSQL connectivity (`SELECT 1`) and `StorageAdapter.check_health()` writability; returns `200` or `503`.
 
@@ -419,21 +419,28 @@ Authoritative OpenAPI 3.1 contract: [docs/tech/contracts/api/media-storage.yaml]
 
 ### 6.1 `StoreMediaUseCase` (`POST /v1/media`)
 1. **Guard Check:** Read runtime config (`service_config` cache). If `maintenance_mode == true` or `writes_paused == true`, raise `ServiceDisabledError` (`503`, `Service Disabled`).
-2. **Idempotency Check:** Open `uow`, query `idempotency_records` by `X-Idempotency-Key`. If found, replay stored `MediaEnvelope` immediately (zero duplicate storage writes).
+2. **Idempotency Check (`D-025`):** Open `uow`, query `idempotency_records` by `X-Idempotency-Key`. If found:
+   - If `request_hash` differs from the current request's canonical parameter hash, return `409` with `MediaEnvelope(status="Invalid File / Limit Exceeded")`.
+   - Else replay stored `MediaEnvelope` immediately (zero duplicate storage writes).
 3. **Rule Validation (`domain/rules.py`):**
    - Validate `category` exists and is enabled in `categories` config.
    - Validate `ttl_seconds` (if provided, must be `> 0`); otherwise resolve default TTL from category config (`2592000` for voice categories, `None` for `chart_images`).
-   - If `allowed_mime_types` is configured (non-empty) for the category and `file_type` is known, verify match; otherwise reject with `Invalid File / Limit Exceeded`.
+   - Resolve `file_type` from explicit parameter → multipart/HTTP `Content-Type` → default `"application/octet-stream"` if both are absent.
+   - If `allowed_mime_types` is configured (non-empty) for the category, verify `file_type` matches; otherwise reject with `Invalid File / Limit Exceeded`.
+   - In `source_url` mode, validate `https://` scheme and block private/loopback/link-local IPs (RFC1918, `127.0.0.0/8`, `169.254.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`, including resolved IPs and redirect targets) unless `MEDIA_ALLOW_PRIVATE_SOURCE_URLS=true`; reject disallowed URLs with `400 Invalid File / Limit Exceeded`.
 4. **Acquire Byte Stream:**
    - **Direct Upload:** `api/router.py` wraps FastAPI's `UploadFile` into a plain `AsyncIterator[bytes]` before calling `StoreMediaUseCase` (keeping `application/` 100% free of `fastapi` imports per `01-code-architecture.md` §3).
    - **Source URL:** Call `SourceFetcher.fetch(source_url, source_auth_header, timeout_seconds=config.source_fetch_timeout_sec, max_retries=config.source_fetch_max_retries)`. On timeout, connection failure, or non-2xx status, raise `SourceDownloadFailedError` (`502`, `Source Download Failed`).
 5. **Stream Validation & Atomic Persist:**
    - Generate `media_id = new_id("med")` and `storage_key = build_storage_key(category, now_utc, media_id)`.
-   - Wrap chunk iterator to compute `size_bytes`, `sha256`, and enforce `max_size_bytes` (when configured for the category; `None` in v1). If `max_size_bytes` is exceeded mid-stream, abort temp file and raise `InvalidFileError` (`400`, `Invalid File / Limit Exceeded`).
+   - Wrap chunk iterator to:
+     - Validate leading magic-byte header on chunk 1 for known MIME types (`image/png`: `\x89PNG\r\n\x1a\n`; `image/jpeg`: `\xff\xd8\xff`; `audio/ogg`: `OggS`; `audio/mpeg`: `ID3` or `\xff\xfb`/`\xff\xf3`/`\xff\xf2`; `audio/wav`: `RIFF....WAVE`; `application/pdf`: `%PDF-`). On mismatch, abort temp file and raise `InvalidFileError` (`400`, `Invalid File / Limit Exceeded`).
+     - Compute `size_bytes`, `sha256`, and enforce `max_size_bytes` (when configured for the category; `None` in v1). If `max_size_bytes` is exceeded mid-stream, abort temp file and raise `InvalidFileError` (`400`, `Invalid File / Limit Exceeded`).
    - Write via `StorageAdapter.put_stream(storage_key, validated_chunks)`. If `size_bytes == 0`, delete temp artifact and raise `InvalidFileError` (`400`, `Invalid File / Limit Exceeded`). On I/O / `ENOSPC` error, emit `ops.alert.emitted` (`storage_write_failed`) and raise `StorageUnavailableError` (`503`, `Storage Unavailable`).
-6. **Atomic DB Transaction:**
+6. **Atomic DB Transaction & Concurrent Duplicate Recovery (`D-025`):**
    - Inside one `async with uow:` transaction: insert `media_records` (`status='active'`, `expires_at = created_at + ttl_seconds` if TTL set else `NULL`) and insert `idempotency_records`.
-   - **Compensation:** If DB commit fails, call `await storage.delete(storage_key)` before propagating error.
+   - **On `UniqueViolation` on `idempotency_records(idempotency_key)`:** rollback transaction, delete the newly written orphan file (`await storage.delete(storage_key)`), read the winner's `idempotency_records` row, and either return `409` (`Invalid File / Limit Exceeded`) if `request_hash` mismatches or replay the winner's stored `MediaEnvelope`.
+   - **Compensation:** If any other DB error occurs on commit, call `await storage.delete(storage_key)` before propagating error.
 7. **Post-Write Capacity Check:** Inspect `StorageAdapter.check_health()`; if `used_pct >= capacity_warn_threshold_pct` (or critical), emit rate-limited `ops.alert.emitted` (`storage_capacity_warning` / `storage_capacity_critical`).
 
 ### 6.2 `IssueTempLinkUseCase` (`POST /v1/media/{media_id}/temp-link`)
@@ -473,23 +480,26 @@ Authoritative OpenAPI 3.1 contract: [docs/tech/contracts/api/media-storage.yaml]
 
 ### 6.5 `DeleteMediaUseCase` (`DELETE /v1/media/{media_id}` & `POST /v1/media/batch-delete`)
 1. If `maintenance_mode == true`, raise `ServiceDisabledError` (`503`).
-2. Check `idempotency_records` for `X-Idempotency-Key`; replay if present.
-3. For each `media_id`:
+2. Check `idempotency_records` for `X-Idempotency-Key`; if found, return `409` (`Invalid File / Limit Exceeded`) on `request_hash` mismatch, else replay stored `MediaEnvelope`.
+3. For `batch-delete`, deduplicate `media_ids` while preserving input order (max `100` unique/input items).
+4. Process each `media_id` in its own short `UnitOfWork` transaction (so a single item's `Storage Unavailable` never rolls back earlier succeeded items in a batch):
    - Lock `media_records` (`SELECT ... FOR UPDATE`). If missing → `Not Found`.
+   - If `media.status in ('deleted', 'expired')`: short-circuit and return `Success` without mutating `status` or `deleted_at` (preserving terminal state invariants).
    - Immediately delete any row in `temp_access_links` for `media_id` (`REQ-MEDIA-009`).
-   - Call `await storage.delete(media.storage_key)`. If storage fails, do **not** mark deleted; emit `ops.alert.emitted` (`storage_delete_failed`) and return `Storage Unavailable` for that ID.
-   - Update `media_records`: `status = 'deleted'`, `deleted_at = now_utc`, `updated_at = now_utc`.
-4. Commit `uow` (including `idempotency_records`) atomically.
+   - Call `await storage.delete(media.storage_key)`. If storage fails, rollback this item's tx (do **not** mark deleted), emit `ops.alert.emitted` (`storage_delete_failed`), and record `Storage Unavailable` for that ID.
+   - Update `media_records`: `status = 'deleted'`, `deleted_at = now_utc`, `updated_at = now_utc`, and commit.
+5. Persist `idempotency_records` only when no item returned `Storage Unavailable` (so callers can safely retry transient storage failures with the same key).
 
 ### 6.6 `CleanupExpiredUseCase` (Daily `02:00 IST` Worker, `D-015`)
-1. Worker ensures a `cleanup_runs` row exists for today's `02:00 IST` (`20:30 UTC`) slot and claims due `pending` (or stale-leased `running`) rows via `SELECT ... FOR UPDATE SKIP LOCKED`.
-2. Processes expired active records in batches of 100 (`WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= now_utc`):
+1. **Schedule & Same-Day Catch-Up:** On startup and periodic poll, the worker computes today's `02:00 IST` (`20:30 UTC` previous day / `Asia/Kolkata`) slot. If `now_utc >= scheduled_for` and no `cleanup_runs` row exists for today's slot, it inserts a `pending` row (`ON CONFLICT (scheduled_for) DO NOTHING`) for immediate same-day catch-up.
+2. **Claim & Lease:** Claims due rows where `(status = 'pending' AND scheduled_for <= now_utc) OR (status = 'running' AND locked_until <= now_utc)` AND `attempts < 3` via `SELECT ... FOR UPDATE SKIP LOCKED`, setting `status = 'running'`, `locked_until = now_utc + interval '15 minutes'`, `attempts = attempts + 1`, `started_at = coalesce(started_at, now_utc)`.
+3. Processes expired active records in batches of 100 (`WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= now_utc`), extending `locked_until` per batch:
    - Deletes any active `temp_access_links` row.
    - Deletes binary object via `StorageAdapter.delete(storage_key)`.
    - Marks `media_records.status = 'expired'`, `deleted_at = now_utc`.
    - Tracks `files_deleted`, `bytes_reclaimed`, and `error_count`.
-3. Prunes stale `temp_access_links` (`expires_at < now_utc - interval '24 hours'`) and expired `idempotency_records` (`created_at < now_utc - interval '7 days'`).
-4. Updates `cleanup_runs` (`status = 'completed'`). If `error_count > 0` or run fails, emits `ops.alert.emitted` (`media_cleanup_error`).
+4. Prunes stale `temp_access_links` (`expires_at < now_utc - interval '24 hours'`) and expired `idempotency_records` (`created_at < now_utc - interval '7 days'`).
+5. Updates `cleanup_runs` (`status = 'completed'`, `finished_at = now_utc`, `locked_until = NULL`). If an unhandled exception occurs, releases lease (marking `status = 'pending'` if `attempts < 3`, else `status = 'failed'`). If `error_count > 0` or run fails, emits `ops.alert.emitted` (`media_cleanup_error`).
 
 ---
 
@@ -551,7 +561,7 @@ stateDiagram-v2
 - **Credential Hygiene:** `source_auth_header` passed in `POST /v1/media` (JSON mode) is held strictly in memory for the outbound `httpx` request and is **never** written to `db_media`, `idempotency_records`, or `structlog` output.
 - **Path Traversal & SSRF Protection:**
   - `storage_key` is generated solely from validated category slugs and `med_<uuidv7>` IDs (never from caller-supplied filenames); `LocalVolumeStorageAdapter` verifies resolved paths remain strictly inside `MEDIA_STORAGE_ROOT`.
-  - `source_url` must use `http` or `https` scheme; redirects are capped (`max_redirects=3`).
+  - `source_url` must use `https://` scheme and resolve strictly to public IP addresses (private RFC1918, loopback `127.0.0.0/8`/`::1`, link-local `169.254.0.0/16`/`fe80::/10`, and ULA `fc00::/7` IPs are blocked on both initial host and redirect targets) unless `MEDIA_ALLOW_PRIVATE_SOURCE_URLS=true` (local dev/tests only); redirects are capped (`max_redirects=3`).
 - **Token Entropy:** Temporary download tokens use 256-bit cryptographically secure randomness (`secrets.token_urlsafe(32)`).
 
 ---
@@ -568,7 +578,7 @@ stateDiagram-v2
   - Zero binary file caching in RAM.
 - **Observability (`D-010`):**
   - `structlog` JSON logs to `stdout` with `service="media-storage"`, `trace_id`, `turn_id`, `caller_service`, `media_id`, `category`, `status`, `size_bytes`, `latency_ms`.
-  - `GET /healthz`, `GET /readyz`, and `GET /v1/admin/metrics` exposing total volume, active file counts per category, active temporary link count, disk capacity %, last cleanup stats, and 24h storage error count (`REQ-MEDIA-020`).
+  - `GET /healthz`, `GET /readyz`, and `GET /v1/admin/metrics` exposing total volume, active file counts per category, active temporary link count, disk capacity %, last cleanup stats, and `storage_error_count_24h` (process-local in-memory rolling 24h counter) (`REQ-MEDIA-020`).
 
 ---
 
@@ -581,6 +591,7 @@ stateDiagram-v2
 | `MEDIA_STORAGE_BACKEND` | `local_volume` | No | Active `StorageAdapter` (`local_volume` in v1; `fake` for tests) |
 | `MEDIA_STORAGE_ROOT` | `/data/media` | No | Mounted Docker volume path for `LocalVolumeStorageAdapter` |
 | `MEDIA_INTERNAL_BASE_URL` | `http://media-storage:8007` | No | Base URL prefix used when formatting internal temporary download links |
+| `MEDIA_ALLOW_PRIVATE_SOURCE_URLS` | `false` | No | When `false` (default), `source_url` requires `https://` and blocks private/loopback/link-local IPs (`D-025`) |
 | `INTERNAL_API_KEY` | — | Yes | Shared internal service-to-service API key (`D-007`) |
 | `ADMIN_API_KEY` | — | Yes | Admin API key for `/v1/admin/...` (`D-007`) |
 | `ALERT_WEBHOOK_URL` | *(unset)* | No | Optional webhook target for `WebhookAlertSink` (`D-009`) |
