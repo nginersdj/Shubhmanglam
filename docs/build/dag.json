@@ -91,7 +91,9 @@
       "title": "libs/shared Cross-Cutting Utilities",
       "depends_on": ["0.1"],
       "folders": [
-        "libs/shared/"
+        "libs/shared/",
+        "pyproject.toml",
+        "uv.lock"
       ],
       "read": [
         "docs/tech/00-baseline.md",

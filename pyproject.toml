@@ -13,8 +13,12 @@ dev = [
     "pytest-asyncio>=0.25",
     "pyyaml>=6.0",
     "ruff>=0.9",
+    "shared",
     "types-PyYAML>=6.0",
 ]
+
+[tool.uv.sources]
+shared = { workspace = true }
 
 [tool.uv.workspace]
 members = [

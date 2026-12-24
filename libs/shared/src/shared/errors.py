@@ -1,0 +1,134 @@
+"""Shared DomainError hierarchy and FastAPI exception handlers."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from shared.envelope import ApiResponse, ErrorDetail
+from shared.ids import generate_id
+from shared.logging import get_logger, get_trace_id
+
+
+class DomainError(Exception):
+    """Base domain/operational error mapped to HTTP status + ApiResponse."""
+
+    def __init__(
+        self,
+        http_status: int,
+        domain_status: str,
+        message: str,
+        details: dict[str, Any] | None = None,
+        *,
+        code: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.http_status = http_status
+        self.domain_status = domain_status
+        self.message = message
+        self.details = details
+        self.code = code or domain_status
+
+
+def _resolve_trace_id(request: Request) -> str:
+    header_trace_id = request.headers.get("X-Trace-Id")
+    if header_trace_id:
+        return header_trace_id
+    ctx_trace_id = get_trace_id()
+    if ctx_trace_id:
+        return ctx_trace_id
+    return generate_id("trc_")
+
+
+async def _handle_domain_error(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, DomainError)
+    trace_id = _resolve_trace_id(request)
+    envelope = ApiResponse[None](
+        status=exc.domain_status,
+        data=None,
+        error=ErrorDetail(
+            code=exc.code,
+            message=exc.message,
+            details=exc.details,
+        ),
+        trace_id=trace_id,
+    )
+    return JSONResponse(
+        status_code=exc.http_status,
+        content=envelope.model_dump(mode="json"),
+    )
+
+
+async def _handle_http_exception(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, StarletteHTTPException)
+    trace_id = _resolve_trace_id(request)
+    status_label = "Not Found" if exc.status_code == 404 else "HTTP Error"
+    message = exc.detail if isinstance(exc.detail, str) else "Request failed"
+    envelope = ApiResponse[None](
+        status=status_label,
+        data=None,
+        error=ErrorDetail(
+            code=f"HTTP_{exc.status_code}",
+            message=message,
+        ),
+        trace_id=trace_id,
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=envelope.model_dump(mode="json"),
+        headers=dict(exc.headers) if exc.headers else None,
+    )
+
+
+async def _handle_validation_error(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestValidationError)
+    trace_id = _resolve_trace_id(request)
+    envelope = ApiResponse[None](
+        status="Invalid Input",
+        data=None,
+        error=ErrorDetail(
+            code="VALIDATION_ERROR",
+            message="Request validation failed",
+            details={"errors": list(exc.errors())},
+        ),
+        trace_id=trace_id,
+    )
+    return JSONResponse(
+        status_code=422,
+        content=envelope.model_dump(mode="json"),
+    )
+
+
+async def _handle_unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+    trace_id = _resolve_trace_id(request)
+    get_logger("shared.errors").exception(
+        "unhandled_exception",
+        path=str(request.url.path),
+        trace_id=trace_id,
+        exc_info=exc,
+    )
+    envelope = ApiResponse[None](
+        status="Internal Error",
+        data=None,
+        error=ErrorDetail(
+            code="INTERNAL_ERROR",
+            message="An unexpected internal error occurred",
+        ),
+        trace_id=trace_id,
+    )
+    return JSONResponse(
+        status_code=500,
+        content=envelope.model_dump(mode="json"),
+    )
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Register global DomainError, HTTP, validation, and fallback handlers."""
+    app.add_exception_handler(DomainError, _handle_domain_error)
+    app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
+    app.add_exception_handler(RequestValidationError, _handle_validation_error)
+    app.add_exception_handler(Exception, _handle_unhandled_error)
