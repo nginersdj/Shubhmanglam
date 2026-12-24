@@ -1,0 +1,246 @@
+"""Pure domain rules for storage keys, TTLs, MIME/magic-bytes, size, and SSRF."""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import re
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from typing import Any
+from urllib.parse import urlsplit
+
+from media_storage.domain.entities import CategoryRule
+from media_storage.domain.errors import InvalidFileError
+
+DEFAULT_CATEGORIES: dict[str, CategoryRule] = {
+    "user_voice_notes": CategoryRule(
+        enabled=True,
+        ttl_seconds=2592000,
+        max_size_bytes=None,
+        allowed_mime_types=(),
+    ),
+    "generated_voice_replies": CategoryRule(
+        enabled=True,
+        ttl_seconds=2592000,
+        max_size_bytes=None,
+        allowed_mime_types=(),
+    ),
+    "chart_images": CategoryRule(
+        enabled=True,
+        ttl_seconds=None,
+        max_size_bytes=None,
+        allowed_mime_types=(),
+    ),
+}
+
+_CATEGORY_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_MEDIA_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+
+
+def default_runtime_config() -> dict[str, Any]:
+    """Return seeded safe default runtime config per media-storage.md §12.2."""
+    return {
+        "maintenance_mode": False,
+        "writes_paused": False,
+        "temp_link_base_sec": 300,
+        "temp_link_extend_sec": 180,
+        "source_fetch_timeout_sec": 30,
+        "source_fetch_max_retries": 2,
+        "cleanup_schedule_ist": "02:00",
+        "capacity_warn_threshold_pct": 80,
+        "capacity_critical_threshold_pct": 90,
+        "categories": {
+            name: {
+                "enabled": rule.enabled,
+                "ttl_seconds": rule.ttl_seconds,
+                "max_size_bytes": rule.max_size_bytes,
+                "allowed_mime_types": list(rule.allowed_mime_types),
+            }
+            for name, rule in DEFAULT_CATEGORIES.items()
+        },
+    }
+
+
+def parse_category_rules(raw: Mapping[str, Any]) -> dict[str, CategoryRule]:
+    """Convert raw service_config categories map into typed CategoryRule objects."""
+    parsed: dict[str, CategoryRule] = {}
+    for name, cfg in raw.items():
+        if not isinstance(cfg, Mapping):
+            continue
+        allowed = cfg.get("allowed_mime_types") or ()
+        parsed[str(name)] = CategoryRule(
+            enabled=bool(cfg.get("enabled", True)),
+            ttl_seconds=(
+                int(cfg["ttl_seconds"]) if cfg.get("ttl_seconds") is not None else None
+            ),
+            max_size_bytes=(
+                int(cfg["max_size_bytes"])
+                if cfg.get("max_size_bytes") is not None
+                else None
+            ),
+            allowed_mime_types=tuple(str(m).strip().lower() for m in allowed),
+        )
+    return parsed
+
+
+def build_storage_key(category: str, now_utc: datetime, media_id: str) -> str:
+    """Build deterministic key <category>/<YYYY>/<MM>/<DD>/<media_id>.bin."""
+    if not _CATEGORY_SLUG_RE.match(category):
+        raise InvalidFileError(f"Invalid category slug: {category!r}")
+    if not _MEDIA_ID_RE.match(media_id):
+        raise InvalidFileError(f"Invalid media_id for storage key: {media_id!r}")
+    date_part = now_utc.strftime("%Y/%m/%d")
+    return f"{category}/{date_part}/{media_id}.bin"
+
+
+def resolve_ttl_seconds(
+    category: str,
+    categories: Mapping[str, CategoryRule],
+    ttl_override: int | None = None,
+) -> int | None:
+    """Validate category & resolve effective TTL seconds (None = No Expiry)."""
+    rule = categories.get(category)
+    if rule is None:
+        raise InvalidFileError(f"Unknown media category: {category!r}")
+    if not rule.enabled:
+        raise InvalidFileError(f"Media category is disabled: {category!r}")
+    if ttl_override is not None:
+        if ttl_override <= 0:
+            raise InvalidFileError("ttl_seconds must be a positive integer")
+        return ttl_override
+    return rule.ttl_seconds
+
+
+def resolve_file_type(
+    explicit_file_type: str | None,
+    content_type: str | None,
+) -> str:
+    """Resolve MIME type with fallback to application/octet-stream."""
+    for candidate in (explicit_file_type, content_type):
+        if candidate is not None:
+            normalized = candidate.split(";", 1)[0].strip().lower()
+            if normalized:
+                return normalized
+    return "application/octet-stream"
+
+
+def validate_mime_type(file_type: str, rule: CategoryRule) -> None:
+    """Validate file_type against rule.allowed_mime_types when non-empty."""
+    if not rule.allowed_mime_types:
+        return
+    normalized = file_type.split(";", 1)[0].strip().lower()
+    allowed = {m.strip().lower() for m in rule.allowed_mime_types}
+    if normalized not in allowed:
+        raise InvalidFileError(
+            f"MIME type {normalized!r} is not allowed for this category"
+        )
+
+
+def validate_magic_bytes(file_type: str, first_chunk: bytes) -> None:
+    """Validate leading magic-byte header for known MIME types."""
+    mime = file_type.split(";", 1)[0].strip().lower()
+    if mime == "image/png":
+        if not first_chunk.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise InvalidFileError("File header does not match image/png")
+    elif mime == "image/jpeg":
+        if not first_chunk.startswith(b"\xff\xd8\xff"):
+            raise InvalidFileError("File header does not match image/jpeg")
+    elif mime == "audio/ogg":
+        if not first_chunk.startswith(b"OggS"):
+            raise InvalidFileError("File header does not match audio/ogg")
+    elif mime == "audio/mpeg":
+        valid_mp3 = first_chunk.startswith(b"ID3") or first_chunk.startswith(
+            (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")
+        )
+        if not valid_mp3:
+            raise InvalidFileError("File header does not match audio/mpeg")
+    elif mime == "audio/wav":
+        valid_wav = (
+            len(first_chunk) >= 12
+            and first_chunk[:4] == b"RIFF"
+            and first_chunk[8:12] == b"WAVE"
+        )
+        if not valid_wav:
+            raise InvalidFileError("File header does not match audio/wav")
+    elif mime == "application/pdf" and not first_chunk.startswith(b"%PDF-"):
+        raise InvalidFileError("File header does not match application/pdf")
+
+
+def validate_size_limit(total_bytes: int, rule: CategoryRule) -> None:
+    """Validate total_bytes against rule.max_size_bytes when configured."""
+    if rule.max_size_bytes is not None and total_bytes > rule.max_size_bytes:
+        raise InvalidFileError(
+            f"File size {total_bytes} exceeds limit of {rule.max_size_bytes} bytes"
+        )
+
+
+def is_blocked_ip(ip_str: str) -> bool:
+    """Return True if IP address is private, loopback, link-local, ULA, or reserved."""
+    ip = ipaddress.ip_address(ip_str)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def validate_source_url(
+    url: str,
+    *,
+    allow_private_urls: bool = False,
+    resolved_ips: Sequence[str] | None = None,
+) -> None:
+    """Validate external source_url scheme and block private/loopback/link-local IPs."""
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    hostname = parsed.hostname
+    if not hostname:
+        raise InvalidFileError("source_url must include a valid host")
+
+    if allow_private_urls:
+        if scheme not in ("http", "https"):
+            raise InvalidFileError("source_url must use http:// or https://")
+        return
+
+    if scheme != "https":
+        raise InvalidFileError("source_url must use https://")
+
+    host_lower = hostname.lower()
+    if host_lower in ("localhost", "localhost.localdomain") or host_lower.endswith(
+        ".localhost"
+    ):
+        raise InvalidFileError("source_url host is not permitted")
+
+    try:
+        if is_blocked_ip(hostname):
+            raise InvalidFileError("source_url targets a blocked IP range")
+    except ValueError:
+        pass
+
+    if resolved_ips is not None:
+        for ip_str in resolved_ips:
+            try:
+                if is_blocked_ip(ip_str):
+                    raise InvalidFileError("source_url resolves to a blocked IP range")
+            except ValueError as exc:
+                raise InvalidFileError(
+                    f"Invalid resolved IP address: {ip_str!r}"
+                ) from exc
+
+
+def compute_request_hash(operation: str, payload: Mapping[str, Any]) -> str:
+    """Compute canonical SHA-256 hash of non-secret request parameters."""
+    canonical = json.dumps(
+        {"operation": operation, "payload": payload},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

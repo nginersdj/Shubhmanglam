@@ -8,12 +8,12 @@
 
 ## Phase 0 — Monorepo Scaffold & Shared Library (`libs/shared/`)
 
-- [ ] **Task 0.1 — Workspace, Docker Compose & Postgres 18 Init**
+- [x] **Task 0.1 — Workspace, Docker Compose & Postgres 18 Init**
   - **Read:** `docs/tech/00-baseline.md`, `docs/tech/01-code-architecture.md`
   - **Deliverables:** Root `pyproject.toml` (`uv` workspace, `ruff`, `mypy --strict`, `import-linter`), `docker-compose.yml` (`postgres:18-alpine` + init script creating all 7 DBs: `db_gateway`, `db_voice`, `db_llm`, `db_brain`, `db_astrology`, `db_orders`, `db_media` + `/data/media` volume), `Makefile` (`up`, `down`, `lint`, `test`), `.env.example`, GitHub Actions CI workflow.
   - **Acceptance Tests:** `docker compose up -d postgres` creates all 7 logical databases; `make lint` passes on empty workspace.
 
-- [ ] **Task 0.2 — `libs/shared/` Cross-Cutting Utilities**
+- [x] **Task 0.2 — `libs/shared/` Cross-Cutting Utilities**
   - **Read:** `docs/tech/00-baseline.md`, `docs/tech/01-code-architecture.md`, `docs/tech/contracts/events.md`
   - **Deliverables:** `envelope.py` (`ApiResponse`, `Money`, `PaginationCursor`), `ids.py` (prefixed UUIDv7), `errors.py` (`DomainError` + FastAPI handler), `auth.py` (`verify_internal_api_key`, `verify_admin_api_key`, HMAC-SHA256 helper), `logging.py` (`structlog` JSON + `trace_id`/`turn_id`), `alerts.py` (`AlertSink`, `StdoutJsonAlertSink`, `WebhookAlertSink`), `kv_store.py` (Postgres `KeyValueStore` + `LockStore`), `config_store.py` (`RuntimeConfigStore` w/ 30s cache), `http_client.py`.
   - **Acceptance Tests:** Unit tests for UUIDv7 prefixes, envelope serialization, HMAC verification, `KeyValueStore` TTL expiry, `RuntimeConfigStore` invalidation, and `AlertSink`.

@@ -8,6 +8,7 @@ dependencies = []
 [dependency-groups]
 dev = [
     "import-linter>=2.1",
+    "media-storage",
     "mypy>=1.14",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
@@ -18,6 +19,7 @@ dev = [
 ]
 
 [tool.uv.sources]
+media-storage = { workspace = true }
 shared = { workspace = true }
 
 [tool.uv.workspace]
@@ -55,7 +57,36 @@ exclude = [
 ]
 
 [tool.importlinter]
-root_packages = []
+root_packages = ["media_storage"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "media_storage domain layer must remain pure"
+type = "forbidden"
+source_modules = [
+    "media_storage.domain",
+]
+forbidden_modules = [
+    "media_storage.api",
+    "media_storage.adapters",
+    "media_storage.worker",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "media_storage application layer must not depend on adapters or web/db/http frameworks"
+type = "forbidden"
+source_modules = [
+    "media_storage.application",
+]
+forbidden_modules = [
+    "media_storage.adapters",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

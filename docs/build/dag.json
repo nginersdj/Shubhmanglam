@@ -158,7 +158,8 @@
       "depends_on": ["0.2"],
       "folders": [
         "services/media-storage/",
-        "pyproject.toml"
+        "pyproject.toml",
+        "uv.lock"
       ],
       "read": [
         "docs/tech/00-baseline.md",

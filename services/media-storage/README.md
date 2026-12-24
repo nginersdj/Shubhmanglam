@@ -1,0 +1,83 @@
+# `media-storage` Service
+
+Sole durable binary storage microservice (`:8007`, `db_media`) for Shubhmanglam v1. Other internal services store and reference files strictly via opaque `Media ID`s (`med_<uuidv7>`), with zero user PII persisted or logged and binary persistence abstracted behind `StorageAdapter`.
+
+## Scope (Task 1.1a)
+- Alembic schema (`db_media`): `media_records`, `temp_access_links`, `idempotency_records`, `cleanup_runs`, `service_config`.
+- `LocalVolumeStorageAdapter`: atomic temp-file + `fsync` + `os.replace` writes under `MEDIA_STORAGE_ROOT` (offloaded via `asyncio.to_thread`), path-traversal guard, idempotent delete, disk usage health.
+- `HttpxSourceFetcher`: 30s total fetch timeout budget (including streaming body reads), transient `502`/`503`/`504` and network-error retries, zero `4xx` retries, SSRF HTTPS/private-IP guard, redirect cap (`max_redirects=3`), and cross-origin `Authorization` stripping.
+- Internal REST API (uniform `ApiResponse` envelope with `schema_version`, `status`, `data`, `error`, `trace_id`).
+
+*Deferred to subsequent tasks:* `POST /v1/media/{media_id}/temp-link`, `GET /v1/internal/download/{token}`, `GET/PATCH /v1/admin/config`, `GET /v1/admin/metrics` (Task 1.1b); daily `02:00 IST` cleanup worker (Task 1.2).
+
+## Endpoints
+
+Internal `/v1/...` routes require `X-Internal-Api-Key` and `X-Caller-Service` (`401` on missing/invalid key, `403` on missing caller). Mutation routes additionally require `X-Idempotency-Key` (`422` if missing, `409` if reused with different non-file parameters). `X-Trace-Id` is optional and echoed in the response envelope.
+
+| Method & Path | Content-Type / Input | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/media` | `multipart/form-data` (`category`, `file`, optional `file_type`, `ttl_seconds`) or `application/json` (`category`, `source_url`, optional `source_auth_header`, `file_type`, `ttl_seconds`) | Validates category, MIME allowlist, magic bytes, size cap, non-empty body, and `source_url` SSRF policy; `source_auth_header` is never logged or persisted |
+| `GET /v1/media/{media_id}` | — | Read-only metadata lookup; never creates or extends a `temp_access_links` row |
+| `DELETE /v1/media/{media_id}` | — | Deletes stored object, invalidates any active temp link, and tombstones record (`deleted`); idempotent on already terminal records |
+| `POST /v1/media/batch-delete` | `application/json` (`media_ids`: 1–100 items) | Deduplicates IDs preserving order, commits per item, returns per-ID status (`Success`, `Not Found`, `Storage Unavailable`); caches idempotency only when no item returns `Storage Unavailable` |
+| `GET /healthz` | — | Unauthenticated liveness probe (`200 {"status": "ok"}`) |
+| `GET /readyz` | — | Unauthenticated readiness probe verifying Postgres (`SELECT 1`) and `StorageAdapter.check_health()` (`200` / `503`) |
+
+`MediaStatus` HTTP mapping: `Success` (`200`), `Not Found` (`404`), `Expired / Deleted` (`410`), `Invalid File / Limit Exceeded` (`400` / `409` / `422`), `Source Download Failed` (`502`), `Service Disabled` (`503`), `Storage Unavailable` (`503`).
+
+## Environment Variables
+
+| Variable | Default | Notes |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | `postgresql+asyncpg://postgres:postgres@localhost:5433/db_media` | Async Postgres DSN for `db_media` (host default per `D-028`; Docker Compose uses `postgres:5432`) |
+| `MEDIA_STORAGE_BACKEND` | `local_volume` | `local_volume` or `fake` (tests only); unknown values fail fast at startup |
+| `MEDIA_STORAGE_ROOT` | `/data/media` | Root directory for `LocalVolumeStorageAdapter` |
+| `MEDIA_INTERNAL_BASE_URL` | `http://media-storage:8007` | Reserved for temp download links (Task 1.1b) |
+| `MEDIA_ALLOW_PRIVATE_SOURCE_URLS` | `false` | When `true`, allows `http://` and private/loopback/link-local `source_url` targets (dev/tests only) |
+| `INTERNAL_API_KEY` | *(required)* | Shared internal API key — read directly from `os.environ` by `shared.auth`, so export it in the process environment |
+| `ADMIN_API_KEY` | *(reserved for Task 1.1b)* | Separate admin key for `/v1/admin/...` (read from `os.environ` by `shared.auth`) |
+| `ALERT_WEBHOOK_URL` | *(unset)* | Optional webhook target for `WebhookAlertSink` (`StdoutJsonAlertSink` is always enabled) |
+| `LOG_LEVEL` | `INFO` | Accepted by `MediaStorageSettings` (currently `shared.logging.configure_logging` logs at `INFO`) |
+| `MEDIA_TEST_DATABASE_URL` | *(unset)* | Optional override DSN for Postgres integration tests (otherwise uses `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` defaulting to `localhost:5433`) |
+
+## Migrate
+
+Requires PostgreSQL 18 with `db_media` created (e.g., `make up` from the repo root):
+
+```bash
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5433/db_media \
+  uv run --directory services/media-storage alembic upgrade head
+```
+
+Or run migrations for all services from the repo root:
+
+```bash
+make migrate
+```
+
+## Run
+
+`media_storage.main` exposes a factory (`create_app`), so pass `--factory` to `uvicorn`. Lifespan runs `config_store.startup_seed()`, so run migrations first:
+
+```bash
+INTERNAL_API_KEY=change-me-internal-api-key \
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5433/db_media \
+MEDIA_STORAGE_ROOT=/tmp/shubhmanglam-media \
+  uv run uvicorn --factory media_storage.main:create_app --host 0.0.0.0 --port 8007
+```
+
+## Test & Lint
+
+Run from the monorepo root:
+
+```bash
+# DB-free unit, contract, and import-linter tests
+uv run pytest services/media-storage/tests/unit services/media-storage/tests/contract -v
+uv run pytest services/media-storage/tests/integration/test_import_linter_contract.py -v
+
+# Full media-storage suite (requires Postgres 18 on POSTGRES_PORT, default 5433)
+uv run pytest services/media-storage/tests -v
+
+# Ruff lint/format, mypy --strict, and import-linter boundary checks
+make lint
+```
