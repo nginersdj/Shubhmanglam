@@ -23,12 +23,12 @@
 ## Phase 1 — Leaf Services (No Internal Service Dependencies)
 
 ### 1A. `media-storage` (`:8007`, `db_media`)
-- [ ] **Task 1.1 — `media-storage` Core, Local Volume Adapter & API**
+- [x] **Task 1.1 — `media-storage` Core, Local Volume Adapter & API**
   - **Read:** `docs/tech/services/media-storage.md`, `docs/tech/contracts/api/media-storage.yaml`, `docs/tech/contracts/ownership.md`
   - **Deliverables:** Alembic migrations (`media_records`, `temp_access_links`, `idempotency_records`, `cleanup_runs`, `service_config`), `LocalVolumeStorageAdapter` (atomic writes to `/data/media`), `HttpxSourceFetcher` (30s timeout + transient retry), sliding temp-link logic (5m base / +3m extension), all `/v1/media*`, `/v1/internal/download/{token}`, `/v1/admin/*`, `/healthz`, `/readyz`, `Dockerfile`.
   - **Acceptance Tests:** `AT-MEDIA-001` through `AT-MEDIA-008`, `AT-MEDIA-010`, `AT-MEDIA-011`, `AT-MEDIA-012`.
 
-- [ ] **Task 1.2 — `media-storage` Daily Cleanup Worker & Integration Tests**
+- [x] **Task 1.2 — `media-storage` Daily Cleanup Worker & Integration Tests**
   - **Read:** `docs/tech/services/media-storage.md` (§3b, §6.6)
   - **Deliverables:** `worker/runner.py` (`02:00 IST` daily TTL cleanup + expired temp-link hygiene), Docker Compose wiring.
   - **Acceptance Tests:** `AT-MEDIA-009` + Postgres integration test proving zero orphan files on disk.
