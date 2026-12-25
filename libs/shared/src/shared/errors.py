@@ -89,34 +89,46 @@ def _encode_bytes(value: bytes) -> str:
     return value.decode("utf-8", errors="replace")
 
 
-async def _handle_validation_error(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, RequestValidationError)
-    trace_id = _resolve_trace_id(request)
-    sanitized_errors = [
-        {k: v for k, v in err.items() if k != "input"} if isinstance(err, dict) else err
-        for err in exc.errors()
-    ]
-    encoded_errors = jsonable_encoder(
-        sanitized_errors,
-        custom_encoder={
-            BaseException: str,
-            bytes: _encode_bytes,
-        },
-    )
-    envelope = ApiResponse[None](
-        status="Invalid Input",
-        data=None,
-        error=ErrorDetail(
-            code="VALIDATION_ERROR",
-            message="Request validation failed",
-            details={"errors": encoded_errors},
-        ),
-        trace_id=trace_id,
-    )
-    return JSONResponse(
-        status_code=422,
-        content=envelope.model_dump(mode="json"),
-    )
+def make_validation_error_handler(
+    status: str = "Invalid Input",
+) -> Any:
+    """Create a 422 RequestValidationError handler with D-032 input stripping."""
+
+    async def _handler(request: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, RequestValidationError)
+        trace_id = _resolve_trace_id(request)
+        sanitized_errors = [
+            {k: v for k, v in err.items() if k != "input"}
+            if isinstance(err, dict)
+            else err
+            for err in exc.errors()
+        ]
+        encoded_errors = jsonable_encoder(
+            sanitized_errors,
+            custom_encoder={
+                BaseException: str,
+                bytes: _encode_bytes,
+            },
+        )
+        envelope = ApiResponse[None](
+            status=status,
+            data=None,
+            error=ErrorDetail(
+                code="VALIDATION_ERROR",
+                message="Request validation failed",
+                details={"errors": encoded_errors},
+            ),
+            trace_id=trace_id,
+        )
+        return JSONResponse(
+            status_code=422,
+            content=envelope.model_dump(mode="json"),
+        )
+
+    return _handler
+
+
+_handle_validation_error = make_validation_error_handler("Invalid Input")
 
 
 async def _handle_unhandled_error(request: Request, exc: Exception) -> JSONResponse:

@@ -8,6 +8,7 @@ dependencies = []
 [dependency-groups]
 dev = [
     "import-linter>=2.1",
+    "llm-service",
     "media-storage",
     "mypy>=1.14",
     "pytest>=8.3",
@@ -17,9 +18,11 @@ dev = [
     "ruff>=0.9",
     "shared",
     "types-PyYAML>=6.0",
+    "types-jsonschema>=4.23",
 ]
 
 [tool.uv.sources]
+llm-service = { workspace = true }
 media-storage = { workspace = true }
 shared = { workspace = true }
 
@@ -52,13 +55,20 @@ quote-style = "preserve"
 python_version = "3.13"
 strict = true
 warn_unused_configs = true
+explicit_package_bases = true
+namespace_packages = true
+mypy_path = [
+    "libs/shared/src",
+    "services/media-storage/src",
+    "services/llm/src",
+]
 exclude = [
     "^\\.agents/",
     "^\\.venv/",
 ]
 
 [tool.importlinter]
-root_packages = ["media_storage"]
+root_packages = ["media_storage", "llm_service"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -89,7 +99,36 @@ forbidden_modules = [
     "httpx",
 ]
 
+[[tool.importlinter.contracts]]
+name = "llm_service domain layer must remain pure"
+type = "forbidden"
+source_modules = [
+    "llm_service.domain",
+]
+forbidden_modules = [
+    "llm_service.api",
+    "llm_service.adapters",
+    "llm_service.worker",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "llm_service application layer must not depend on adapters or web/db/http frameworks"
+type = "forbidden"
+source_modules = [
+    "llm_service.application",
+]
+forbidden_modules = [
+    "llm_service.adapters",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
 [tool.pytest.ini_options]
+addopts = ["--import-mode=importlib"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 norecursedirs = [

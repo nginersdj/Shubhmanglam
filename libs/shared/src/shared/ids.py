@@ -21,6 +21,8 @@ ALLOWED_PREFIXES: frozenset[str] = frozenset(
         "msg_",
         "evt_",
         "trc_",
+        "pol_",
+        "llg_",
     }
 )
 
