@@ -34,12 +34,12 @@
   - **Acceptance Tests:** `AT-MEDIA-009` + Postgres integration test proving zero orphan files on disk.
 
 ### 1B. `llm` (`:8003`, `db_llm`)
-- [ ] **Task 1.3 — `llm` Core, Fernet Keys, Budgets, Circuit Breaker & Providers**
+- [x] **Task 1.3 — `llm` Core, Fernet Keys, Budgets, Circuit Breaker & Providers**
   - **Read:** `docs/tech/services/llm.md`, `docs/tech/contracts/api/llm.yaml`, `docs/tech/contracts/ownership.md`
   - **Deliverables:** Alembic migrations (`llm_provider_keys`, `llm_task_profiles`, `llm_budget_policies`, `llm_budget_counters`, `llm_usage_logs`, `kv_store`, `service_config`), Fernet cipher, Postgres `KeyValueStore` 24h cache & circuit breaker (3 failures → 60s) + `15m` expired-cache cleanup worker, all 5 provider adapters (`anthropic`, `openai`, `gemini`, `groq`, `cerebras`) + `FakeProviderAdapter`, `POST /v1/generate`, `/v1/admin/*`, `Dockerfile`.
   - **Acceptance Tests:** `AT-LLM-01` through `AT-LLM-13` (including PII-zero log assertion).
 
-- [ ] **Task 1.4 — `tools/eval-cli` Offline Evaluation CLI**
+- [x] **Task 1.4 — `tools/eval-cli` Offline Evaluation CLI**
   - **Read:** `docs/tech/services/llm.md`, `docs/tech/contracts/api/llm.yaml`
   - **Deliverables:** Minimal Python CLI calling `POST http://llm:8003/v1/generate` with `task_type="evaluation"`, `execution_mode="Offline"`.
   - **Acceptance Tests:** `AT-LLM-03` end-to-end against `llm` container.
