@@ -8,6 +8,7 @@ from typing import Protocol, Self
 
 from media_storage.domain.entities import (
     CategoryUsage,
+    CleanupRun,
     CleanupRunSummary,
     IdempotencyRecord,
     MediaRecord,
@@ -43,6 +44,14 @@ class MediaRepository(Protocol):
         now_utc: datetime,
     ) -> dict[str, CategoryUsage]: ...
 
+    async def list_expired_active(
+        self,
+        now_utc: datetime,
+        *,
+        limit: int = 100,
+        exclude_ids: frozenset[str] = frozenset(),
+    ) -> list[MediaRecord]: ...
+
 
 class TempLinkRepository(Protocol):
     """Persistence protocol for temp_access_links."""
@@ -62,6 +71,8 @@ class TempLinkRepository(Protocol):
 
     async def delete_by_media_id(self, media_id: str) -> bool: ...
 
+    async def delete_expired_before(self, cutoff_utc: datetime) -> int: ...
+
 
 class IdempotencyRepository(Protocol):
     """Persistence protocol for idempotency_records."""
@@ -70,11 +81,59 @@ class IdempotencyRepository(Protocol):
 
     async def add(self, record: IdempotencyRecord) -> None: ...
 
+    async def delete_created_before(self, cutoff_utc: datetime) -> int: ...
+
 
 class CleanupRunRepository(Protocol):
-    """Read-only persistence protocol for cleanup_runs metrics."""
+    """Persistence protocol for cleanup_runs durable job table."""
 
     async def get_latest(self) -> CleanupRunSummary | None: ...
+
+    async def get_by_id(self, run_id: str) -> CleanupRun | None: ...
+
+    async def ensure_scheduled_run(
+        self,
+        *,
+        run_id: str,
+        scheduled_for: datetime,
+    ) -> CleanupRun | None: ...
+
+    async def claim_due_run(
+        self,
+        *,
+        now_utc: datetime,
+        lease_until: datetime,
+        max_attempts: int = 3,
+    ) -> CleanupRun | None: ...
+
+    async def extend_lease(
+        self,
+        run_id: str,
+        *,
+        locked_until: datetime,
+    ) -> None: ...
+
+    async def mark_completed(
+        self,
+        run_id: str,
+        *,
+        files_deleted: int,
+        bytes_reclaimed: int,
+        error_count: int,
+        finished_at: datetime,
+    ) -> None: ...
+
+    async def mark_failed_attempt(
+        self,
+        run_id: str,
+        *,
+        status: str,
+        last_error: str,
+        finished_at: datetime | None = None,
+        files_deleted: int | None = None,
+        bytes_reclaimed: int | None = None,
+        error_count: int | None = None,
+    ) -> None: ...
 
 
 class MediaUnitOfWork(Protocol):

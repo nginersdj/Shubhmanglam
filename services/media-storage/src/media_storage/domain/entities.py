@@ -98,6 +98,23 @@ class CleanupRunSummary:
 
 
 @dataclass(frozen=True)
+class CleanupRun:
+    """Full durable cleanup_runs row including lease and retry metadata."""
+
+    run_id: str
+    scheduled_for: datetime
+    status: str
+    locked_until: datetime | None
+    attempts: int
+    files_deleted: int
+    bytes_reclaimed: int
+    error_count: int
+    started_at: datetime | None
+    finished_at: datetime | None
+    last_error: str | None
+
+
+@dataclass(frozen=True)
 class StorageMetrics:
     """Aggregated storage usage and operational health metrics."""
 

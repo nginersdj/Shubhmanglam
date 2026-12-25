@@ -20,6 +20,37 @@ services:
     networks:
       - shubhmanglam_net
 
+  media-storage:
+    build:
+      context: .
+      dockerfile: services/media-storage/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MEDIA_STORAGE_PORT:-8007}:8007"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/db_media
+      MEDIA_STORAGE_BACKEND: ${MEDIA_STORAGE_BACKEND:-local_volume}
+      MEDIA_STORAGE_ROOT: ${MEDIA_STORAGE_ROOT:-/data/media}
+      MEDIA_INTERNAL_BASE_URL: ${MEDIA_INTERNAL_BASE_URL:-http://media-storage:8007}
+      MEDIA_ALLOW_PRIVATE_SOURCE_URLS: ${MEDIA_ALLOW_PRIVATE_SOURCE_URLS:-false}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-change-me-internal-api-key}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-change-me-admin-api-key}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - media_data:/data/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8007/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - shubhmanglam_net
+
 volumes:
   pg_data:
   media_data:

@@ -15,6 +15,7 @@ from media_storage.adapters.providers.fake_storage import FakeStorageAdapter
 from media_storage.bootstrap import MediaStorageContainer
 from media_storage.domain.entities import (
     CategoryUsage,
+    CleanupRun,
     CleanupRunSummary,
     IdempotencyRecord,
     MediaRecord,
@@ -44,13 +45,20 @@ class InMemoryDatabase:
     media_records: dict[str, MediaRecord] = field(default_factory=dict)
     temp_access_links: dict[str, TempAccessLink] = field(default_factory=dict)
     idempotency_records: dict[str, IdempotencyRecord] = field(default_factory=dict)
-    cleanup_runs: list[CleanupRunSummary] = field(default_factory=list)
+    cleanup_runs: dict[str, CleanupRun] = field(default_factory=dict)
+    lease_extension_calls: list[tuple[str, datetime]] = field(default_factory=list)
     fail_next_commit: bool = False
+    fail_list_expired: bool = False
 
 
 class _InMemoryMediaRepo:
-    def __init__(self, staged: dict[str, MediaRecord]) -> None:
+    def __init__(
+        self,
+        staged: dict[str, MediaRecord],
+        db: InMemoryDatabase,
+    ) -> None:
         self._staged = staged
+        self._db = db
 
     async def add(self, record: MediaRecord) -> None:
         self._staged[record.media_id] = record
@@ -94,6 +102,26 @@ class _InMemoryMediaRepo:
             for cat, vals in counts.items()
         }
 
+    async def list_expired_active(
+        self,
+        now_utc: datetime,
+        *,
+        limit: int = 100,
+        exclude_ids: frozenset[str] = frozenset(),
+    ) -> list[MediaRecord]:
+        if self._db.fail_list_expired:
+            raise RuntimeError("Simulated DB query failure during cleanup")
+        expired = [
+            rec
+            for rec in self._staged.values()
+            if rec.status == MediaLifecycleStatus.ACTIVE
+            and rec.expires_at is not None
+            and rec.expires_at <= now_utc
+            and rec.media_id not in exclude_ids
+        ]
+        expired.sort(key=lambda r: (r.expires_at or now_utc, r.media_id))
+        return expired[:limit]
+
 
 class _InMemoryTempLinkRepo:
     def __init__(
@@ -136,15 +164,167 @@ class _InMemoryTempLinkRepo:
     async def delete_by_media_id(self, media_id: str) -> bool:
         return self._staged.pop(media_id, None) is not None
 
+    async def delete_expired_before(self, cutoff_utc: datetime) -> int:
+        to_remove = [
+            mid for mid, link in self._staged.items() if link.expires_at < cutoff_utc
+        ]
+        for mid in to_remove:
+            del self._staged[mid]
+        return len(to_remove)
+
 
 class _InMemoryCleanupRunRepo:
-    def __init__(self, runs: list[CleanupRunSummary]) -> None:
-        self._runs = runs
+    def __init__(
+        self,
+        staged: dict[str, CleanupRun],
+        db: InMemoryDatabase,
+    ) -> None:
+        self._staged = staged
+        self._db = db
 
     async def get_latest(self) -> CleanupRunSummary | None:
-        if not self._runs:
+        if not self._staged:
             return None
-        return max(self._runs, key=lambda r: r.scheduled_for)
+        latest = max(self._staged.values(), key=lambda r: r.scheduled_for)
+        return CleanupRunSummary(
+            run_id=latest.run_id,
+            scheduled_for=latest.scheduled_for,
+            status=latest.status,
+            files_deleted=latest.files_deleted,
+            bytes_reclaimed=latest.bytes_reclaimed,
+            error_count=latest.error_count,
+            started_at=latest.started_at,
+            finished_at=latest.finished_at,
+            last_error=latest.last_error,
+        )
+
+    async def get_by_id(self, run_id: str) -> CleanupRun | None:
+        return self._staged.get(run_id)
+
+    async def ensure_scheduled_run(
+        self,
+        *,
+        run_id: str,
+        scheduled_for: datetime,
+    ) -> CleanupRun | None:
+        for existing in self._staged.values():
+            if existing.scheduled_for == scheduled_for:
+                return None
+        run = CleanupRun(
+            run_id=run_id,
+            scheduled_for=scheduled_for,
+            status="pending",
+            locked_until=None,
+            attempts=0,
+            files_deleted=0,
+            bytes_reclaimed=0,
+            error_count=0,
+            started_at=None,
+            finished_at=None,
+            last_error=None,
+        )
+        self._staged[run_id] = run
+        return run
+
+    async def claim_due_run(
+        self,
+        *,
+        now_utc: datetime,
+        lease_until: datetime,
+        max_attempts: int = 3,
+    ) -> CleanupRun | None:
+        candidates = [
+            r
+            for r in self._staged.values()
+            if r.attempts < max_attempts
+            and (
+                (r.status == "pending" and r.scheduled_for <= now_utc)
+                or (
+                    r.status == "running"
+                    and r.locked_until is not None
+                    and r.locked_until <= now_utc
+                )
+            )
+        ]
+        if not candidates:
+            return None
+        candidates.sort(key=lambda r: r.scheduled_for)
+        chosen = candidates[0]
+        claimed = replace(
+            chosen,
+            status="running",
+            locked_until=lease_until,
+            attempts=chosen.attempts + 1,
+            started_at=chosen.started_at or now_utc,
+        )
+        self._staged[claimed.run_id] = claimed
+        return claimed
+
+    async def extend_lease(
+        self,
+        run_id: str,
+        *,
+        locked_until: datetime,
+    ) -> None:
+        existing = self._staged.get(run_id)
+        if existing is not None:
+            self._staged[run_id] = replace(existing, locked_until=locked_until)
+            self._db.lease_extension_calls.append((run_id, locked_until))
+
+    async def mark_completed(
+        self,
+        run_id: str,
+        *,
+        files_deleted: int,
+        bytes_reclaimed: int,
+        error_count: int,
+        finished_at: datetime,
+    ) -> None:
+        existing = self._staged.get(run_id)
+        if existing is not None:
+            self._staged[run_id] = replace(
+                existing,
+                status="completed",
+                locked_until=None,
+                files_deleted=files_deleted,
+                bytes_reclaimed=bytes_reclaimed,
+                error_count=error_count,
+                finished_at=finished_at,
+            )
+
+    async def mark_failed_attempt(
+        self,
+        run_id: str,
+        *,
+        status: str,
+        last_error: str,
+        finished_at: datetime | None = None,
+        files_deleted: int | None = None,
+        bytes_reclaimed: int | None = None,
+        error_count: int | None = None,
+    ) -> None:
+        existing = self._staged.get(run_id)
+        if existing is not None:
+            self._staged[run_id] = replace(
+                existing,
+                status=status,
+                locked_until=None,
+                last_error=last_error,
+                finished_at=finished_at,
+                files_deleted=(
+                    files_deleted
+                    if files_deleted is not None
+                    else existing.files_deleted
+                ),
+                bytes_reclaimed=(
+                    bytes_reclaimed
+                    if bytes_reclaimed is not None
+                    else existing.bytes_reclaimed
+                ),
+                error_count=(
+                    error_count if error_count is not None else existing.error_count
+                ),
+            )
 
 
 class _InMemoryIdempotencyRepo:
@@ -159,6 +339,14 @@ class _InMemoryIdempotencyRepo:
             raise DuplicateIdempotencyKeyError(record.idempotency_key)
         self._staged[record.idempotency_key] = record
 
+    async def delete_created_before(self, cutoff_utc: datetime) -> int:
+        to_remove = [
+            key for key, rec in self._staged.items() if rec.created_at < cutoff_utc
+        ]
+        for key in to_remove:
+            del self._staged[key]
+        return len(to_remove)
+
 
 class InMemoryMediaUnitOfWork:
     """Transactional in-memory UnitOfWork for contract tests."""
@@ -168,7 +356,8 @@ class InMemoryMediaUnitOfWork:
         self._media_staged: dict[str, MediaRecord] = {}
         self._links_staged: dict[str, TempAccessLink] = {}
         self._idem_staged: dict[str, IdempotencyRecord] = {}
-        self.media: MediaRepository = _InMemoryMediaRepo(self._media_staged)
+        self._runs_staged: dict[str, CleanupRun] = {}
+        self.media: MediaRepository = _InMemoryMediaRepo(self._media_staged, db)
         self.temp_links: TempLinkRepository = _InMemoryTempLinkRepo(
             self._links_staged, self._media_staged
         )
@@ -176,17 +365,18 @@ class InMemoryMediaUnitOfWork:
             self._idem_staged
         )
         self.cleanup_runs: CleanupRunRepository = _InMemoryCleanupRunRepo(
-            db.cleanup_runs
+            self._runs_staged, db
         )
 
     async def __aenter__(self) -> Self:
         self._media_staged = dict(self._db.media_records)
         self._links_staged = dict(self._db.temp_access_links)
         self._idem_staged = dict(self._db.idempotency_records)
-        self.media = _InMemoryMediaRepo(self._media_staged)
+        self._runs_staged = dict(self._db.cleanup_runs)
+        self.media = _InMemoryMediaRepo(self._media_staged, self._db)
         self.temp_links = _InMemoryTempLinkRepo(self._links_staged, self._media_staged)
         self.idempotency = _InMemoryIdempotencyRepo(self._idem_staged)
-        self.cleanup_runs = _InMemoryCleanupRunRepo(self._db.cleanup_runs)
+        self.cleanup_runs = _InMemoryCleanupRunRepo(self._runs_staged, self._db)
         return self
 
     async def __aexit__(
@@ -205,11 +395,13 @@ class InMemoryMediaUnitOfWork:
         self._db.media_records = dict(self._media_staged)
         self._db.temp_access_links = dict(self._links_staged)
         self._db.idempotency_records = dict(self._idem_staged)
+        self._db.cleanup_runs = dict(self._runs_staged)
 
     async def rollback(self) -> None:
         self._media_staged = dict(self._db.media_records)
         self._links_staged = dict(self._db.temp_access_links)
         self._idem_staged = dict(self._db.idempotency_records)
+        self._runs_staged = dict(self._db.cleanup_runs)
 
 
 class InMemoryConfigRepository:

@@ -21,6 +21,7 @@ from media_storage.adapters.providers.local_volume_storage import (
     LocalVolumeStorageAdapter,
 )
 from media_storage.application.admin_use_case import AdminUseCase
+from media_storage.application.cleanup_expired_use_case import CleanupExpiredUseCase
 from media_storage.application.delete_media_use_case import DeleteMediaUseCase
 from media_storage.application.download_media_use_case import DownloadMediaUseCase
 from media_storage.application.get_media_info_use_case import GetMediaInfoUseCase
@@ -108,6 +109,7 @@ class MediaUseCases:
     issue_temp_link: IssueTempLinkUseCase
     download_media: DownloadMediaUseCase
     admin: AdminUseCase
+    cleanup_expired: CleanupExpiredUseCase
 
 
 def build_use_cases(container: MediaStorageContainer) -> MediaUseCases:
@@ -154,6 +156,14 @@ def build_use_cases(container: MediaStorageContainer) -> MediaUseCases:
             uow_factory=container.uow_factory,
             storage=container.storage,
             config_store=container.config_store,
+            clock=container.clock,
+            error_counter=container.error_counter,
+        ),
+        cleanup_expired=CleanupExpiredUseCase(
+            uow_factory=container.uow_factory,
+            storage=container.storage,
+            config_store=container.config_store,
+            alert_sink=container.alert_sink,
             clock=container.clock,
             error_counter=container.error_counter,
         ),

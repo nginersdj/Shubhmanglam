@@ -2,14 +2,14 @@
 
 Sole durable binary storage microservice (`:8007`, `db_media`) for Shubhmanglam v1. Other internal services store and reference files strictly via opaque `Media ID`s (`med_<uuidv7>`), with zero user PII persisted or logged and binary persistence abstracted behind `StorageAdapter`.
 
-## Scope (Tasks 1.1a & 1.1b)
+## Scope (Phase P1 — Tasks 1.1a, 1.1b & 1.2)
 - Alembic schema (`db_media`): `media_records`, `temp_access_links`, `idempotency_records`, `cleanup_runs`, `service_config`.
 - `LocalVolumeStorageAdapter`: atomic temp-file + `fsync` + `os.replace` writes under `MEDIA_STORAGE_ROOT` (offloaded via `asyncio.to_thread`), path-traversal guard, idempotent delete, disk usage health.
 - `HttpxSourceFetcher`: 30s total fetch timeout budget (including streaming body reads), transient `502`/`503`/`504` and network-error retries, zero `4xx` retries, SSRF HTTPS/private-IP guard, redirect cap (`max_redirects=3`), and cross-origin `Authorization` stripping.
 - Internal REST API (uniform `ApiResponse` envelope with `schema_version`, `status`, `data`, `error`, `trace_id`), including single active sliding internal temporary links (5m base / +3m extension, never shortening) and authenticated internal byte streaming.
 - Admin runtime config (`GET/PATCH /v1/admin/config`) backed by `service_config` with immediate 30s cache invalidation, and storage/health metrics (`GET /v1/admin/metrics`) including process-local rolling 24h `storage_error_count_24h`.
-
-*Deferred to Task 1.2:* daily `02:00 IST` TTL cleanup worker (`CleanupExpiredUseCase`, `worker/runner.py`, `worker/tasks.py`), expired-link/idempotency pruning, `Dockerfile`, and `docker-compose.yml` service wiring.
+- Background daily TTL cleanup worker (`02:00 IST` with same-day catch-up, `SELECT ... FOR UPDATE SKIP LOCKED`, 15m lease extension per 100-item batch, up to 3 retry attempts, stale `temp_access_links` >24h and `idempotency_records` >7d pruning, plus 15-minute expired-link hygiene sweep) wired into FastAPI lifespan (`worker/runner.py`, `worker/tasks.py`).
+- Container packaging (`services/media-storage/Dockerfile`) and `docker-compose.yml` service wiring on `127.0.0.1:${MEDIA_STORAGE_PORT:-8007}:8007` with `/data/media` volume mount and `/readyz` healthcheck.
 
 ## Endpoints
 
@@ -37,7 +37,10 @@ Admin `/v1/admin/...` routes require separate `X-Admin-Api-Key` (`401` on missin
 
 | Variable | Default | Notes |
 | :--- | :--- | :--- |
-| `DATABASE_URL` | `postgresql+asyncpg://postgres:postgres@localhost:5433/db_media` | Async Postgres DSN for `db_media` (host default per `D-028`; Docker Compose uses `postgres:5432`) |
+| `DATABASE_URL` | `postgresql+asyncpg://postgres:postgres@localhost:5433/db_media` | Async Postgres DSN for `db_media` (host default per `D-028`; Docker Compose constructs it from `POSTGRES_USER` and `POSTGRES_PASSWORD` targeting `postgres:5432`) |
+| `POSTGRES_USER` | `postgres` | Docker Compose only: Postgres user embedded in `DATABASE_URL` |
+| `POSTGRES_PASSWORD` | `postgres` | Docker Compose only: Postgres password embedded in `DATABASE_URL` |
+| `MEDIA_STORAGE_PORT` | `8007` | Docker Compose only: host port bound on `127.0.0.1` forwarding to container port `8007` |
 | `MEDIA_STORAGE_BACKEND` | `local_volume` | `local_volume` or `fake` (tests only); unknown values fail fast at startup |
 | `MEDIA_STORAGE_ROOT` | `/data/media` | Root directory for `LocalVolumeStorageAdapter` |
 | `MEDIA_INTERNAL_BASE_URL` | `http://media-storage:8007` | Base URL prefix used to build `download_url` in `POST /v1/media/{media_id}/temp-link` |
@@ -67,7 +70,9 @@ make migrate
 
 ## Run
 
-`media_storage.main` exposes a factory (`create_app`), so pass `--factory` to `uvicorn`. Lifespan runs `config_store.startup_seed()`, so run migrations first:
+### Local (uvicorn)
+
+`media_storage.main` exposes a factory (`create_app`), so pass `--factory` to `uvicorn`. Lifespan runs `config_store.startup_seed()` and starts the in-process cleanup worker (`start_worker=True` by default; pass `start_worker=False` when embedding `create_app()` without background loops). The worker runs both ticks immediately on startup for catch-up, then polls daily cleanup every `60s` and expired-link hygiene every `900s` (15m). Run migrations first:
 
 ```bash
 INTERNAL_API_KEY=change-me-internal-api-key \
@@ -75,6 +80,18 @@ ADMIN_API_KEY=change-me-admin-api-key \
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5433/db_media \
 MEDIA_STORAGE_ROOT=/tmp/shubhmanglam-media \
   uv run uvicorn --factory media_storage.main:create_app --host 0.0.0.0 --port 8007
+```
+
+### Docker Compose
+
+Builds `services/media-storage/Dockerfile`, runs `alembic upgrade head` on startup, mounts `media_data:/data/media`, and binds `127.0.0.1:${MEDIA_STORAGE_PORT:-8007}:8007` (loopback only on the host):
+
+```bash
+docker compose up -d --build postgres media-storage
+docker compose ps media-storage
+curl -sf http://localhost:8007/healthz
+curl -sf http://localhost:8007/readyz
+docker compose logs --tail=50 media-storage
 ```
 
 ## Test & Lint

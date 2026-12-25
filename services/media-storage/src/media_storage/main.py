@@ -22,6 +22,7 @@ from media_storage.bootstrap import (
     build_use_cases,
 )
 from media_storage.settings import MediaStorageSettings
+from media_storage.worker.runner import CleanupWorkerRunner
 
 
 def _encode_bytes(value: bytes) -> str:
@@ -66,20 +67,31 @@ def create_app(
     container: MediaStorageContainer | None = None,
     *,
     settings: MediaStorageSettings | None = None,
+    start_worker: bool = True,
 ) -> FastAPI:
     """Create the media-storage FastAPI application."""
     owns_container = container is None
     resolved_container = (
         container if container is not None else build_container(settings)
     )
+    use_cases = build_use_cases(resolved_container)
+    worker_runner: CleanupWorkerRunner | None = (
+        CleanupWorkerRunner(use_case=use_cases.cleanup_expired)
+        if start_worker
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         configure_logging("media-storage")
         await resolved_container.config_store.startup_seed()
+        if worker_runner is not None:
+            await worker_runner.start()
         try:
             yield
         finally:
+            if worker_runner is not None:
+                await worker_runner.stop()
             if owns_container and resolved_container.close_callback is not None:
                 await resolved_container.close_callback()
 
@@ -92,7 +104,6 @@ def create_app(
     register_exception_handlers(app)
     app.add_exception_handler(RequestValidationError, _handle_media_validation_error)
 
-    use_cases = build_use_cases(resolved_container)
     app.state.container = resolved_container
     app.state.store_media_use_case = use_cases.store_media
     app.state.get_media_info_use_case = use_cases.get_media_info
@@ -100,6 +111,8 @@ def create_app(
     app.state.issue_temp_link_use_case = use_cases.issue_temp_link
     app.state.download_media_use_case = use_cases.download_media
     app.state.admin_use_case = use_cases.admin
+    app.state.cleanup_expired_use_case = use_cases.cleanup_expired
+    app.state.cleanup_worker_runner = worker_runner
 
     app.include_router(health_router)
     app.include_router(router)

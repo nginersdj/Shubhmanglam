@@ -9,12 +9,20 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from media_storage.domain.entities import CategoryRule, TempAccessLink
 from media_storage.domain.errors import InvalidFileError
+
+IST_ZONE = ZoneInfo("Asia/Kolkata")
+CLEANUP_BATCH_SIZE = 100
+CLEANUP_LEASE_MINUTES = 15
+CLEANUP_MAX_ATTEMPTS = 3
+STALE_TEMP_LINK_RETENTION_HOURS = 24
+IDEMPOTENCY_RETENTION_DAYS = 7
 
 DEFAULT_CATEGORIES: dict[str, CategoryRule] = {
     "user_voice_notes": CategoryRule(
@@ -495,3 +503,37 @@ class RollingErrorCounter:
         """Return count of errors in the rolling 24h window."""
         self._prune(now)
         return len(self._timestamps)
+
+
+@dataclass(frozen=True)
+class CleanupScheduleSlot:
+    """Resolved daily cleanup schedule slot in UTC."""
+
+    scheduled_for_utc: datetime
+    is_due: bool
+
+
+def parse_cleanup_schedule_ist(schedule_ist: str) -> tuple[int, int]:
+    """Parse and validate HH:MM 24-hour IST schedule string."""
+    if not isinstance(schedule_ist, str) or not _HHMM_RE.fullmatch(schedule_ist):
+        raise InvalidFileError(
+            f"cleanup_schedule_ist must be HH:MM (24-hour), got {schedule_ist!r}"
+        )
+    hour_str, minute_str = schedule_ist.split(":", 1)
+    return int(hour_str), int(minute_str)
+
+
+def compute_cleanup_schedule_slot(
+    now_utc: datetime,
+    schedule_ist: str = "02:00",
+) -> CleanupScheduleSlot:
+    """Compute today's IST cleanup slot in UTC and whether it is due."""
+    hour, minute = parse_cleanup_schedule_ist(schedule_ist)
+    aware_utc = now_utc if now_utc.tzinfo is not None else now_utc.replace(tzinfo=UTC)
+    now_ist = aware_utc.astimezone(IST_ZONE)
+    slot_ist = now_ist.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    slot_utc = slot_ist.astimezone(UTC)
+    return CleanupScheduleSlot(
+        scheduled_for_utc=slot_utc,
+        is_due=aware_utc >= slot_utc,
+    )

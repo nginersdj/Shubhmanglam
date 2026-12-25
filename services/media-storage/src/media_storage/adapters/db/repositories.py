@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any, cast
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import CursorResult, and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,7 @@ from media_storage.adapters.db.models import (
 )
 from media_storage.domain.entities import (
     CategoryUsage,
+    CleanupRun,
     CleanupRunSummary,
     IdempotencyRecord,
     MediaRecord,
@@ -64,6 +66,22 @@ def _to_idempotency_entity(row: IdempotencyRecordModel) -> IdempotencyRecord:
         http_status=row.http_status,
         response_json=dict(row.response_json),
         created_at=row.created_at,
+    )
+
+
+def _to_cleanup_run_entity(row: CleanupRunModel) -> CleanupRun:
+    return CleanupRun(
+        run_id=row.run_id,
+        scheduled_for=row.scheduled_for,
+        status=row.status,
+        locked_until=row.locked_until,
+        attempts=row.attempts,
+        files_deleted=row.files_deleted,
+        bytes_reclaimed=row.bytes_reclaimed,
+        error_count=row.error_count,
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        last_error=row.last_error,
     )
 
 
@@ -152,6 +170,27 @@ class SqlAlchemyMediaRepository:
             for row in result.all()
         }
 
+    async def list_expired_active(
+        self,
+        now_utc: datetime,
+        *,
+        limit: int = 100,
+        exclude_ids: frozenset[str] = frozenset(),
+    ) -> list[MediaRecord]:
+        stmt = select(MediaRecordModel).where(
+            MediaRecordModel.status == MediaLifecycleStatus.ACTIVE.value,
+            MediaRecordModel.expires_at.is_not(None),
+            MediaRecordModel.expires_at <= now_utc,
+        )
+        if exclude_ids:
+            stmt = stmt.where(MediaRecordModel.media_id.not_in(exclude_ids))
+        stmt = stmt.order_by(
+            MediaRecordModel.expires_at.asc(),
+            MediaRecordModel.media_id.asc(),
+        ).limit(limit)
+        result = await self._session.execute(stmt)
+        return [_to_media_entity(row) for row in result.scalars().all()]
+
 
 class SqlAlchemyTempLinkRepository:
     """PostgreSQL implementation of TempLinkRepository."""
@@ -232,9 +271,16 @@ class SqlAlchemyTempLinkRepository:
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none() is not None
 
+    async def delete_expired_before(self, cutoff_utc: datetime) -> int:
+        stmt = delete(TempAccessLinkModel).where(
+            TempAccessLinkModel.expires_at < cutoff_utc
+        )
+        result = cast(CursorResult[Any], await self._session.execute(stmt))
+        return int(result.rowcount or 0)
+
 
 class SqlAlchemyCleanupRunRepository:
-    """PostgreSQL read-only implementation of CleanupRunRepository."""
+    """PostgreSQL implementation of CleanupRunRepository."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -260,6 +306,145 @@ class SqlAlchemyCleanupRunRepository:
             finished_at=row.finished_at,
             last_error=row.last_error,
         )
+
+    async def get_by_id(self, run_id: str) -> CleanupRun | None:
+        stmt = select(CleanupRunModel).where(CleanupRunModel.run_id == run_id)
+        result = await self._session.execute(stmt)
+        row = result.scalar_one_or_none()
+        return _to_cleanup_run_entity(row) if row is not None else None
+
+    async def ensure_scheduled_run(
+        self,
+        *,
+        run_id: str,
+        scheduled_for: datetime,
+    ) -> CleanupRun | None:
+        stmt = (
+            pg_insert(CleanupRunModel)
+            .values(
+                run_id=run_id,
+                scheduled_for=scheduled_for,
+                status="pending",
+                locked_until=None,
+                attempts=0,
+                files_deleted=0,
+                bytes_reclaimed=0,
+                error_count=0,
+                started_at=None,
+                finished_at=None,
+                last_error=None,
+            )
+            .on_conflict_do_nothing(index_elements=["scheduled_for"])
+            .returning(CleanupRunModel)
+        )
+        result = await self._session.execute(stmt)
+        row = result.scalar_one_or_none()
+        return _to_cleanup_run_entity(row) if row is not None else None
+
+    async def claim_due_run(
+        self,
+        *,
+        now_utc: datetime,
+        lease_until: datetime,
+        max_attempts: int = 3,
+    ) -> CleanupRun | None:
+        select_stmt = (
+            select(CleanupRunModel)
+            .where(
+                CleanupRunModel.attempts < max_attempts,
+                or_(
+                    and_(
+                        CleanupRunModel.status == "pending",
+                        CleanupRunModel.scheduled_for <= now_utc,
+                    ),
+                    and_(
+                        CleanupRunModel.status == "running",
+                        CleanupRunModel.locked_until.is_not(None),
+                        CleanupRunModel.locked_until <= now_utc,
+                    ),
+                ),
+            )
+            .order_by(CleanupRunModel.scheduled_for.asc())
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+        result = await self._session.execute(select_stmt)
+        row = result.scalar_one_or_none()
+        if row is None:
+            return None
+        row.status = "running"
+        row.locked_until = lease_until
+        row.attempts = row.attempts + 1
+        if row.started_at is None:
+            row.started_at = now_utc
+        await self._session.flush()
+        return _to_cleanup_run_entity(row)
+
+    async def extend_lease(
+        self,
+        run_id: str,
+        *,
+        locked_until: datetime,
+    ) -> None:
+        stmt = (
+            update(CleanupRunModel)
+            .where(CleanupRunModel.run_id == run_id)
+            .values(locked_until=locked_until)
+        )
+        await self._session.execute(stmt)
+
+    async def mark_completed(
+        self,
+        run_id: str,
+        *,
+        files_deleted: int,
+        bytes_reclaimed: int,
+        error_count: int,
+        finished_at: datetime,
+    ) -> None:
+        stmt = (
+            update(CleanupRunModel)
+            .where(CleanupRunModel.run_id == run_id)
+            .values(
+                status="completed",
+                locked_until=None,
+                files_deleted=files_deleted,
+                bytes_reclaimed=bytes_reclaimed,
+                error_count=error_count,
+                finished_at=finished_at,
+            )
+        )
+        await self._session.execute(stmt)
+
+    async def mark_failed_attempt(
+        self,
+        run_id: str,
+        *,
+        status: str,
+        last_error: str,
+        finished_at: datetime | None = None,
+        files_deleted: int | None = None,
+        bytes_reclaimed: int | None = None,
+        error_count: int | None = None,
+    ) -> None:
+        values: dict[str, Any] = {
+            "status": status,
+            "locked_until": None,
+            "last_error": last_error,
+            "finished_at": finished_at,
+        }
+        if files_deleted is not None:
+            values["files_deleted"] = files_deleted
+        if bytes_reclaimed is not None:
+            values["bytes_reclaimed"] = bytes_reclaimed
+        if error_count is not None:
+            values["error_count"] = error_count
+        stmt = (
+            update(CleanupRunModel)
+            .where(CleanupRunModel.run_id == run_id)
+            .values(**values)
+        )
+        await self._session.execute(stmt)
 
 
 class SqlAlchemyIdempotencyRepository:
@@ -290,3 +475,10 @@ class SqlAlchemyIdempotencyRepository:
             await self._session.flush()
         except IntegrityError as exc:
             raise DuplicateIdempotencyKeyError(record.idempotency_key) from exc
+
+    async def delete_created_before(self, cutoff_utc: datetime) -> int:
+        stmt = delete(IdempotencyRecordModel).where(
+            IdempotencyRecordModel.created_at < cutoff_utc
+        )
+        result = cast(CursorResult[Any], await self._session.execute(stmt))
+        return int(result.rowcount or 0)
