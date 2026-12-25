@@ -19,6 +19,7 @@ from llm_service.domain.rules import (
     compute_key_fingerprint,
     default_budget_policy_seeds,
     default_task_profiles,
+    serialize_chain,
 )
 from llm_service.ports.crypto import SecretCipher
 from llm_service.settings import LlmSettings
@@ -40,14 +41,8 @@ async def run_startup_seed(
         {
             "task_type": profile.task_type,
             "is_enabled": profile.is_enabled,
-            "live_chain_json": [
-                {"provider": t.provider.value, "model": t.model}
-                for t in profile.live_chain
-            ],
-            "offline_chain_json": [
-                {"provider": t.provider.value, "model": t.model}
-                for t in profile.offline_chain
-            ],
+            "live_chain_json": serialize_chain(profile.live_chain),
+            "offline_chain_json": serialize_chain(profile.offline_chain),
             "default_timeout_sec": profile.default_timeout_sec,
             "max_timeout_sec": profile.max_timeout_sec,
             "request_ceiling_sec": profile.request_ceiling_sec,

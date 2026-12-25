@@ -66,3 +66,44 @@ class ProviderKeyMetadataResult:
     key_fingerprint: str
     status: ProviderKeyStatus
     rotated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AdminConfigPatchCommand:
+    """Partial runtime config / routing / budget update command."""
+
+    operator_id: str
+    global_enabled: bool | None = None
+    offline_mode_enabled: bool | None = None
+    disabled_providers: tuple[str, ...] | None = None
+    circuit_breaker_failure_threshold: int | None = None
+    circuit_breaker_cooldown_sec: int | None = None
+    task_profiles: tuple[dict[str, Any], ...] | None = None
+    budget_policies: tuple[dict[str, Any], ...] | None = None
+    model_pricing_usd_per_1m_tokens: dict[str, dict[str, int]] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AdminConfigSnapshot:
+    """Complete operator view of LLM config, profiles, budgets, and key metadata."""
+
+    service_config: dict[str, Any]
+    task_profiles: list[dict[str, Any]]
+    budget_policies: list[dict[str, Any]]
+    provider_keys: list[ProviderKeyMetadataResult]
+
+
+@dataclass(frozen=True, slots=True)
+class MetricsResult:
+    """PII-safe aggregate metrics and live circuit breaker states."""
+
+    window_hours: int
+    total_calls: int
+    total_spend_usd_micros: int
+    cache_hit_rate: float
+    backup_failover_rate: float
+    latency_p50_ms: int
+    latency_p95_ms: int
+    by_task_type: dict[str, dict[str, int]]
+    by_status: dict[str, int]
+    circuit_breakers: dict[str, dict[str, Any]]

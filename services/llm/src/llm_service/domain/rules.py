@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import jsonschema
 
 from llm_service.domain.entities import (
+    BudgetCounter,
+    BudgetPeriodType,
+    BudgetPolicy,
+    BudgetScopeType,
     ChainTarget,
     ChatMessage,
+    ExecutionMode,
     ExpectedOutputFormat,
     ModelPricing,
     ProviderName,
@@ -563,3 +571,229 @@ def default_budget_policy_seeds() -> tuple[BudgetPolicySeed, ...]:
             max_call_count=2000,
         ),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class BudgetEvaluationResult:
+    """Outcome of evaluating a budget policy against its current counter."""
+
+    hard_stop_exceeded: bool
+    trigger_warn_1: bool
+    trigger_warn_2: bool
+
+
+_IST_TZ = ZoneInfo("Asia/Kolkata")
+
+
+def build_response_cache_key(
+    *,
+    task_type: str,
+    execution_mode: ExecutionMode | str,
+    instructions: str,
+    inputs: Sequence[ChatMessage],
+    expected_output_format: ExpectedOutputFormat,
+    output_schema: dict[str, Any] | None,
+    variability: float,
+    max_output_tokens: int,
+) -> str:
+    """Build deterministic SHA-256 response cache key (llm:cache:<sha256>)."""
+    mode_value = (
+        execution_mode.value
+        if isinstance(execution_mode, ExecutionMode)
+        else str(execution_mode)
+    )
+    payload = {
+        "task_type": task_type,
+        "execution_mode": mode_value,
+        "instructions": instructions,
+        "inputs": [{"role": msg.role.value, "content": msg.content} for msg in inputs],
+        "expected_output_format": expected_output_format.value,
+        "output_schema": output_schema,
+        "variability": variability,
+        "max_output_tokens": max_output_tokens,
+    }
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return f"llm:cache:{digest}"
+
+
+def compute_ist_period_keys(utc_now: datetime) -> tuple[str, str]:
+    """Return (daily_key, monthly_key) in Asia/Kolkata (YYYY-MM-DD, YYYY-MM)."""
+    aware_utc = utc_now if utc_now.tzinfo is not None else utc_now.replace(tzinfo=UTC)
+    ist_now = aware_utc.astimezone(_IST_TZ)
+    return ist_now.strftime("%Y-%m-%d"), ist_now.strftime("%Y-%m")
+
+
+def evaluate_budget_state(
+    policy: BudgetPolicy,
+    counter: BudgetCounter,
+) -> BudgetEvaluationResult:
+    """Evaluate hard stop and 75%/90% warning thresholds for a policy counter."""
+    if not policy.is_enabled:
+        return BudgetEvaluationResult(
+            hard_stop_exceeded=False,
+            trigger_warn_1=False,
+            trigger_warn_2=False,
+        )
+
+    spend_exceeded = (
+        policy.max_spend_usd_micros is not None
+        and counter.spend_usd_micros >= policy.max_spend_usd_micros
+    )
+    calls_exceeded = (
+        policy.max_call_count is not None
+        and counter.call_count >= policy.max_call_count
+    )
+    hard_stop_exceeded = spend_exceeded or calls_exceeded
+
+    def _threshold_crossed(pct: int) -> bool:
+        if pct <= 0:
+            return False
+        spend_hit = (
+            policy.max_spend_usd_micros is not None
+            and policy.max_spend_usd_micros > 0
+            and counter.spend_usd_micros * 100 >= policy.max_spend_usd_micros * pct
+        )
+        calls_hit = (
+            policy.max_call_count is not None
+            and policy.max_call_count > 0
+            and counter.call_count * 100 >= policy.max_call_count * pct
+        )
+        return spend_hit or calls_hit
+
+    trigger_warn_1 = counter.warn_1_alerted_at is None and _threshold_crossed(
+        policy.warn_threshold_1_pct
+    )
+    trigger_warn_2 = counter.warn_2_alerted_at is None and _threshold_crossed(
+        policy.warn_threshold_2_pct
+    )
+    return BudgetEvaluationResult(
+        hard_stop_exceeded=hard_stop_exceeded,
+        trigger_warn_1=trigger_warn_1,
+        trigger_warn_2=trigger_warn_2,
+    )
+
+
+def validate_provider_name(raw: Any) -> ProviderName:
+    """Validate that a provider name belongs to the 5 supported v1 providers."""
+    if not isinstance(raw, str):
+        raise InvalidInputError("Provider name must be a string")
+    try:
+        return ProviderName(raw)
+    except ValueError as exc:
+        raise InvalidInputError(f"Unsupported provider: {raw}") from exc
+
+
+def serialize_chain(chain: Sequence[ChainTarget]) -> list[dict[str, str]]:
+    """Serialize an ordered failover chain into JSON-safe provider/model dicts."""
+    return [
+        {"provider": target.provider.value, "model": target.model} for target in chain
+    ]
+
+
+def policy_matches_request(
+    policy: BudgetPolicy,
+    *,
+    execution_mode: ExecutionMode,
+    source_tag: str,
+) -> bool:
+    """Return True if an enabled budget policy applies to this request."""
+    if not policy.is_enabled:
+        return False
+    return (
+        (policy.scope_type == BudgetScopeType.GLOBAL and policy.scope_value == "*")
+        or (
+            policy.scope_type == BudgetScopeType.EXECUTION_MODE
+            and policy.scope_value == execution_mode.value
+        )
+        or (
+            policy.scope_type == BudgetScopeType.SOURCE_TAG
+            and policy.scope_value == source_tag
+        )
+    )
+
+
+def validate_chain(raw_chain: Any, *, field_name: str) -> tuple[ChainTarget, ...]:
+    """Validate a non-empty ordered provider/model failover chain."""
+    if not isinstance(raw_chain, list) or not raw_chain:
+        raise InvalidInputError(f"{field_name} must be a non-empty list")
+    targets: list[ChainTarget] = []
+    for item in raw_chain:
+        if not isinstance(item, Mapping):
+            raise InvalidInputError(f"Each entry in {field_name} must be an object")
+        provider = validate_provider_name(item.get("provider"))
+        model = item.get("model")
+        if not isinstance(model, str) or not model.strip():
+            raise InvalidInputError(f"Each entry in {field_name} must specify model")
+        targets.append(ChainTarget(provider=provider, model=model.strip()))
+    return tuple(targets)
+
+
+def validate_admin_config_patch_values(
+    *,
+    disabled_providers: Sequence[str] | None = None,
+    circuit_breaker_failure_threshold: int | None = None,
+    circuit_breaker_cooldown_sec: int | None = None,
+    budget_policies: Sequence[Mapping[str, Any]] | None = None,
+    model_pricing: Mapping[str, Mapping[str, Any]] | None = None,
+) -> None:
+    """Validate top-level admin config patch constraints before mutating state."""
+    if disabled_providers is not None:
+        for provider in disabled_providers:
+            validate_provider_name(provider)
+
+    if (
+        circuit_breaker_failure_threshold is not None
+        and circuit_breaker_failure_threshold < 1
+    ):
+        raise InvalidInputError("circuit_breaker_failure_threshold must be >= 1")
+
+    if circuit_breaker_cooldown_sec is not None and circuit_breaker_cooldown_sec < 5:
+        raise InvalidInputError("circuit_breaker_cooldown_sec must be >= 5")
+
+    if budget_policies is not None:
+        for item in budget_policies:
+            scope_raw = item.get("scope_type")
+            period_raw = item.get("period_type")
+            scope_val = item.get("scope_value")
+            if not isinstance(scope_raw, str):
+                raise InvalidInputError("budget policy scope_type is required")
+            try:
+                BudgetScopeType(scope_raw)
+            except ValueError as exc:
+                raise InvalidInputError(f"Invalid scope_type: {scope_raw}") from exc
+            if not isinstance(period_raw, str):
+                raise InvalidInputError("budget policy period_type is required")
+            try:
+                BudgetPeriodType(period_raw)
+            except ValueError as exc:
+                raise InvalidInputError(f"Invalid period_type: {period_raw}") from exc
+            if not isinstance(scope_val, str) or not scope_val.strip():
+                raise InvalidInputError("budget policy scope_value is required")
+            max_spend = item.get("max_spend_usd_micros")
+            if max_spend is not None and int(max_spend) < 0:
+                raise InvalidInputError("max_spend_usd_micros must be >= 0")
+            max_calls = item.get("max_call_count")
+            if max_calls is not None and int(max_calls) < 0:
+                raise InvalidInputError("max_call_count must be >= 0")
+
+    if model_pricing is not None:
+        for model_key, entry in model_pricing.items():
+            if not isinstance(model_key, str) or "/" not in model_key:
+                raise InvalidInputError(
+                    f"Pricing key must be 'provider/model', got: {model_key}"
+                )
+            provider_prefix = model_key.split("/", 1)[0]
+            validate_provider_name(provider_prefix)
+            for field_name in ("input_micros", "cached_input_micros", "output_micros"):
+                val = entry.get(field_name, 0)
+                if not isinstance(val, int) or val < 0:
+                    raise InvalidInputError(
+                        f"Pricing {field_name} for {model_key} "
+                        "must be a non-negative int"
+                    )

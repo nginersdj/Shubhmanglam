@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from shared.errors import make_validation_error_handler, register_exception_handlers
 from shared.logging import configure_logging
 
+from llm_service.api.admin_router import admin_router
 from llm_service.api.health_router import health_router
 from llm_service.api.router import router
 from llm_service.bootstrap import LlmContainer, build_container, seed_defaults
@@ -33,6 +34,7 @@ def create_app(
         configure_logging("llm")
         if owns_container:
             await seed_defaults(resolved_container)
+            resolved_container.cleanup_worker.start()
         try:
             yield
         finally:
@@ -54,4 +56,10 @@ def create_app(
     app.state.container = resolved_container
     app.include_router(health_router)
     app.include_router(router)
+    app.include_router(admin_router)
     return app
+
+
+def app() -> FastAPI:
+    """Zero-arg ASGI factory for uvicorn --factory llm_service.main:app."""
+    return create_app()

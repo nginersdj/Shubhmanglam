@@ -1,7 +1,8 @@
-"""Core generation use case (Task 1.3a)."""
+"""Core generation use case: failover, circuit breaker, budgets, 24h cache & logs."""
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -11,6 +12,7 @@ from typing import Any, NoReturn
 from shared.alerts import AlertPayload, AlertSink
 from shared.config_store import RuntimeConfigStore
 from shared.ids import generate_id
+from shared.kv_store import KeyValueStore
 from shared.logging import get_logger
 
 from llm_service.application.dto import GenerateCommand, GenerateResult
@@ -31,12 +33,15 @@ from llm_service.domain.entities import (
 )
 from llm_service.domain.errors import (
     AllProvidersFailedError,
+    BudgetExceededError,
     FormattingError,
     InvalidInputError,
     ProviderRefusedError,
+    ServiceDisabledError,
 )
 from llm_service.domain.rules import (
     GenerateValidationInput,
+    build_response_cache_key,
     calculate_attempts_cost_micros,
     clean_and_validate_structured_json,
     compute_attempt_timeout_sec,
@@ -44,9 +49,16 @@ from llm_service.domain.rules import (
     parse_pricing_map,
     validate_generate_request,
 )
+from llm_service.domain.state_machine import (
+    CircuitBreakerState,
+    CircuitState,
+    record_circuit_failure,
+    record_circuit_success,
+)
 from llm_service.ports.crypto import SecretCipher
 from llm_service.ports.providers import (
     LlmProviderAdapter,
+    ProviderAuthError,
     ProviderCallRequest,
     ProviderCallResponse,
     ProviderError,
@@ -55,14 +67,19 @@ from llm_service.ports.providers import (
     ProviderTimeoutError,
     ProviderUnsupportedOptionError,
 )
-from llm_service.ports.repositories import LlmUnitOfWork
+from llm_service.ports.repositories import (
+    BudgetAlertEvent,
+    CircuitBreakerStore,
+    LlmUnitOfWork,
+)
 
 MAX_EMPTY_RETRY_TOKENS = 16384
+HALF_OPEN_LEASE_SECONDS = 90
 
 
 @dataclass
 class _AttemptAccumulator:
-    """Mutable billable token/attempt tracker across retries for one request."""
+    """Mutable billable token/attempt tracker across retries & failover."""
 
     billable_attempts: list[tuple[str, TokenUsage]] = field(default_factory=list)
     total_input: int = 0
@@ -86,8 +103,21 @@ class _AttemptAccumulator:
         self.total_output += response.output_tokens
 
 
+@dataclass(frozen=True, slots=True)
+class _ProviderOutcome:
+    """Result of executing against one provider target in the chain."""
+
+    succeeded: bool
+    result_text: str | None = None
+    result_json: dict[str, Any] | list[Any] | None = None
+    formatting_error: bool = False
+    refused: bool = False
+    auth_error: bool = False
+    failure_reason: str | None = None
+
+
 class GenerateUseCase:
-    """Orchestrates validation, routing, targeted retries, cost accounting & logging."""
+    """Orchestrates validation, kill switches, cache, budgets, failover & logging."""
 
     def __init__(
         self,
@@ -97,6 +127,8 @@ class GenerateUseCase:
         cipher: SecretCipher,
         config_store: RuntimeConfigStore,
         alert_sink: AlertSink,
+        kv_store: KeyValueStore | None = None,
+        circuit_store: CircuitBreakerStore | None = None,
         now_fn: Callable[[], datetime] | None = None,
         monotonic_fn: Callable[[], float] | None = None,
     ) -> None:
@@ -105,6 +137,8 @@ class GenerateUseCase:
         self._cipher = cipher
         self._config_store = config_store
         self._alert_sink = alert_sink
+        self._kv_store = kv_store
+        self._circuit_store = circuit_store
         self._now_fn = now_fn
         self._monotonic_fn = monotonic_fn
 
@@ -118,12 +152,13 @@ class GenerateUseCase:
 
     async def execute(self, command: GenerateCommand) -> GenerateResult:
         started = self._monotonic()
-        pricing_raw = await self._config_store.get("model_pricing_usd_per_1m_tokens")
-        pricing_map = parse_pricing_map(pricing_raw)
+        config = await self._config_store.get_all()
+        pricing_map = parse_pricing_map(config.get("model_pricing_usd_per_1m_tokens"))
 
         async with self._uow_factory() as uow:
             profile = await uow.task_profiles.get_by_task_type(command.task_type)
 
+        # Step 2: Upfront input validation
         try:
             validate_generate_request(
                 GenerateValidationInput(
@@ -146,30 +181,19 @@ class GenerateUseCase:
                 status=LlmStatus.INVALID_INPUT,
                 failure_reason="invalid_input",
                 started=started,
+                reconcile_budgets=False,
             )
 
         assert profile is not None
-        chain = (
-            profile.live_chain
-            if command.execution_mode == ExecutionMode.LIVE
-            else profile.offline_chain
-        )
-        selected = await self._select_primary_target(chain)
-        if selected is None:
-            await self._fail_and_log(
-                error=AllProvidersFailedError("No active provider key configured"),
-                command=command,
-                target=None,
-                used_backup=False,
-                accumulator=_AttemptAccumulator(),
-                pricing_map=pricing_map,
-                status=LlmStatus.ALL_PROVIDERS_FAILED,
-                failure_reason="no_active_provider_key",
-                started=started,
-            )
 
-        target, used_backup, api_key = selected
-        adapter = self._provider_registry.get(target.provider)
+        # Step 3: 3-level kill switches (global -> offline -> task)
+        await self._check_kill_switches(
+            command=command,
+            profile=profile,
+            config=config,
+            pricing_map=pricing_map,
+            started=started,
+        )
 
         variability = (
             command.variability
@@ -181,65 +205,448 @@ class GenerateUseCase:
             if command.max_output_length is not None
             else profile.default_max_output_tokens
         )
+
+        # Step 4: Optional 24h response cache lookup (bypasses budgets on hit)
+        cache_key, cached_result = await self._lookup_cache(
+            command=command,
+            profile=profile,
+            variability=variability,
+            max_output_tokens=max_output_tokens,
+            started=started,
+        )
+        if cached_result is not None:
+            return cached_result
+
+        # Step 5: Pre-call budget hard-stop check & upfront call_count reservation
+        async with self._uow_factory() as uow:
+            reservation = await uow.budgets.check_and_reserve_call(
+                execution_mode=command.execution_mode,
+                source_tag=command.source_tag,
+                now=self._now(),
+            )
+            await uow.commit()
+
+        if not reservation.allowed:
+            await self._emit_budget_alerts(
+                reservation.hard_stop_alerts, trace_id=command.trace_id
+            )
+            await self._fail_and_log(
+                error=BudgetExceededError(),
+                command=command,
+                target=None,
+                used_backup=False,
+                accumulator=_AttemptAccumulator(),
+                pricing_map=pricing_map,
+                status=LlmStatus.BUDGET_EXCEEDED,
+                failure_reason="budget_exceeded",
+                started=started,
+                reconcile_budgets=False,
+            )
+
+        # Step 6: Ordered provider failover loop
+        chain = (
+            profile.live_chain
+            if command.execution_mode == ExecutionMode.LIVE
+            else profile.offline_chain
+        )
+        disabled_providers = {str(p) for p in (config.get("disabled_providers") or [])}
+        failure_threshold = int(config.get("circuit_breaker_failure_threshold", 3))
+        cooldown_sec = int(config.get("circuit_breaker_cooldown_sec", 60))
+
         ceiling_sec = compute_effective_ceiling_sec(
             profile, command.custom_time_limit_sec
         )
         deadline = started + ceiling_sec
 
-        base_request = ProviderCallRequest(
-            model=target.model,
+        async with self._uow_factory() as uow:
+            active_keys = {
+                rec.provider_name: rec.encrypted_api_key
+                for rec in await uow.provider_keys.list_all()
+                if rec.status == ProviderKeyStatus.ACTIVE
+            }
+
+        acc = _AttemptAccumulator()
+        saw_formatting_error = False
+        last_target: ChainTarget | None = None
+        last_used_backup = False
+        last_failure_reason = "no_active_provider_key"
+
+        for idx, target in enumerate(chain):
+            if target.provider.value in disabled_providers:
+                last_failure_reason = "provider_disabled"
+                continue
+            encrypted_key = active_keys.get(target.provider)
+            if encrypted_key is None:
+                last_failure_reason = "no_active_provider_key"
+                continue
+
+            remaining_timeout = compute_attempt_timeout_sec(
+                profile, deadline - self._monotonic()
+            )
+            if remaining_timeout is None:
+                last_failure_reason = "deadline_exhausted"
+                break
+
+            cb_state = await self._acquire_circuit_slot(target.provider)
+            if cb_state is None:
+                last_failure_reason = "circuit_open"
+                continue
+
+            plaintext_key = self._cipher.decrypt(encrypted_key)
+            adapter = self._provider_registry.get(target.provider)
+            used_backup = idx > 0
+            last_target = target
+            last_used_backup = used_backup
+
+            base_request = ProviderCallRequest(
+                model=target.model,
+                instructions=command.instructions,
+                inputs=command.inputs,
+                expected_output_format=command.expected_output_format,
+                output_schema=command.output_schema,
+                variability=variability,
+                max_output_tokens=max_output_tokens,
+                thinking_effort=profile.thinking_effort,
+            )
+
+            outcome = await self._try_provider(
+                command=command,
+                profile=profile,
+                target=target,
+                adapter=adapter,
+                api_key=plaintext_key,
+                base_request=base_request,
+                acc=acc,
+                deadline=deadline,
+            )
+
+            if outcome.refused:
+                await self._fail_and_log(
+                    error=ProviderRefusedError(),
+                    command=command,
+                    target=target,
+                    used_backup=used_backup,
+                    accumulator=acc,
+                    pricing_map=pricing_map,
+                    status=LlmStatus.REFUSED,
+                    failure_reason="provider_refusal",
+                    started=started,
+                    reconcile_budgets=True,
+                )
+
+            if outcome.succeeded:
+                if self._circuit_store is not None:
+                    success_transition = record_circuit_success(cb_state)
+                    await self._circuit_store.save_state(
+                        target.provider, success_transition.next_state
+                    )
+
+                # Step 7: Post-call accounting, cache write & alerts
+                cost_micros = await self._finalize_cost_and_alerts(
+                    acc.billable_attempts, pricing_map, command.trace_id
+                )
+                latency_ms = await self._persist_and_log(
+                    command=command,
+                    provider_used=target.provider,
+                    model_used=target.model,
+                    used_backup=used_backup,
+                    attempts_count=acc.attempts_count,
+                    from_cache=False,
+                    status=LlmStatus.SUCCESS,
+                    failure_reason=None,
+                    input_tokens=acc.total_input,
+                    cached_input_tokens=acc.total_cached,
+                    output_tokens=acc.total_output,
+                    cost_usd_micros=cost_micros,
+                    started=started,
+                    reconcile_budgets=True,
+                )
+                await self._write_cache(
+                    cache_key=cache_key,
+                    profile=profile,
+                    outcome=outcome,
+                    acc=acc,
+                )
+                return GenerateResult(
+                    result_text=outcome.result_text,
+                    result_json=outcome.result_json,
+                    from_cache=False,
+                    input_tokens=acc.total_input,
+                    output_tokens=acc.total_output,
+                    estimated_cost_usd_micros=cost_micros,
+                    latency_ms=latency_ms,
+                )
+
+            if outcome.formatting_error:
+                saw_formatting_error = True
+                last_failure_reason = "formatting_error"
+                continue
+
+            last_failure_reason = await self._handle_provider_failure(
+                provider=target.provider,
+                cb_state=cb_state,
+                outcome=outcome,
+                failure_threshold=failure_threshold,
+                cooldown_sec=cooldown_sec,
+                trace_id=command.trace_id,
+            )
+
+        # Exhaustion precedence: 502 Formatting Error > 503 All Providers Failed
+        if saw_formatting_error:
+            await self._fail_and_log(
+                error=FormattingError(),
+                command=command,
+                target=last_target,
+                used_backup=last_used_backup,
+                accumulator=acc,
+                pricing_map=pricing_map,
+                status=LlmStatus.FORMATTING_ERROR,
+                failure_reason="formatting_error",
+                started=started,
+                reconcile_budgets=True,
+            )
+
+        await self._alert_sink.emit(
+            AlertPayload(
+                service="llm",
+                severity="critical",
+                category="llm_all_providers_failed",
+                message=(
+                    f"All providers failed for task_type={command.task_type} "
+                    f"mode={command.execution_mode.value}"
+                ),
+                context={
+                    "trace_id": command.trace_id,
+                    "task_type": command.task_type,
+                    "execution_mode": command.execution_mode.value,
+                    "attempts_count": acc.attempts_count,
+                },
+            )
+        )
+        await self._fail_and_log(
+            error=AllProvidersFailedError(),
+            command=command,
+            target=last_target,
+            used_backup=last_used_backup,
+            accumulator=acc,
+            pricing_map=pricing_map,
+            status=LlmStatus.ALL_PROVIDERS_FAILED,
+            failure_reason=last_failure_reason,
+            started=started,
+            reconcile_budgets=True,
+        )
+
+    async def _check_kill_switches(
+        self,
+        *,
+        command: GenerateCommand,
+        profile: TaskProfile,
+        config: dict[str, Any],
+        pricing_map: dict[str, ModelPricing],
+        started: float,
+    ) -> None:
+        disabled_reason: tuple[str, str] | None = None
+        if not bool(config.get("global_enabled", True)):
+            disabled_reason = ("LLM service is globally disabled", "global_disabled")
+        elif command.execution_mode == ExecutionMode.OFFLINE and not bool(
+            config.get("offline_mode_enabled", True)
+        ):
+            disabled_reason = ("LLM Offline mode is disabled", "offline_mode_disabled")
+        elif not profile.is_enabled:
+            disabled_reason = (
+                f"LLM task '{profile.task_type}' is disabled",
+                "task_disabled",
+            )
+        if disabled_reason is not None:
+            message, reason = disabled_reason
+            await self._fail_and_log(
+                error=ServiceDisabledError(message),
+                command=command,
+                target=None,
+                used_backup=False,
+                accumulator=_AttemptAccumulator(),
+                pricing_map=pricing_map,
+                status=LlmStatus.SERVICE_DISABLED,
+                failure_reason=reason,
+                started=started,
+                reconcile_budgets=False,
+            )
+
+    async def _lookup_cache(
+        self,
+        *,
+        command: GenerateCommand,
+        profile: TaskProfile,
+        variability: float,
+        max_output_tokens: int,
+        started: float,
+    ) -> tuple[str | None, GenerateResult | None]:
+        if (
+            self._kv_store is None
+            or not command.allow_response_caching
+            or not profile.cache_enabled
+        ):
+            return None, None
+        cache_key = build_response_cache_key(
+            task_type=command.task_type,
+            execution_mode=command.execution_mode,
             instructions=command.instructions,
             inputs=command.inputs,
             expected_output_format=command.expected_output_format,
             output_schema=command.output_schema,
             variability=variability,
             max_output_tokens=max_output_tokens,
-            thinking_effort=profile.thinking_effort,
         )
-
-        return await self._execute_on_provider(
+        cached_raw = await self._kv_store.get(cache_key)
+        if cached_raw is None:
+            return cache_key, None
+        cached = json.loads(cached_raw)
+        input_tokens = int(cached.get("input_tokens", 0))
+        output_tokens = int(cached.get("output_tokens", 0))
+        latency_ms = await self._persist_and_log(
             command=command,
-            profile=profile,
-            target=target,
-            used_backup=used_backup,
-            adapter=adapter,
-            api_key=api_key,
-            base_request=base_request,
-            pricing_map=pricing_map,
+            provider_used=None,
+            model_used=None,
+            used_backup=False,
+            attempts_count=0,
+            from_cache=True,
+            status=LlmStatus.SUCCESS,
+            failure_reason=None,
+            input_tokens=input_tokens,
+            cached_input_tokens=0,
+            output_tokens=output_tokens,
+            cost_usd_micros=0,
             started=started,
-            deadline=deadline,
+            reconcile_budgets=False,
+        )
+        return cache_key, GenerateResult(
+            result_text=cached.get("result_text"),
+            result_json=cached.get("result_json"),
+            from_cache=True,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            estimated_cost_usd_micros=0,
+            latency_ms=latency_ms,
         )
 
-    async def _select_primary_target(
-        self, chain: tuple[ChainTarget, ...]
-    ) -> tuple[ChainTarget, bool, str] | None:
-        async with self._uow_factory() as uow:
-            for idx, target in enumerate(chain):
-                key_record = await uow.provider_keys.get_by_provider(target.provider)
-                if (
-                    key_record is not None
-                    and key_record.status == ProviderKeyStatus.ACTIVE
-                ):
-                    plaintext_key = self._cipher.decrypt(key_record.encrypted_api_key)
-                    return target, idx > 0, plaintext_key
-        return None
+    async def _write_cache(
+        self,
+        *,
+        cache_key: str | None,
+        profile: TaskProfile,
+        outcome: _ProviderOutcome,
+        acc: _AttemptAccumulator,
+    ) -> None:
+        if cache_key is None or self._kv_store is None:
+            return
+        await self._kv_store.set(
+            cache_key,
+            json.dumps(
+                {
+                    "result_text": outcome.result_text,
+                    "result_json": outcome.result_json,
+                    "input_tokens": acc.total_input,
+                    "output_tokens": acc.total_output,
+                }
+            ),
+            ttl_seconds=profile.cache_ttl_sec,
+        )
 
-    async def _execute_on_provider(
+    async def _acquire_circuit_slot(
+        self, provider: ProviderName
+    ) -> CircuitBreakerState | None:
+        if self._circuit_store is None:
+            return CircuitBreakerState()
+        now = self._now()
+        cb_state = await self._circuit_store.get_state(provider)
+        if cb_state.state == CircuitState.CLOSED:
+            return cb_state
+        block_until = (
+            cb_state.open_until
+            if cb_state.state == CircuitState.OPEN
+            else cb_state.probe_expires_at
+        )
+        if block_until is not None and block_until > now:
+            return None
+        leased = await self._circuit_store.try_acquire_half_open_lease(
+            provider,
+            now=now,
+            lease_seconds=HALF_OPEN_LEASE_SECONDS,
+        )
+        if not leased:
+            return None
+        return await self._circuit_store.get_state(provider)
+
+    async def _handle_provider_failure(
+        self,
+        *,
+        provider: ProviderName,
+        cb_state: CircuitBreakerState,
+        outcome: _ProviderOutcome,
+        failure_threshold: int,
+        cooldown_sec: int,
+        trace_id: str,
+    ) -> str:
+        is_auth = outcome.auth_error
+        reason = outcome.failure_reason or (
+            "ProviderAuthError" if is_auth else "provider_error"
+        )
+        if self._circuit_store is None:
+            return reason
+        transition = record_circuit_failure(
+            cb_state,
+            now=self._now(),
+            failure_threshold=failure_threshold,
+            cooldown_sec=cooldown_sec,
+            immediate_open=is_auth,
+        )
+        await self._circuit_store.save_state(provider, transition.next_state)
+        if transition.opened:
+            if is_auth:
+                await self._alert_sink.emit(
+                    AlertPayload(
+                        service="llm",
+                        severity="critical",
+                        category="llm_provider_auth_error",
+                        message=(
+                            f"Provider {provider.value} returned "
+                            "authentication error; circuit opened"
+                        ),
+                        context={
+                            "trace_id": trace_id,
+                            "provider": provider.value,
+                        },
+                    )
+                )
+            else:
+                await self._alert_sink.emit(
+                    AlertPayload(
+                        service="llm",
+                        severity="warning",
+                        category="llm_circuit_open",
+                        message=f"Circuit opened for provider {provider.value}",
+                        context={
+                            "trace_id": trace_id,
+                            "provider": provider.value,
+                            "cooldown_sec": cooldown_sec,
+                        },
+                    )
+                )
+        return reason
+
+    async def _try_provider(
         self,
         *,
         command: GenerateCommand,
         profile: TaskProfile,
         target: ChainTarget,
-        used_backup: bool,
         adapter: LlmProviderAdapter,
         api_key: str,
         base_request: ProviderCallRequest,
-        pricing_map: dict[str, ModelPricing],
-        started: float,
+        acc: _AttemptAccumulator,
         deadline: float,
-    ) -> GenerateResult:
+    ) -> _ProviderOutcome:
         model_key = f"{target.provider.value}/{target.model}"
-        acc = _AttemptAccumulator()
 
         async def call_once(req: ProviderCallRequest) -> ProviderCallResponse:
             remaining = deadline - self._monotonic()
@@ -271,7 +678,6 @@ class GenerateUseCase:
 
             if command.expected_output_format == ExpectedOutputFormat.STRUCTURED_JSON:
                 assert command.output_schema is not None
-                result_text = None
                 result_json = await self._validate_or_retry_structured_json(
                     response_text=response.text,
                     output_schema=command.output_schema,
@@ -279,87 +685,45 @@ class GenerateUseCase:
                     call_once=call_once,
                 )
                 if result_json is None:
-                    await self._fail_and_log(
-                        error=FormattingError(),
-                        command=command,
-                        target=target,
-                        used_backup=used_backup,
-                        accumulator=acc,
-                        pricing_map=pricing_map,
-                        status=LlmStatus.FORMATTING_ERROR,
+                    return _ProviderOutcome(
+                        succeeded=False,
+                        formatting_error=True,
                         failure_reason="formatting_error",
-                        started=started,
                     )
-            else:
-                if not response.text or not response.text.strip():
-                    await self._fail_and_log(
-                        error=AllProvidersFailedError(
-                            "Provider returned empty response"
-                        ),
-                        command=command,
-                        target=target,
-                        used_backup=used_backup,
-                        accumulator=acc,
-                        pricing_map=pricing_map,
-                        status=LlmStatus.ALL_PROVIDERS_FAILED,
-                        failure_reason="empty_response",
-                        started=started,
-                    )
-                result_text = response.text
-                result_json = None
+                return _ProviderOutcome(
+                    succeeded=True,
+                    result_text=None,
+                    result_json=result_json,
+                )
+
+            if not response.text or not response.text.strip():
+                return _ProviderOutcome(
+                    succeeded=False,
+                    failure_reason="empty_response",
+                )
+            return _ProviderOutcome(
+                succeeded=True,
+                result_text=response.text,
+                result_json=None,
+            )
 
         except ProviderRefusalError:
-            await self._fail_and_log(
-                error=ProviderRefusedError(),
-                command=command,
-                target=target,
-                used_backup=used_backup,
-                accumulator=acc,
-                pricing_map=pricing_map,
-                status=LlmStatus.REFUSED,
+            return _ProviderOutcome(
+                succeeded=False,
+                refused=True,
                 failure_reason="provider_refusal",
-                started=started,
+            )
+        except ProviderAuthError as exc:
+            return _ProviderOutcome(
+                succeeded=False,
+                auth_error=True,
+                failure_reason=type(exc).__name__,
             )
         except ProviderError as exc:
-            await self._fail_and_log(
-                error=AllProvidersFailedError(),
-                command=command,
-                target=target,
-                used_backup=used_backup,
-                accumulator=acc,
-                pricing_map=pricing_map,
-                status=LlmStatus.ALL_PROVIDERS_FAILED,
+            return _ProviderOutcome(
+                succeeded=False,
                 failure_reason=type(exc).__name__,
-                started=started,
             )
-
-        cost_micros = await self._finalize_cost_and_alerts(
-            acc.billable_attempts, pricing_map, command.trace_id
-        )
-        latency_ms = await self._persist_and_log(
-            command=command,
-            provider_used=target.provider,
-            model_used=target.model,
-            used_backup=used_backup,
-            attempts_count=acc.attempts_count,
-            from_cache=False,
-            status=LlmStatus.SUCCESS,
-            failure_reason=None,
-            input_tokens=acc.total_input,
-            cached_input_tokens=acc.total_cached,
-            output_tokens=acc.total_output,
-            cost_usd_micros=cost_micros,
-            started=started,
-        )
-        return GenerateResult(
-            result_text=result_text,
-            result_json=result_json,
-            from_cache=False,
-            input_tokens=acc.total_input,
-            output_tokens=acc.total_output,
-            estimated_cost_usd_micros=cost_micros,
-            latency_ms=latency_ms,
-        )
 
     @staticmethod
     async def _validate_or_retry_structured_json(
@@ -403,6 +767,7 @@ class GenerateUseCase:
         status: LlmStatus,
         failure_reason: str,
         started: float,
+        reconcile_budgets: bool,
     ) -> NoReturn:
         cost_micros = (
             await self._finalize_cost_and_alerts(
@@ -425,6 +790,7 @@ class GenerateUseCase:
             output_tokens=accumulator.total_output,
             cost_usd_micros=cost_micros,
             started=started,
+            reconcile_budgets=reconcile_budgets,
         )
         raise error from None
 
@@ -447,6 +813,36 @@ class GenerateUseCase:
             )
         return cost_result.cost_usd_micros
 
+    async def _emit_budget_alerts(
+        self,
+        alerts: list[BudgetAlertEvent] | tuple[BudgetAlertEvent, ...],
+        *,
+        trace_id: str,
+    ) -> None:
+        for ev in alerts:
+            await self._alert_sink.emit(
+                AlertPayload(
+                    service="llm",
+                    severity=ev.severity,
+                    category=ev.category,
+                    message=(
+                        f"Budget policy {ev.policy_id} "
+                        f"({ev.scope_type}:{ev.scope_value}/{ev.period_type}) "
+                        f"triggered {ev.category}"
+                    ),
+                    context={
+                        "trace_id": trace_id,
+                        "policy_id": ev.policy_id,
+                        "scope_type": ev.scope_type,
+                        "scope_value": ev.scope_value,
+                        "period_type": ev.period_type,
+                        "period_key": ev.period_key,
+                        "spend_usd_micros": ev.spend_usd_micros,
+                        "call_count": ev.call_count,
+                    },
+                )
+            )
+
     async def _persist_and_log(
         self,
         *,
@@ -463,7 +859,9 @@ class GenerateUseCase:
         output_tokens: int,
         cost_usd_micros: int,
         started: float,
+        reconcile_budgets: bool,
     ) -> int:
+        now = self._now()
         latency_ms = max(0, int((self._monotonic() - started) * 1000))
         record = LlmUsageLogRecord(
             log_id=generate_id("llg_"),
@@ -485,11 +883,22 @@ class GenerateUseCase:
             output_tokens=output_tokens,
             estimated_cost_usd_micros=cost_usd_micros,
             latency_ms=latency_ms,
-            created_at=self._now(),
+            created_at=now,
         )
+        budget_alerts: list[BudgetAlertEvent] = []
         async with self._uow_factory() as uow:
             await uow.usage_logs.insert(record)
+            if reconcile_budgets:
+                budget_alerts = await uow.budgets.add_spend_and_collect_warnings(
+                    execution_mode=command.execution_mode,
+                    source_tag=command.source_tag,
+                    spend_usd_micros=cost_usd_micros,
+                    now=now,
+                )
             await uow.commit()
+
+        if budget_alerts:
+            await self._emit_budget_alerts(budget_alerts, trace_id=command.trace_id)
 
         get_logger("llm_service.generate").info(
             "llm_generate_completed",

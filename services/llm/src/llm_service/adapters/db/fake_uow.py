@@ -2,32 +2,49 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Any
 
 from shared.alerts import AlertPayload
 from shared.config_store import ConfigEntry, RuntimeConfigStore
+from shared.kv_store import InMemoryKeyValueStore
 
+from llm_service.adapters.db.circuit_breaker_store import KvCircuitBreakerStore
 from llm_service.adapters.providers.fake_provider import FakeProviderAdapter
+from llm_service.application.admin_config_use_case import AdminConfigUseCase
+from llm_service.application.cache_cleanup_use_case import CacheCleanupUseCase
 from llm_service.application.generate_use_case import GenerateUseCase
 from llm_service.application.manage_keys_use_case import ManageKeysUseCase
+from llm_service.application.metrics_use_case import MetricsUseCase
 from llm_service.bootstrap import LlmContainer
 from llm_service.domain.entities import (
+    BudgetCounter,
+    BudgetPeriodType,
+    BudgetPolicy,
+    ExecutionMode,
     LlmUsageLogRecord,
     ProviderKeyRecord,
     ProviderKeyStatus,
     ProviderName,
     TaskProfile,
+    TaskTypeMetrics,
+    UsageMetricsAggregate,
 )
 from llm_service.domain.rules import (
+    compute_ist_period_keys,
     default_pricing_config,
     default_service_config,
     default_task_profiles,
+    evaluate_budget_state,
+    policy_matches_request,
 )
 from llm_service.ports.providers import LlmProviderAdapter, ProviderRegistry
+from llm_service.ports.repositories import BudgetAlertEvent, BudgetReservationResult
 from llm_service.settings import LlmSettings
+from llm_service.worker.runner import CacheCleanupWorker
 
 DEFAULT_PRICING_CONFIG: dict[str, dict[str, int]] = default_pricing_config()
 DEFAULT_SERVICE_CONFIG: dict[str, Any] = default_service_config()
@@ -46,6 +63,10 @@ def make_evaluation_profile() -> TaskProfile:
 
 def make_paid_reading_profile() -> TaskProfile:
     return _DEFAULT_PROFILES_BY_TYPE["paid_reading"]
+
+
+def make_script_rewrite_profile() -> TaskProfile:
+    return _DEFAULT_PROFILES_BY_TYPE["script_rewrite"]
 
 
 class FakeCipher:
@@ -142,6 +163,8 @@ class FakeLlmDb:
     task_profiles: dict[str, TaskProfile] = field(default_factory=dict)
     provider_keys: dict[ProviderName, ProviderKeyRecord] = field(default_factory=dict)
     usage_logs: list[LlmUsageLogRecord] = field(default_factory=list)
+    budget_policies: dict[str, BudgetPolicy] = field(default_factory=dict)
+    budget_counters: dict[tuple[str, str], BudgetCounter] = field(default_factory=dict)
 
 
 class FakeTaskProfileRepo:
@@ -196,12 +219,225 @@ class FakeProviderKeyRepo:
         return updated
 
 
+def _percentile(sorted_vals: list[int], q: float) -> int:
+    if not sorted_vals:
+        return 0
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    pos = (len(sorted_vals) - 1) * q
+    low = math.floor(pos)
+    high = math.ceil(pos)
+    if low == high:
+        return sorted_vals[low]
+    return round(
+        sorted_vals[low] + (sorted_vals[high] - sorted_vals[low]) * (pos - low)
+    )
+
+
 class FakeUsageLogRepo:
     def __init__(self, db: FakeLlmDb) -> None:
         self._db = db
 
     async def insert(self, record: LlmUsageLogRecord) -> None:
         self._db.usage_logs.append(record)
+
+    async def aggregate_metrics(
+        self,
+        *,
+        window_hours: int,
+        now: datetime,
+    ) -> UsageMetricsAggregate:
+        cutoff = now - timedelta(hours=window_hours)
+        rows = [r for r in self._db.usage_logs if r.created_at >= cutoff]
+        total_calls = len(rows)
+        total_spend = sum(r.estimated_cost_usd_micros for r in rows)
+        cache_hits = sum(1 for r in rows if r.from_cache)
+        backup_calls = sum(1 for r in rows if r.used_backup)
+        latencies = sorted(r.latency_ms for r in rows)
+
+        by_task_counts: dict[str, list[int]] = {}
+        by_status: dict[str, int] = {}
+        for r in rows:
+            by_task_counts.setdefault(r.task_type, [0, 0])
+            by_task_counts[r.task_type][0] += 1
+            by_task_counts[r.task_type][1] += r.estimated_cost_usd_micros
+            by_status[r.status.value] = by_status.get(r.status.value, 0) + 1
+
+        by_task_type = {
+            t: TaskTypeMetrics(calls=vals[0], spend_usd_micros=vals[1])
+            for t, vals in by_task_counts.items()
+        }
+        return UsageMetricsAggregate(
+            window_hours=window_hours,
+            total_calls=total_calls,
+            total_spend_usd_micros=total_spend,
+            cache_hit_rate=(cache_hits / total_calls) if total_calls > 0 else 0.0,
+            backup_failover_rate=(
+                (backup_calls / total_calls) if total_calls > 0 else 0.0
+            ),
+            latency_p50_ms=_percentile(latencies, 0.5),
+            latency_p95_ms=_percentile(latencies, 0.95),
+            by_task_type=by_task_type,
+            by_status=by_status,
+        )
+
+
+class FakeBudgetRepo:
+    def __init__(self, db: FakeLlmDb) -> None:
+        self._db = db
+
+    async def list_policies(self) -> list[BudgetPolicy]:
+        return sorted(self._db.budget_policies.values(), key=lambda p: p.policy_id)
+
+    async def upsert_policy(self, policy: BudgetPolicy) -> BudgetPolicy:
+        for existing_id, existing in list(self._db.budget_policies.items()):
+            if (
+                existing.scope_type == policy.scope_type
+                and existing.scope_value == policy.scope_value
+                and existing.period_type == policy.period_type
+                and existing_id != policy.policy_id
+            ):
+                updated = replace(policy, policy_id=existing_id)
+                self._db.budget_policies[existing_id] = updated
+                return updated
+        self._db.budget_policies[policy.policy_id] = policy
+        return policy
+
+    def _matching_policies(
+        self,
+        *,
+        execution_mode: ExecutionMode,
+        source_tag: str,
+        now: datetime,
+    ) -> list[tuple[BudgetPolicy, str]]:
+        daily_key, monthly_key = compute_ist_period_keys(now)
+        matched: list[tuple[BudgetPolicy, str]] = []
+        for policy in sorted(
+            self._db.budget_policies.values(), key=lambda p: p.policy_id
+        ):
+            if policy_matches_request(
+                policy, execution_mode=execution_mode, source_tag=source_tag
+            ):
+                pkey = (
+                    daily_key
+                    if policy.period_type == BudgetPeriodType.DAILY
+                    else monthly_key
+                )
+                matched.append((policy, pkey))
+        return matched
+
+    async def check_and_reserve_call(
+        self,
+        *,
+        execution_mode: ExecutionMode,
+        source_tag: str,
+        now: datetime,
+    ) -> BudgetReservationResult:
+        matched = self._matching_policies(
+            execution_mode=execution_mode, source_tag=source_tag, now=now
+        )
+        blocked_policy_id: str | None = None
+        hard_stop_alerts: list[BudgetAlertEvent] = []
+
+        for policy, pkey in matched:
+            counter = self._db.budget_counters.get((policy.policy_id, pkey))
+            if counter is None:
+                counter = BudgetCounter(
+                    policy_id=policy.policy_id,
+                    period_key=pkey,
+                    updated_at=now,
+                )
+                self._db.budget_counters[(policy.policy_id, pkey)] = counter
+            ev = evaluate_budget_state(policy, counter)
+            if ev.hard_stop_exceeded:
+                if blocked_policy_id is None:
+                    blocked_policy_id = policy.policy_id
+                if counter.hard_stop_alerted_at is None:
+                    self._db.budget_counters[(policy.policy_id, pkey)] = replace(
+                        counter,
+                        hard_stop_alerted_at=now,
+                        updated_at=now,
+                    )
+                    hard_stop_alerts.append(
+                        BudgetAlertEvent.from_counter(
+                            category="llm_budget_exceeded",
+                            severity="critical",
+                            policy=policy,
+                            period_key=pkey,
+                            spend_usd_micros=counter.spend_usd_micros,
+                            call_count=counter.call_count,
+                        )
+                    )
+
+        if blocked_policy_id is not None:
+            return BudgetReservationResult(
+                allowed=False,
+                blocked_policy_id=blocked_policy_id,
+                hard_stop_alerts=tuple(hard_stop_alerts),
+            )
+
+        for policy, pkey in matched:
+            counter = self._db.budget_counters[(policy.policy_id, pkey)]
+            self._db.budget_counters[(policy.policy_id, pkey)] = replace(
+                counter,
+                call_count=counter.call_count + 1,
+                updated_at=now,
+            )
+        return BudgetReservationResult(allowed=True)
+
+    async def add_spend_and_collect_warnings(
+        self,
+        *,
+        execution_mode: ExecutionMode,
+        source_tag: str,
+        spend_usd_micros: int,
+        now: datetime,
+    ) -> list[BudgetAlertEvent]:
+        matched = self._matching_policies(
+            execution_mode=execution_mode, source_tag=source_tag, now=now
+        )
+        alerts: list[BudgetAlertEvent] = []
+        for policy, pkey in matched:
+            counter = self._db.budget_counters.get((policy.policy_id, pkey))
+            if counter is None:
+                counter = BudgetCounter(
+                    policy_id=policy.policy_id,
+                    period_key=pkey,
+                    updated_at=now,
+                )
+            if spend_usd_micros > 0:
+                counter = replace(
+                    counter,
+                    spend_usd_micros=counter.spend_usd_micros + spend_usd_micros,
+                    updated_at=now,
+                )
+            ev = evaluate_budget_state(policy, counter)
+            if ev.trigger_warn_1:
+                counter = replace(counter, warn_1_alerted_at=now, updated_at=now)
+                alerts.append(
+                    BudgetAlertEvent.from_counter(
+                        category="llm_budget_warning_75",
+                        severity="warning",
+                        policy=policy,
+                        period_key=pkey,
+                        spend_usd_micros=counter.spend_usd_micros,
+                        call_count=counter.call_count,
+                    )
+                )
+            if ev.trigger_warn_2:
+                counter = replace(counter, warn_2_alerted_at=now, updated_at=now)
+                alerts.append(
+                    BudgetAlertEvent.from_counter(
+                        category="llm_budget_warning_90",
+                        severity="critical",
+                        policy=policy,
+                        period_key=pkey,
+                        spend_usd_micros=counter.spend_usd_micros,
+                        call_count=counter.call_count,
+                    )
+                )
+            self._db.budget_counters[(policy.policy_id, pkey)] = counter
+        return alerts
 
 
 class FakeLlmUnitOfWork:
@@ -211,6 +447,7 @@ class FakeLlmUnitOfWork:
         self.task_profiles = FakeTaskProfileRepo(db)
         self.provider_keys = FakeProviderKeyRepo(db)
         self.usage_logs = FakeUsageLogRepo(db)
+        self.budgets = FakeBudgetRepo(db)
         self.committed = False
         self.rolled_back = False
 
@@ -243,10 +480,24 @@ class LlmTestHarness:
     cipher: FakeCipher
     config_store: RuntimeConfigStore
     alert_sink: RecordingAlertSink
+    kv_store: InMemoryKeyValueStore
     generate_use_case: GenerateUseCase
     manage_keys_use_case: ManageKeysUseCase
+    admin_config_use_case: AdminConfigUseCase
+    metrics_use_case: MetricsUseCase
     container: LlmContainer
     ready_flag: list[bool]
+    _clock_utc: list[datetime]
+    _clock_mono: list[float]
+
+    def advance_time(self, seconds: float) -> None:
+        """Advance both UTC wall clock and monotonic clock for deterministic tests."""
+        self._clock_utc[0] = self._clock_utc[0] + timedelta(seconds=seconds)
+        self._clock_mono[0] = self._clock_mono[0] + seconds
+
+    @property
+    def now_utc(self) -> datetime:
+        return self._clock_utc[0]
 
 
 def build_test_harness(
@@ -254,33 +505,43 @@ def build_test_harness(
     profiles: list[TaskProfile] | None = None,
     api_keys: dict[ProviderName, str] | None = None,
     now_utc: datetime | None = None,
+    budget_policies: list[BudgetPolicy] | None = None,
+    service_config_overrides: dict[str, Any] | None = None,
 ) -> LlmTestHarness:
-    now = now_utc or datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
+    clock_utc = [now_utc or datetime(2026, 12, 26, 10, 0, tzinfo=UTC)]
+    clock_mono = [1000.0]
     db = FakeLlmDb()
     for profile in profiles or [
         make_chat_profile(),
         make_evaluation_profile(),
         make_paid_reading_profile(),
+        make_script_rewrite_profile(),
     ]:
         db.task_profiles[profile.task_type] = profile
+    for policy in budget_policies or []:
+        db.budget_policies[policy.policy_id] = policy
 
     cipher = FakeCipher()
-    default_keys = api_keys or {
-        ProviderName.ANTHROPIC: "sk-ant-test-1111",
-        ProviderName.OPENAI: "sk-oai-test-2222",
-        ProviderName.GEMINI: "sk-gem-test-3333",
-        ProviderName.GROQ: "sk-grq-test-4444",
-        ProviderName.CEREBRAS: "sk-cbr-test-5555",
-    }
+    default_keys = (
+        {
+            ProviderName.ANTHROPIC: "sk-ant-test-1111",
+            ProviderName.OPENAI: "sk-oai-test-2222",
+            ProviderName.GEMINI: "sk-gem-test-3333",
+            ProviderName.GROQ: "sk-grq-test-4444",
+            ProviderName.CEREBRAS: "sk-cbr-test-5555",
+        }
+        if api_keys is None
+        else api_keys
+    )
     for provider, raw_key in default_keys.items():
         db.provider_keys[provider] = ProviderKeyRecord(
             provider_name=provider,
             encrypted_api_key=cipher.encrypt(raw_key),
             key_fingerprint=f"...{raw_key[-4:]}",
             status=ProviderKeyStatus.ACTIVE,
-            rotated_at=now,
+            rotated_at=clock_utc[0],
             updated_by="system_seed",
-            updated_at=now,
+            updated_at=clock_utc[0],
         )
 
     providers: dict[ProviderName, FakeProviderAdapter] = {
@@ -297,11 +558,16 @@ def build_test_harness(
         ),
     }
     registry = FakeProviderRegistry(dict(providers))
+    initial_config = dict(DEFAULT_SERVICE_CONFIG)
+    if service_config_overrides:
+        initial_config.update(service_config_overrides)
     config_store = RuntimeConfigStore(
-        FakeConfigRepository(),
+        FakeConfigRepository(initial=initial_config),
         defaults=DEFAULT_SERVICE_CONFIG,
     )
     alert_sink = RecordingAlertSink()
+    kv_store = InMemoryKeyValueStore(clock=lambda: clock_mono[0])
+    circuit_store = KvCircuitBreakerStore(kv_store)
 
     def uow_factory() -> FakeLlmUnitOfWork:
         return FakeLlmUnitOfWork(db)
@@ -312,13 +578,28 @@ def build_test_harness(
         cipher=cipher,
         config_store=config_store,
         alert_sink=alert_sink,
-        now_fn=lambda: now,
+        kv_store=kv_store,
+        circuit_store=circuit_store,
+        now_fn=lambda: clock_utc[0],
+        monotonic_fn=lambda: clock_mono[0],
     )
     manage_keys_uc = ManageKeysUseCase(
         uow_factory=uow_factory,
         cipher=cipher,
-        now_fn=lambda: now,
+        now_fn=lambda: clock_utc[0],
     )
+    admin_config_uc = AdminConfigUseCase(
+        uow_factory=uow_factory,
+        config_store=config_store,
+        now_fn=lambda: clock_utc[0],
+    )
+    metrics_uc = MetricsUseCase(
+        uow_factory=uow_factory,
+        circuit_store=circuit_store,
+        now_fn=lambda: clock_utc[0],
+    )
+    cache_cleanup_uc = CacheCleanupUseCase(kv_store)
+    cleanup_worker = CacheCleanupWorker(cache_cleanup_uc)
 
     ready_flag = [True]
 
@@ -326,7 +607,7 @@ def build_test_harness(
         return ready_flag[0]
 
     async def _close() -> None:
-        return None
+        await cleanup_worker.stop()
 
     container = LlmContainer(
         settings=LlmSettings(
@@ -337,9 +618,15 @@ def build_test_harness(
         ),
         generate_use_case=generate_uc,
         manage_keys_use_case=manage_keys_uc,
+        admin_config_use_case=admin_config_uc,
+        metrics_use_case=metrics_uc,
+        cache_cleanup_use_case=cache_cleanup_uc,
+        cleanup_worker=cleanup_worker,
         provider_registry=registry,
         cipher=cipher,
         config_store=config_store,
+        kv_store=kv_store,
+        circuit_store=circuit_store,
         alert_sink=alert_sink,
         check_ready=_check_ready,
         close=_close,
@@ -351,8 +638,13 @@ def build_test_harness(
         cipher=cipher,
         config_store=config_store,
         alert_sink=alert_sink,
+        kv_store=kv_store,
         generate_use_case=generate_uc,
         manage_keys_use_case=manage_keys_uc,
+        admin_config_use_case=admin_config_uc,
+        metrics_use_case=metrics_uc,
         container=container,
         ready_flag=ready_flag,
+        _clock_utc=clock_utc,
+        _clock_mono=clock_mono,
     )

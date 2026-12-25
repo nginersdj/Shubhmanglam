@@ -156,3 +156,71 @@ class LlmUsageLogRecord:
     estimated_cost_usd_micros: int
     latency_ms: int
     created_at: datetime
+
+
+class BudgetScopeType(StrEnum):
+    """Scope type for a daily or monthly LLM budget policy."""
+
+    GLOBAL = "global"
+    EXECUTION_MODE = "execution_mode"
+    SOURCE_TAG = "source_tag"
+
+
+class BudgetPeriodType(StrEnum):
+    """IST reset period for an LLM budget policy."""
+
+    DAILY = "daily"
+    MONTHLY = "monthly"
+
+
+@dataclass(frozen=True, slots=True)
+class BudgetPolicy:
+    """Configurable daily/monthly spend and call-count budget policy."""
+
+    policy_id: str
+    scope_type: BudgetScopeType
+    scope_value: str
+    period_type: BudgetPeriodType
+    max_spend_usd_micros: int | None
+    max_call_count: int | None
+    warn_threshold_1_pct: int = 75
+    warn_threshold_2_pct: int = 90
+    is_enabled: bool = True
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BudgetCounter:
+    """Atomic spend and call-count accumulator for a policy and IST period."""
+
+    policy_id: str
+    period_key: str
+    spend_usd_micros: int = 0
+    call_count: int = 0
+    warn_1_alerted_at: datetime | None = None
+    warn_2_alerted_at: datetime | None = None
+    hard_stop_alerted_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TaskTypeMetrics:
+    """PII-safe aggregate metrics for one task_type."""
+
+    calls: int
+    spend_usd_micros: int
+
+
+@dataclass(frozen=True, slots=True)
+class UsageMetricsAggregate:
+    """PII-safe windowed metrics aggregated from llm_usage_logs."""
+
+    window_hours: int
+    total_calls: int
+    total_spend_usd_micros: int
+    cache_hit_rate: float
+    backup_failover_rate: float
+    latency_p50_ms: int
+    latency_p95_ms: int
+    by_task_type: dict[str, TaskTypeMetrics]
+    by_status: dict[str, int]
