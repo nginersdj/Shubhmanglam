@@ -1,0 +1,23 @@
+[project]
+name = "eval-cli"
+version = "0.1.0"
+description = "Offline evaluation CLI for Shubhmanglam LLM Service"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "httpx>=0.28",
+    "pydantic>=2.14,<2.15",
+    "shared",
+]
+
+[project.scripts]
+eval-cli = "eval_cli.cli:entrypoint"
+
+[tool.uv.sources]
+shared = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/eval_cli"]

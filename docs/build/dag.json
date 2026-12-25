@@ -369,7 +369,8 @@
       "depends_on": ["1.3b"],
       "folders": [
         "tools/eval-cli/",
-        "pyproject.toml"
+        "pyproject.toml",
+        "uv.lock"
       ],
       "read": [
         "docs/tech/00-baseline.md",

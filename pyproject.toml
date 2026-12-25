@@ -7,6 +7,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "eval-cli",
     "import-linter>=2.1",
     "llm-service",
     "media-storage",
@@ -22,6 +23,7 @@ dev = [
 ]
 
 [tool.uv.sources]
+eval-cli = { workspace = true }
 llm-service = { workspace = true }
 media-storage = { workspace = true }
 shared = { workspace = true }
@@ -61,6 +63,7 @@ mypy_path = [
     "libs/shared/src",
     "services/media-storage/src",
     "services/llm/src",
+    "tools/eval-cli/src",
 ]
 exclude = [
     "^\\.agents/",

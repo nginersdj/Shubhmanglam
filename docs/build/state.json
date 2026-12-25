@@ -1,5 +1,5 @@
 {
-  "current_task": "1.3b",
+  "current_task": "1.4",
   "phases": {
     "P0": { "status": "verified" },
     "P1": { "status": "verified" },
@@ -23,8 +23,8 @@
     "1.2":  { "status": "done", "round": 3, "base_commit": "c228cc5e769b296ef7f42ac93bdb96960a5f1b39", "commit": "13b043d73bf70fb190d34757c888a35ec63c1d08" },
     "1.2-fix1": { "status": "done", "round": 2, "base_commit": "13b043d73bf70fb190d34757c888a35ec63c1d08", "commit": "b182a7003529da055b850d6ea09147d5a9b04544" },
     "1.3a": { "status": "done", "round": 3, "base_commit": "d753c6cc927d962721aa2374990d431966d38366", "commit": "2972abbd65b93051a2d8ebf060584fd9cb536525" },
-    "1.3b": { "status": "awaiting_commit", "round": 2, "base_commit": "2972abbd65b93051a2d8ebf060584fd9cb536525" },
-    "1.4":  { "status": "todo", "round": 0, "base_commit": null },
+    "1.3b": { "status": "done", "round": 2, "base_commit": "2972abbd65b93051a2d8ebf060584fd9cb536525", "commit": "ac1b26d95a787031ad2372df9fe2ecb90c556989" },
+    "1.4":  { "status": "awaiting_commit", "round": 2, "base_commit": "ac1b26d95a787031ad2372df9fe2ecb90c556989" },
     "1.5a": { "status": "todo", "round": 0, "base_commit": null },
     "1.5b": { "status": "todo", "round": 0, "base_commit": null },
     "1.6a": { "status": "todo", "round": 0, "base_commit": null },
