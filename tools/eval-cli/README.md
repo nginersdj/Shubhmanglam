@@ -13,7 +13,7 @@ This package owns no HTTP server, endpoints, database tables, or Alembic migrati
 | --- | --- | --- |
 | `INTERNAL_API_KEY` | *(required)* | Shared internal API key sent via `X-Internal-Api-Key`. Never printed or logged. Overridden by `--api-key`. |
 | `LLM_BASE_URL` | `http://llm:8003` | Base URL for `services/llm` (container-internal default). Use `http://localhost:8003` from the host. Overridden by `--llm-url`. |
-| `LLM_TEST_DATABASE_URL` | *(unset)* | Optional async Postgres DSN override for `tests/integration` (otherwise built from `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` defaulting to `localhost:5433` / `db_llm`). |
+| `LLM_TEST_DATABASE_URL` | *(unset)* | Optional async Postgres DSN override for `tests/integration`. When unset, `tests/integration/conftest.py` creates and drops an isolated `db_llm_test_<pid>_<hex>` database using `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, and `POSTGRES_PORT` (default `localhost:5433`) so live `db_llm` is never truncated. Refuses `db_llm` unless `ALLOW_LIVE_DB_LLM_TESTS=1`. |
 
 ## CLI Flags
 
@@ -84,7 +84,7 @@ uv run pytest tools/eval-cli/tests/unit tools/eval-cli/tests/contract
 # Coverage check (>=80% on eval_cli)
 uv run pytest tools/eval-cli/tests/unit tools/eval-cli/tests/contract --cov=eval_cli --cov-fail-under=80
 
-# Integration tests (requires Postgres 18 with db_llm reachable on POSTGRES_PORT, default 5433, or LLM_TEST_DATABASE_URL)
+# Integration tests (requires Postgres 18 on POSTGRES_PORT, default 5433, with CREATE/DROP DATABASE privilege; uses isolated temp DB via conftest.py)
 uv run pytest tools/eval-cli/tests/integration
 
 # Lint, format, and strict typing

@@ -130,11 +130,12 @@ class OpenAICompatibleAdapter:
         cached_tokens = 0
         output_tokens = 0
         if isinstance(usage, dict):
-            input_tokens = int(usage.get("prompt_tokens") or 0)
+            total_prompt_tokens = int(usage.get("prompt_tokens") or 0)
             output_tokens = int(usage.get("completion_tokens") or 0)
             details = usage.get("prompt_tokens_details")
             if isinstance(details, dict):
                 cached_tokens = int(details.get("cached_tokens") or 0)
+            input_tokens = max(0, total_prompt_tokens - cached_tokens)
 
         return ProviderCallResponse(
             text=text,

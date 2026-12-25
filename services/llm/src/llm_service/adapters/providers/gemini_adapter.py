@@ -137,8 +137,9 @@ class GeminiAdapter:
         cached_input_tokens = 0
         output_tokens = 0
         if isinstance(usage, dict):
-            input_tokens = int(usage.get("promptTokenCount") or 0)
+            total_prompt_tokens = int(usage.get("promptTokenCount") or 0)
             cached_input_tokens = int(usage.get("cachedContentTokenCount") or 0)
+            input_tokens = max(0, total_prompt_tokens - cached_input_tokens)
             output_tokens = int(usage.get("candidatesTokenCount") or 0)
 
         return ProviderCallResponse(

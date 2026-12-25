@@ -388,6 +388,31 @@
       ]
     },
     {
+      "id": "1.4-fix1",
+      "phase": "P2",
+      "title": "llm Test-DB Isolation, Cached-Token Cost Math, Contract Alignment & Validation Hygiene",
+      "depends_on": ["1.4"],
+      "folders": [
+        "services/llm/",
+        "tools/eval-cli/",
+        "docs/tech/contracts/api/llm.yaml",
+        "docs/tech/services/llm.md"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/llm.md",
+        "docs/tech/contracts/api/llm.yaml",
+        "docs/build/phases/P2/card.md",
+        "docs/build/phases/P2/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "llm#fix1"
+      ]
+    },
+    {
       "id": "1.5a",
       "phase": "P3",
       "title": "orders-payments Schema, Wallet, Ledger, FIFO Grants, Catalog, Discounts & Direct Spend",

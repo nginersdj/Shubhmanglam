@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ class GenerateValidationInput:
     inputs: tuple[ChatMessage, ...]
     expected_output_format: ExpectedOutputFormat
     output_schema: dict[str, Any] | None
+    source_tag: str = "whatsapp"
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +88,8 @@ def validate_generate_request(
         raise InvalidInputError("Unknown task_type")
     if not payload.instructions or not payload.instructions.strip():
         raise InvalidInputError("instructions must not be empty")
+    if not payload.source_tag or not payload.source_tag.strip():
+        raise InvalidInputError("source_tag must not be empty")
     if not payload.inputs:
         raise InvalidInputError("inputs must not be empty")
     for message in payload.inputs:
@@ -734,6 +738,211 @@ def validate_chain(raw_chain: Any, *, field_name: str) -> tuple[ChainTarget, ...
     return tuple(targets)
 
 
+def parse_strict_int(
+    value: Any,
+    *,
+    field_name: str,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    """Strictly validate an integer value and optional [minimum, maximum] bounds."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidInputError(f"{field_name} must be an integer")
+    if minimum is not None and value < minimum:
+        raise InvalidInputError(f"{field_name} must be >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise InvalidInputError(f"{field_name} must be <= {maximum}")
+    return value
+
+
+def parse_strict_float(
+    value: Any,
+    *,
+    field_name: str,
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> float:
+    """Strictly validate a finite float value and optional [minimum, maximum] bounds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InvalidInputError(f"{field_name} must be a number")
+    result = float(value)
+    if not math.isfinite(result):
+        raise InvalidInputError(f"{field_name} must be a finite number")
+    if minimum is not None and result < minimum:
+        raise InvalidInputError(f"{field_name} must be >= {minimum}")
+    if maximum is not None and result > maximum:
+        raise InvalidInputError(f"{field_name} must be <= {maximum}")
+    return result
+
+
+def validate_budget_thresholds(
+    warn_threshold_1_pct: int,
+    warn_threshold_2_pct: int,
+) -> None:
+    """Enforce 1 <= warn_1 < warn_2 <= 99 for budget warning thresholds."""
+    if warn_threshold_1_pct >= warn_threshold_2_pct:
+        raise InvalidInputError(
+            "warn_threshold_1_pct must be strictly less than warn_threshold_2_pct"
+        )
+
+
+def resolve_task_profile(
+    existing: TaskProfile | None,
+    patch: Mapping[str, Any],
+) -> TaskProfile:
+    """Validate and merge a task_profile patch against an existing profile."""
+    task_type = patch.get("task_type")
+    if not isinstance(task_type, str) or not task_type.strip():
+        raise InvalidInputError("task_profile entry must include non-empty task_type")
+    task_type = task_type.strip()
+
+    live_chain = (
+        validate_chain(patch["live_chain"], field_name="live_chain")
+        if "live_chain" in patch
+        else (existing.live_chain if existing is not None else None)
+    )
+    offline_chain = (
+        validate_chain(patch["offline_chain"], field_name="offline_chain")
+        if "offline_chain" in patch
+        else (existing.offline_chain if existing is not None else None)
+    )
+    if live_chain is None or offline_chain is None:
+        raise InvalidInputError(
+            f"New task_type '{task_type}' must define both live_chain and offline_chain"
+        )
+
+    thinking_raw = patch.get(
+        "thinking_effort",
+        existing.thinking_effort.value if existing is not None else "off",
+    )
+    try:
+        thinking = ThinkingEffort(str(thinking_raw))
+    except ValueError as exc:
+        raise InvalidInputError(f"Invalid thinking_effort: {thinking_raw}") from exc
+
+    return TaskProfile(
+        task_type=task_type,
+        is_enabled=bool(
+            patch.get(
+                "is_enabled",
+                existing.is_enabled if existing is not None else True,
+            )
+        ),
+        live_chain=live_chain,
+        offline_chain=offline_chain,
+        default_timeout_sec=parse_strict_int(
+            patch.get(
+                "default_timeout_sec",
+                existing.default_timeout_sec if existing is not None else 20,
+            ),
+            field_name="default_timeout_sec",
+            minimum=1,
+        ),
+        max_timeout_sec=parse_strict_int(
+            patch.get(
+                "max_timeout_sec",
+                existing.max_timeout_sec if existing is not None else 35,
+            ),
+            field_name="max_timeout_sec",
+            minimum=1,
+        ),
+        request_ceiling_sec=parse_strict_int(
+            patch.get(
+                "request_ceiling_sec",
+                existing.request_ceiling_sec if existing is not None else 45,
+            ),
+            field_name="request_ceiling_sec",
+            minimum=5,
+        ),
+        default_max_output_tokens=parse_strict_int(
+            patch.get(
+                "default_max_output_tokens",
+                existing.default_max_output_tokens if existing is not None else 600,
+            ),
+            field_name="default_max_output_tokens",
+            minimum=1,
+        ),
+        max_input_chars=parse_strict_int(
+            patch.get(
+                "max_input_chars",
+                existing.max_input_chars if existing is not None else 40000,
+            ),
+            field_name="max_input_chars",
+            minimum=1,
+        ),
+        default_variability=parse_strict_float(
+            patch.get(
+                "default_variability",
+                existing.default_variability if existing is not None else 0.5,
+            ),
+            field_name="default_variability",
+            minimum=0.0,
+            maximum=1.0,
+        ),
+        thinking_effort=thinking,
+        cache_enabled=bool(
+            patch.get(
+                "cache_enabled",
+                existing.cache_enabled if existing is not None else False,
+            )
+        ),
+        cache_ttl_sec=parse_strict_int(
+            patch.get(
+                "cache_ttl_sec",
+                existing.cache_ttl_sec if existing is not None else 86400,
+            ),
+            field_name="cache_ttl_sec",
+            minimum=1,
+        ),
+    )
+
+
+def resolve_budget_policy_fields(
+    item: Mapping[str, Any],
+    *,
+    existing: BudgetPolicy | None = None,
+) -> tuple[int | None, int | None, int, int]:
+    """Validate and resolve numeric budget policy fields."""
+    max_spend_raw = item.get(
+        "max_spend_usd_micros",
+        existing.max_spend_usd_micros if existing is not None else None,
+    )
+    max_calls_raw = item.get(
+        "max_call_count",
+        existing.max_call_count if existing is not None else None,
+    )
+    max_spend = (
+        parse_strict_int(max_spend_raw, field_name="max_spend_usd_micros", minimum=0)
+        if max_spend_raw is not None
+        else None
+    )
+    max_calls = (
+        parse_strict_int(max_calls_raw, field_name="max_call_count", minimum=0)
+        if max_calls_raw is not None
+        else None
+    )
+    warn_1 = parse_strict_int(
+        item.get(
+            "warn_threshold_1_pct",
+            existing.warn_threshold_1_pct if existing is not None else 75,
+        ),
+        field_name="warn_threshold_1_pct",
+        minimum=1,
+        maximum=99,
+    )
+    warn_2 = parse_strict_int(
+        item.get(
+            "warn_threshold_2_pct",
+            existing.warn_threshold_2_pct if existing is not None else 90,
+        ),
+        field_name="warn_threshold_2_pct",
+        minimum=1,
+        maximum=99,
+    )
+    validate_budget_thresholds(warn_1, warn_2)
+    return max_spend, max_calls, warn_1, warn_2
+
+
 def validate_admin_config_patch_values(
     *,
     disabled_providers: Sequence[str] | None = None,
@@ -747,14 +956,19 @@ def validate_admin_config_patch_values(
         for provider in disabled_providers:
             validate_provider_name(provider)
 
-    if (
-        circuit_breaker_failure_threshold is not None
-        and circuit_breaker_failure_threshold < 1
-    ):
-        raise InvalidInputError("circuit_breaker_failure_threshold must be >= 1")
+    if circuit_breaker_failure_threshold is not None:
+        parse_strict_int(
+            circuit_breaker_failure_threshold,
+            field_name="circuit_breaker_failure_threshold",
+            minimum=1,
+        )
 
-    if circuit_breaker_cooldown_sec is not None and circuit_breaker_cooldown_sec < 5:
-        raise InvalidInputError("circuit_breaker_cooldown_sec must be >= 5")
+    if circuit_breaker_cooldown_sec is not None:
+        parse_strict_int(
+            circuit_breaker_cooldown_sec,
+            field_name="circuit_breaker_cooldown_sec",
+            minimum=5,
+        )
 
     if budget_policies is not None:
         for item in budget_policies:
@@ -776,11 +990,37 @@ def validate_admin_config_patch_values(
             if not isinstance(scope_val, str) or not scope_val.strip():
                 raise InvalidInputError("budget policy scope_value is required")
             max_spend = item.get("max_spend_usd_micros")
-            if max_spend is not None and int(max_spend) < 0:
-                raise InvalidInputError("max_spend_usd_micros must be >= 0")
+            if max_spend is not None:
+                parse_strict_int(
+                    max_spend, field_name="max_spend_usd_micros", minimum=0
+                )
             max_calls = item.get("max_call_count")
-            if max_calls is not None and int(max_calls) < 0:
-                raise InvalidInputError("max_call_count must be >= 0")
+            if max_calls is not None:
+                parse_strict_int(max_calls, field_name="max_call_count", minimum=0)
+            warn_1_raw = item.get("warn_threshold_1_pct")
+            warn_2_raw = item.get("warn_threshold_2_pct")
+            warn_1 = (
+                parse_strict_int(
+                    warn_1_raw,
+                    field_name="warn_threshold_1_pct",
+                    minimum=1,
+                    maximum=99,
+                )
+                if warn_1_raw is not None
+                else None
+            )
+            warn_2 = (
+                parse_strict_int(
+                    warn_2_raw,
+                    field_name="warn_threshold_2_pct",
+                    minimum=1,
+                    maximum=99,
+                )
+                if warn_2_raw is not None
+                else None
+            )
+            if warn_1 is not None and warn_2 is not None:
+                validate_budget_thresholds(warn_1, warn_2)
 
     if model_pricing is not None:
         for model_key, entry in model_pricing.items():
@@ -792,8 +1032,6 @@ def validate_admin_config_patch_values(
             validate_provider_name(provider_prefix)
             for field_name in ("input_micros", "cached_input_micros", "output_micros"):
                 val = entry.get(field_name, 0)
-                if not isinstance(val, int) or val < 0:
-                    raise InvalidInputError(
-                        f"Pricing {field_name} for {model_key} "
-                        "must be a non-negative int"
-                    )
+                parse_strict_int(
+                    val, field_name=f"Pricing {field_name} for {model_key}", minimum=0
+                )

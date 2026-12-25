@@ -40,7 +40,7 @@ class GenerateRequest(BaseModel):
     max_output_length: int | None = Field(default=None, ge=1)
     custom_time_limit_sec: int | None = Field(default=None, ge=1)
     allow_response_caching: bool = False
-    source_tag: str = "whatsapp"
+    source_tag: str = Field(default="whatsapp", min_length=1)
 
 
 class GenerateData(BaseModel):

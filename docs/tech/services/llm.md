@@ -314,7 +314,7 @@ All endpoints wrap responses in the uniform `ApiResponse` envelope (`schema_vers
   - `max_output_length` (optional int `> 0`, defaults to task profile)
   - `custom_time_limit_sec` (optional int `> 0`, clamps `task_profile.request_ceiling_sec` to `[5, task_profile.request_ceiling_sec]`)
   - `allow_response_caching` (optional bool, default `false`)
-  - `source_tag` (optional string, default `whatsapp`)
+  - `source_tag` (optional string, non-empty/non-blank, default `whatsapp`)
 - **Validation:** Rejects empty `instructions`, empty `inputs`, empty message content, missing `output_schema` for `structured_json`, unknown `task_type`, or total character count `> task_profile.max_input_chars` with `Invalid Input / Limit Exceeded`.
 - **Response (`GenerateEnvelope`):**
   - `data` (non-null on `Success`): `result_text` (or `null`), `result_json` (JSON `object` or `array`, or `null`), `from_cache`, `input_tokens`, `output_tokens`, `estimated_cost_usd_micros` (summed across all billable attempts), `latency_ms`. Never includes provider name, model ID, or API key (`REQ-LLM-003`).
@@ -341,9 +341,9 @@ All endpoints wrap responses in the uniform `ApiResponse` envelope (`schema_vers
 - **Behavior:** Encrypts `api_key` with Fernet, upserts `llm_provider_keys`, returns `{ provider_name, key_fingerprint, status, rotated_at }` (never echoes plaintext key). If `status == "disabled"` and `api_key` is `null` for a provider that does not yet exist in `llm_provider_keys`, returns HTTP `404` (`Not Found`).
 
 ### 5.4 `GET /v1/admin/metrics`
-- **Auth:** `X-Admin-Api-Key` (`D-007`).
+- **Auth:** `X-Admin-Api-Key` + `X-Operator-Id` (`D-007`, `D-038`).
 - **Query Params:** Optional `window_hours` (default `24`, max `720`).
-- **Response:** PII-safe aggregates from `llm_usage_logs`, `llm_budget_counters`, and `KeyValueStore` circuit states: calls & spend by `task_type`, `execution_mode`, `source_tag`, and `provider_used`; cache hit rate; backup failover rate; p50/p95 `latency_ms`; error counts by `LlmStatus`; live circuit breaker state per provider.
+- **Response:** PII-safe aggregates from `llm_usage_logs` and `KeyValueStore` circuit states matching `llm.yaml`: `window_hours`, `total_calls`, `total_spend_usd_micros`, `cache_hit_rate`, `backup_failover_rate`, `latency_p50_ms`, `latency_p95_ms`, `by_task_type`, `by_status`, and `circuit_breakers` (live circuit breaker state per provider). Additional breakdowns (`by_execution_mode`, `by_source_tag`, `by_provider_used`) are deferred post-v1 per `D-038`.
 
 ### 5.5 `GET /healthz` & `GET /readyz`
 - **Auth:** None (`D-010`).

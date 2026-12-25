@@ -64,7 +64,7 @@ paths:
       summary: Get LLM config, task profiles, budgets, kill switches, key metadata
       security: [{ AdminApiKey: [] }]
       parameters:
-        - $ref: "#/components/parameters/OperatorIdHeader"
+        - $ref: "#/components/parameters/OperatorIdHeaderRequired"
         - $ref: "#/components/parameters/TraceIdHeader"
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AdminConfigEnvelope" } } } }
@@ -111,7 +111,7 @@ paths:
       summary: PII-safe usage, spend, cache hit rate, provider health
       security: [{ AdminApiKey: [] }]
       parameters:
-        - $ref: "#/components/parameters/OperatorIdHeader"
+        - $ref: "#/components/parameters/OperatorIdHeaderRequired"
         - $ref: "#/components/parameters/TraceIdHeader"
         - name: window_hours
           in: query
@@ -140,11 +140,6 @@ components:
       in: header
       required: true
       schema: { type: string, minLength: 1 }
-    OperatorIdHeader:
-      name: X-Operator-Id
-      in: header
-      required: false
-      schema: { type: string }
     OperatorIdHeaderRequired:
       name: X-Operator-Id
       in: header

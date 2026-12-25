@@ -167,6 +167,7 @@ class GenerateUseCase:
                     inputs=command.inputs,
                     expected_output_format=command.expected_output_format,
                     output_schema=command.output_schema,
+                    source_tag=command.source_tag,
                 ),
                 profile,
             )
@@ -676,6 +677,12 @@ class GenerateUseCase:
                 active_request = replace(active_request, max_output_tokens=bumped_max)
                 response = await call_once(active_request)
 
+            if not response.text or not response.text.strip():
+                return _ProviderOutcome(
+                    succeeded=False,
+                    failure_reason="empty_response",
+                )
+
             if command.expected_output_format == ExpectedOutputFormat.STRUCTURED_JSON:
                 assert command.output_schema is not None
                 result_json = await self._validate_or_retry_structured_json(
@@ -696,11 +703,6 @@ class GenerateUseCase:
                     result_json=result_json,
                 )
 
-            if not response.text or not response.text.strip():
-                return _ProviderOutcome(
-                    succeeded=False,
-                    failure_reason="empty_response",
-                )
             return _ProviderOutcome(
                 succeeded=True,
                 result_text=response.text,

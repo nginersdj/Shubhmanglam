@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -20,13 +19,12 @@ from llm_service.domain.entities import (
     BudgetPolicy,
     BudgetScopeType,
     TaskProfile,
-    ThinkingEffort,
 )
-from llm_service.domain.errors import InvalidInputError
 from llm_service.domain.rules import (
+    resolve_budget_policy_fields,
+    resolve_task_profile,
     serialize_chain,
     validate_admin_config_patch_values,
-    validate_chain,
 )
 from llm_service.ports.repositories import LlmUnitOfWork
 
@@ -61,83 +59,6 @@ def _policy_to_dict(policy: BudgetPolicy) -> dict[str, Any]:
         "warn_threshold_2_pct": policy.warn_threshold_2_pct,
         "is_enabled": policy.is_enabled,
     }
-
-
-def _merge_task_profile(
-    existing: TaskProfile | None,
-    patch: dict[str, Any],
-) -> TaskProfile:
-    task_type = patch.get("task_type")
-    if not isinstance(task_type, str) or not task_type.strip():
-        raise InvalidInputError("task_profile entry must include non-empty task_type")
-    task_type = task_type.strip()
-
-    live_chain = (
-        validate_chain(patch["live_chain"], field_name="live_chain")
-        if "live_chain" in patch
-        else (existing.live_chain if existing is not None else None)
-    )
-    offline_chain = (
-        validate_chain(patch["offline_chain"], field_name="offline_chain")
-        if "offline_chain" in patch
-        else (existing.offline_chain if existing is not None else None)
-    )
-    if live_chain is None or offline_chain is None:
-        raise InvalidInputError(
-            f"New task_type '{task_type}' must define both live_chain and offline_chain"
-        )
-
-    thinking_raw = patch.get(
-        "thinking_effort",
-        existing.thinking_effort.value if existing is not None else "off",
-    )
-    try:
-        thinking = ThinkingEffort(str(thinking_raw))
-    except ValueError as exc:
-        raise InvalidInputError(f"Invalid thinking_effort: {thinking_raw}") from exc
-
-    if existing is not None:
-        return replace(
-            existing,
-            is_enabled=bool(patch.get("is_enabled", existing.is_enabled)),
-            live_chain=live_chain,
-            offline_chain=offline_chain,
-            default_timeout_sec=int(
-                patch.get("default_timeout_sec", existing.default_timeout_sec)
-            ),
-            max_timeout_sec=int(patch.get("max_timeout_sec", existing.max_timeout_sec)),
-            request_ceiling_sec=int(
-                patch.get("request_ceiling_sec", existing.request_ceiling_sec)
-            ),
-            default_max_output_tokens=int(
-                patch.get(
-                    "default_max_output_tokens", existing.default_max_output_tokens
-                )
-            ),
-            max_input_chars=int(patch.get("max_input_chars", existing.max_input_chars)),
-            default_variability=float(
-                patch.get("default_variability", existing.default_variability)
-            ),
-            thinking_effort=thinking,
-            cache_enabled=bool(patch.get("cache_enabled", existing.cache_enabled)),
-            cache_ttl_sec=int(patch.get("cache_ttl_sec", existing.cache_ttl_sec)),
-        )
-
-    return TaskProfile(
-        task_type=task_type,
-        is_enabled=bool(patch.get("is_enabled", True)),
-        live_chain=live_chain,
-        offline_chain=offline_chain,
-        default_timeout_sec=int(patch.get("default_timeout_sec", 20)),
-        max_timeout_sec=int(patch.get("max_timeout_sec", 35)),
-        request_ceiling_sec=int(patch.get("request_ceiling_sec", 45)),
-        default_max_output_tokens=int(patch.get("default_max_output_tokens", 600)),
-        max_input_chars=int(patch.get("max_input_chars", 40000)),
-        default_variability=float(patch.get("default_variability", 0.5)),
-        thinking_effort=thinking,
-        cache_enabled=bool(patch.get("cache_enabled", False)),
-        cache_ttl_sec=int(patch.get("cache_ttl_sec", 86400)),
-    )
 
 
 class AdminConfigUseCase:
@@ -211,7 +132,7 @@ class AdminConfigUseCase:
                         if isinstance(task_type_raw, str)
                         else None
                     )
-                    profiles_to_save.append(_merge_task_profile(existing, patch))
+                    profiles_to_save.append(resolve_task_profile(existing, patch))
 
             policies_to_save: list[BudgetPolicy] = []
             if command.budget_policies is not None:
@@ -231,17 +152,8 @@ class AdminConfigUseCase:
                             else generate_id("pol_")
                         )
                     )
-                    max_spend_raw = item.get(
-                        "max_spend_usd_micros",
-                        existing_pol.max_spend_usd_micros
-                        if existing_pol is not None
-                        else None,
-                    )
-                    max_calls_raw = item.get(
-                        "max_call_count",
-                        existing_pol.max_call_count
-                        if existing_pol is not None
-                        else None,
+                    max_spend, max_calls, warn_1, warn_2 = resolve_budget_policy_fields(
+                        item, existing=existing_pol
                     )
                     policies_to_save.append(
                         BudgetPolicy(
@@ -249,32 +161,10 @@ class AdminConfigUseCase:
                             scope_type=scope_type,
                             scope_value=scope_value,
                             period_type=period_type,
-                            max_spend_usd_micros=(
-                                int(max_spend_raw)
-                                if max_spend_raw is not None
-                                else None
-                            ),
-                            max_call_count=(
-                                int(max_calls_raw)
-                                if max_calls_raw is not None
-                                else None
-                            ),
-                            warn_threshold_1_pct=int(
-                                item.get(
-                                    "warn_threshold_1_pct",
-                                    existing_pol.warn_threshold_1_pct
-                                    if existing_pol is not None
-                                    else 75,
-                                )
-                            ),
-                            warn_threshold_2_pct=int(
-                                item.get(
-                                    "warn_threshold_2_pct",
-                                    existing_pol.warn_threshold_2_pct
-                                    if existing_pol is not None
-                                    else 90,
-                                )
-                            ),
+                            max_spend_usd_micros=max_spend,
+                            max_call_count=max_calls,
+                            warn_threshold_1_pct=warn_1,
+                            warn_threshold_2_pct=warn_2,
                             is_enabled=bool(
                                 item.get(
                                     "is_enabled",
