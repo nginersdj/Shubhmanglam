@@ -29,7 +29,7 @@ async def run_scheduled_cleanup_task(
     except Exception as exc:
         _logger.error(
             "worker_cleanup_tick_error",
-            error=f"{type(exc).__name__}: {str(exc)[:500]}",
+            error_type=type(exc).__name__,
         )
         return None
 
@@ -46,6 +46,6 @@ async def run_temp_link_hygiene_task(
     except Exception as exc:
         _logger.error(
             "worker_temp_link_hygiene_error",
-            error=f"{type(exc).__name__}: {str(exc)[:500]}",
+            error_type=type(exc).__name__,
         )
         return 0

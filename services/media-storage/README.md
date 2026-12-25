@@ -2,18 +2,19 @@
 
 Sole durable binary storage microservice (`:8007`, `db_media`) for Shubhmanglam v1. Other internal services store and reference files strictly via opaque `Media ID`s (`med_<uuidv7>`), with zero user PII persisted or logged and binary persistence abstracted behind `StorageAdapter`.
 
-## Scope (Phase P1 — Tasks 1.1a, 1.1b & 1.2)
+## Scope (Phase P1 — Tasks 1.1a, 1.1b, 1.2 & 1.2-fix1)
 - Alembic schema (`db_media`): `media_records`, `temp_access_links`, `idempotency_records`, `cleanup_runs`, `service_config`.
 - `LocalVolumeStorageAdapter`: atomic temp-file + `fsync` + `os.replace` writes under `MEDIA_STORAGE_ROOT` (offloaded via `asyncio.to_thread`), path-traversal guard, idempotent delete, disk usage health.
 - `HttpxSourceFetcher`: 30s total fetch timeout budget (including streaming body reads), transient `502`/`503`/`504` and network-error retries, zero `4xx` retries, SSRF HTTPS/private-IP guard, redirect cap (`max_redirects=3`), and cross-origin `Authorization` stripping.
 - Internal REST API (uniform `ApiResponse` envelope with `schema_version`, `status`, `data`, `error`, `trace_id`), including single active sliding internal temporary links (5m base / +3m extension, never shortening) and authenticated internal byte streaming.
 - Admin runtime config (`GET/PATCH /v1/admin/config`) backed by `service_config` with immediate 30s cache invalidation, and storage/health metrics (`GET /v1/admin/metrics`) including process-local rolling 24h `storage_error_count_24h`.
 - Background daily TTL cleanup worker (`02:00 IST` with same-day catch-up, `SELECT ... FOR UPDATE SKIP LOCKED`, 15m lease extension per 100-item batch, up to 3 retry attempts, stale `temp_access_links` >24h and `idempotency_records` >7d pruning, plus 15-minute expired-link hygiene sweep) wired into FastAPI lifespan (`worker/runner.py`, `worker/tasks.py`).
+- Request observability & hygiene (`1.2-fix1`, `D-035`): `X-Turn-Id` binding and `request_completed` structured JSON logs (`service`, `trace_id`, `turn_id`, `caller_service`, `status`, `latency_ms`) across all internal `/v1/media*` and `/v1/internal/download/{token}` routes; whitespace trimming and `422` rejection for blank `X-Idempotency-Key`; sanitized worker error logs (`error_type` only); direct `generate_id("cln_")` prefix in `libs/shared`; and `pytest-cov` `>=80%` coverage gate on `media_storage.domain` and `media_storage.application`.
 - Container packaging (`services/media-storage/Dockerfile`) and `docker-compose.yml` service wiring on `127.0.0.1:${MEDIA_STORAGE_PORT:-8007}:8007` with `/data/media` volume mount and `/readyz` healthcheck.
 
 ## Endpoints
 
-Internal `/v1/...` routes require `X-Internal-Api-Key` (`401` on missing/invalid key) and `X-Caller-Service` (`403` on missing caller). Mutation routes (`POST /v1/media`, `DELETE /v1/media/{media_id}`, `POST /v1/media/batch-delete`) additionally require `X-Idempotency-Key` (`422` if missing, `409` if reused with different non-file parameters). `X-Trace-Id` is optional and echoed on JSON envelopes.
+Internal `/v1/...` routes require `X-Internal-Api-Key` (`401` on missing/invalid key) and `X-Caller-Service` (`403` on missing caller). Mutation routes (`POST /v1/media`, `DELETE /v1/media/{media_id}`, `POST /v1/media/batch-delete`) additionally require `X-Idempotency-Key` (trimmed; `422 Invalid File / Limit Exceeded` if missing or blank/whitespace-only, `409` if reused with different non-file parameters). `X-Trace-Id` is optional and echoed on JSON envelopes; `X-Turn-Id` is optional and bound alongside `trace_id` and `caller_service` in structured `request_completed` JSON logs (with `status` and `latency_ms`) on all internal `/v1/media*` and `/v1/internal/download/{token}` routes.
 
 Admin `/v1/admin/...` routes require separate `X-Admin-Api-Key` (`401` on missing/invalid key) and `X-Operator-Id` (`403` on missing operator).
 
@@ -99,9 +100,15 @@ docker compose logs --tail=50 media-storage
 Run from the monorepo root:
 
 ```bash
-# DB-free unit, contract, and import-linter tests
+# DB-free unit, contract, import-linter, and coverage-gate tests
 uv run pytest services/media-storage/tests/unit services/media-storage/tests/contract -v
-uv run pytest services/media-storage/tests/integration/test_import_linter_contract.py -v
+uv run pytest services/media-storage/tests/integration/test_import_linter_contract.py services/media-storage/tests/integration/test_fix1_coverage_gate.py -v
+
+# Direct coverage check (>=80% on domain/ and application/)
+uv run pytest --cov=media_storage.domain --cov=media_storage.application --cov-fail-under=80 services/media-storage/tests/unit services/media-storage/tests/contract
+
+# Shared ID prefix unit tests (incl. cln_)
+uv run pytest libs/shared/tests/unit/test_ids.py -v
 
 # Full media-storage suite (requires Postgres 18 on POSTGRES_PORT, default 5433)
 uv run pytest services/media-storage/tests -v

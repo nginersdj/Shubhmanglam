@@ -11,6 +11,7 @@ EXPECTED_PREFIXES = (
     "usr_",
     "knd_",
     "med_",
+    "cln_",
     "hld_",
     "ord_",
     "srv_",
@@ -22,8 +23,8 @@ EXPECTED_PREFIXES = (
 )
 
 
-def test_shared_1_all_11_prefixes_produce_valid_uuidv7() -> None:
-    """shared#1: All 11 baseline prefixes generate valid RFC 9562 UUIDv7 strings."""
+def test_shared_1_all_12_prefixes_produce_valid_uuidv7() -> None:
+    """shared#1 & 1.2-fix1#1: All 12 prefixes (incl. cln_) generate valid UUIDv7."""
     assert set(EXPECTED_PREFIXES) == ALLOWED_PREFIXES
 
     for prefix in EXPECTED_PREFIXES:

@@ -120,7 +120,7 @@ class CleanupExpiredUseCase:
         slot = compute_cleanup_schedule_slot(now, cfg.cleanup_schedule_ist)
 
         if slot.is_due:
-            run_id = f"cln_{generate_id('med_').removeprefix('med_')}"
+            run_id = generate_id("cln_")
             async with self._uow_factory() as uow:
                 await uow.cleanup_runs.ensure_scheduled_run(
                     run_id=run_id,

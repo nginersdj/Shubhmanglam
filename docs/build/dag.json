@@ -253,6 +253,30 @@
       ]
     },
     {
+      "id": "1.2-fix1",
+      "phase": "P1",
+      "title": "media-storage Coverage Gate, Request Log Context & Hygiene Fixes",
+      "depends_on": ["1.2"],
+      "folders": [
+        "services/media-storage/",
+        "libs/shared/",
+        "pyproject.toml",
+        "uv.lock"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/media-storage.md",
+        "docs/build/phases/P1/card.md",
+        "docs/build/phases/P1/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "media#fix1"
+      ]
+    },
+    {
       "id": "1.3a",
       "phase": "P2",
       "title": "llm Schema, Fernet Keys, 5 Provider Adapters & Core Generation",
