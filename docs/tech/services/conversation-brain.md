@@ -328,7 +328,7 @@ Sliding conversation history + 60% context compaction (`REQ-CONV-014`).
 
 | Column | Type | Constraints | Notes |
 | :--- | :--- | :--- | :--- |
-| `id` | `VARCHAR(40)` | `PK` | Prefixed UUIDv7 `cmsg_*` |
+| `id` | `VARCHAR(48)` | `PK` | Prefixed UUIDv7 `cmsg_*` (`D-044`) |
 | `user_id` | `VARCHAR(40)` | `NOT NULL FK -> user_accounts.user_id ON DELETE CASCADE` | |
 | `turn_id` | `VARCHAR(40)` | `NULL` | `trn_*` |
 | `gateway_message_id` | `VARCHAR(64)` | `NULL` | `msg_*` from `messaging-gateway` |
@@ -348,10 +348,10 @@ Sliding conversation history + 60% context compaction (`REQ-CONV-014`).
 
 | Column | Type | Constraints | Notes |
 | :--- | :--- | :--- | :--- |
-| `id` | `VARCHAR(40)` | `PK` | Prefixed UUIDv7 `csum_*` |
+| `id` | `VARCHAR(48)` | `PK` | Prefixed UUIDv7 `csum_*` (`D-044`) |
 | `user_id` | `VARCHAR(40)` | `NOT NULL FK -> user_accounts.user_id ON DELETE CASCADE` | |
 | `summary_text` | `TEXT` | `NOT NULL` | |
-| `compacted_through_message_id` | `VARCHAR(40)` | `NOT NULL` | High-water `cmsg_*` |
+| `compacted_through_message_id` | `VARCHAR(48)` | `NOT NULL` | High-water `cmsg_*` (`D-044`) |
 | `token_estimate` | `INTEGER` | `NOT NULL DEFAULT 0` | |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
@@ -396,7 +396,7 @@ Restart-safe scheduled jobs (`D-015`).
 
 | Column | Type | Constraints | Notes |
 | :--- | :--- | :--- | :--- |
-| `job_id` | `VARCHAR(40)` | `PK` | Prefixed UUIDv7 `djob_*` |
+| `job_id` | `VARCHAR(48)` | `PK` | Prefixed UUIDv7 `djob_*` (`D-044`) |
 | `user_id` | `VARCHAR(40)` | `NOT NULL FK -> user_accounts.user_id ON DELETE CASCADE` | |
 | `job_type` | `VARCHAR(32)` | `NOT NULL` | `post_payment_settle` \| `paid_probe_timeout` |
 | `payload_json` | `JSONB` | `NOT NULL DEFAULT '{}'` | |

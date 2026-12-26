@@ -8,6 +8,7 @@ dependencies = []
 [dependency-groups]
 dev = [
     "astrology-kundli",
+    "conversation-brain",
     "eval-cli",
     "import-linter>=2.1",
     "llm-service",
@@ -27,6 +28,7 @@ dev = [
 
 [tool.uv.sources]
 astrology-kundli = { workspace = true }
+conversation-brain = { workspace = true }
 eval-cli = { workspace = true }
 llm-service = { workspace = true }
 media-storage = { workspace = true }
@@ -72,6 +74,7 @@ mypy_path = [
     "services/orders-payments/src",
     "services/astrology-kundli/src",
     "services/voice-speech/src",
+    "services/conversation-brain/src",
     "tools/eval-cli/src",
 ]
 exclude = [
@@ -82,7 +85,7 @@ exclude = [
 ]
 
 [tool.importlinter]
-root_packages = ["media_storage", "llm_service", "orders_payments", "astrology_kundli", "voice_speech"]
+root_packages = ["media_storage", "llm_service", "orders_payments", "astrology_kundli", "voice_speech", "conversation_brain"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -220,6 +223,34 @@ source_modules = [
 ]
 forbidden_modules = [
     "voice_speech.adapters",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "conversation_brain domain layer must remain pure"
+type = "forbidden"
+source_modules = [
+    "conversation_brain.domain",
+]
+forbidden_modules = [
+    "conversation_brain.api",
+    "conversation_brain.adapters",
+    "conversation_brain.worker",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "conversation_brain application layer must not depend on adapters or web/db/http frameworks"
+type = "forbidden"
+source_modules = [
+    "conversation_brain.application",
+]
+forbidden_modules = [
+    "conversation_brain.adapters",
     "fastapi",
     "sqlalchemy",
     "httpx",

@@ -80,7 +80,7 @@
 
 ## Phase 3 — Central Orchestrator (`conversation-brain`, `:8004`, `db_brain`)
 
-- [ ] **Task 3.1 — `conversation-brain` Schema, Pre-Queue Crisis Gate, Priority Gates & Turn Queue**
+- [x] **Task 3.1 — `conversation-brain` Schema, Pre-Queue Crisis Gate, Priority Gates & Turn Queue**
   - **Read:** `docs/tech/services/conversation-brain.md`, `docs/tech/contracts/api/conversation-brain.yaml`, `docs/tech/contracts/flows.md`
   - **Deliverables:** Alembic migrations (all 14 tables), `crisis_gate.py` (pure deterministic 0-LLM pre-queue check per `D-013`), `priority_gates.py` (2-strike abuse, opt-out, reply-mode, hard refusals), `POST /v1/turns`, per-user Postgres turn queue worker (`1s` poll), `hold_settlement_outbox` worker (`5s` poll), 30m crisis check-in worker (`30s` poll), `/v1/admin/*`.
   - **Acceptance Tests:** `conversation-brain.md` §13 Tests #1–#6.

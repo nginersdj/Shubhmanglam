@@ -1,0 +1,161 @@
+"""Repository and UnitOfWork protocols for conversation-brain."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Protocol
+
+from conversation_brain.domain.entities import (
+    ChatMessage,
+    ConversationState,
+    CrisisCheckInJob,
+    DelayedFlowJob,
+    HoldSettlementOutboxItem,
+    TurnQueueItem,
+    UserAccount,
+    UserLongTermMemory,
+)
+
+
+class UserAccountRepository(Protocol):
+    async def get_by_id(self, user_id: str) -> UserAccount | None: ...
+
+    async def get_by_channel_user(
+        self,
+        channel: str,
+        channel_user_id: str,
+    ) -> UserAccount | None: ...
+
+    async def create(self, user: UserAccount) -> UserAccount: ...
+
+    async def save(self, user: UserAccount) -> UserAccount: ...
+
+    async def delete(self, user_id: str) -> bool: ...
+
+
+class ConversationStateRepository(Protocol):
+    async def get(self, user_id: str) -> ConversationState | None: ...
+
+    async def get_for_update(self, user_id: str) -> ConversationState | None: ...
+
+    async def create(self, state: ConversationState) -> ConversationState: ...
+
+    async def save(self, state: ConversationState) -> ConversationState: ...
+
+
+class UserMemoryRepository(Protocol):
+    async def get(self, user_id: str) -> UserLongTermMemory | None: ...
+
+    async def create(self, memory: UserLongTermMemory) -> UserLongTermMemory: ...
+
+
+class TurnQueueRepository(Protocol):
+    async def get(self, turn_id: str) -> TurnQueueItem | None: ...
+
+    async def insert_if_absent(self, item: TurnQueueItem) -> bool: ...
+
+    async def claim_next_due(
+        self,
+        *,
+        now: datetime,
+        lease_seconds: int,
+    ) -> TurnQueueItem | None: ...
+
+    async def save(self, item: TurnQueueItem) -> TurnQueueItem: ...
+
+    async def count_by_status(self) -> dict[str, int]: ...
+
+
+class ChatMessageRepository(Protocol):
+    async def create(self, message: ChatMessage) -> ChatMessage: ...
+
+    async def list_for_user(self, user_id: str) -> list[ChatMessage]: ...
+
+    async def list_private_audio_media_ids(self, user_id: str) -> list[str]: ...
+
+
+class CrisisCheckInJobRepository(Protocol):
+    async def create(self, job: CrisisCheckInJob) -> CrisisCheckInJob: ...
+
+    async def claim_due_jobs(
+        self,
+        *,
+        now: datetime,
+        lease_seconds: int,
+        limit: int = 20,
+    ) -> list[CrisisCheckInJob]: ...
+
+    async def save(self, job: CrisisCheckInJob) -> CrisisCheckInJob: ...
+
+    async def list_for_user(self, user_id: str) -> list[CrisisCheckInJob]: ...
+
+    async def count_by_status(self) -> dict[str, int]: ...
+
+
+class DelayedFlowJobRepository(Protocol):
+    async def create(self, job: DelayedFlowJob) -> DelayedFlowJob: ...
+
+    async def cancel_pending_for_user(self, user_id: str) -> int: ...
+
+    async def list_for_user(self, user_id: str) -> list[DelayedFlowJob]: ...
+
+
+class HoldSettlementOutboxRepository(Protocol):
+    async def enqueue(
+        self,
+        item: HoldSettlementOutboxItem,
+    ) -> HoldSettlementOutboxItem: ...
+
+    async def claim_due_items(
+        self,
+        *,
+        now: datetime,
+        lease_seconds: int,
+        limit: int = 20,
+    ) -> list[HoldSettlementOutboxItem]: ...
+
+    async def save(
+        self,
+        item: HoldSettlementOutboxItem,
+    ) -> HoldSettlementOutboxItem: ...
+
+    async def list_all(self) -> list[HoldSettlementOutboxItem]: ...
+
+
+class BrainUnitOfWork(Protocol):
+    @property
+    def users(self) -> UserAccountRepository: ...
+
+    @property
+    def states(self) -> ConversationStateRepository: ...
+
+    @property
+    def memories(self) -> UserMemoryRepository: ...
+
+    @property
+    def turn_queue(self) -> TurnQueueRepository: ...
+
+    @property
+    def chat_messages(self) -> ChatMessageRepository: ...
+
+    @property
+    def crisis_jobs(self) -> CrisisCheckInJobRepository: ...
+
+    @property
+    def delayed_jobs(self) -> DelayedFlowJobRepository: ...
+
+    @property
+    def hold_settlement_outbox(self) -> HoldSettlementOutboxRepository: ...
+
+    async def __aenter__(self) -> BrainUnitOfWork: ...
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: object,
+    ) -> None: ...
+
+    async def commit(self) -> None: ...
+
+    async def rollback(self) -> None: ...
