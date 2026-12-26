@@ -20,6 +20,7 @@ from conversation_brain.adapters.db.models import (
     HoldSettlementOutboxModel,
     NotifiedReleasedHoldModel,
     ProcessedEventModel,
+    ShadowTrialLogModel,
     TurnQueueItemModel,
     UserAccountModel,
     UserLongTermMemoryModel,
@@ -32,6 +33,7 @@ from conversation_brain.domain.entities import (
     CrisisCheckInJob,
     DelayedFlowJob,
     HoldSettlementOutboxItem,
+    ShadowTrialLog,
     TurnQueueItem,
     UserAccount,
     UserLongTermMemory,
@@ -1082,3 +1084,53 @@ class SqlAlchemyProcessedEventRepository:
         inserted = (await self._session.execute(stmt)).scalar_one_or_none()
         await self._session.flush()
         return inserted is not None
+
+
+def _to_shadow_trial_log(row: ShadowTrialLogModel) -> ShadowTrialLog:
+    return ShadowTrialLog(
+        id=row.id,
+        user_id=row.user_id,
+        turn_id=row.turn_id,
+        trial_mode=row.trial_mode,
+        live_reply_text=row.live_reply_text,
+        shadow_reply_text=row.shadow_reply_text,
+        shadow_actions_json=list(row.shadow_actions_json or []),
+        guardrail_flags_json=list(row.guardrail_flags_json or []),
+        reasoning_summary=row.reasoning_summary,
+        cost_usd_micros=row.cost_usd_micros,
+        latency_ms=row.latency_ms,
+        created_at=row.created_at,
+    )
+
+
+class SqlAlchemyShadowTrialLogRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, entry: ShadowTrialLog) -> ShadowTrialLog:
+        model = ShadowTrialLogModel(
+            id=entry.id,
+            user_id=entry.user_id,
+            turn_id=entry.turn_id,
+            trial_mode=entry.trial_mode,
+            live_reply_text=entry.live_reply_text,
+            shadow_reply_text=entry.shadow_reply_text,
+            shadow_actions_json=list(entry.shadow_actions_json),
+            guardrail_flags_json=list(entry.guardrail_flags_json),
+            reasoning_summary=entry.reasoning_summary,
+            cost_usd_micros=entry.cost_usd_micros,
+            latency_ms=entry.latency_ms,
+            created_at=entry.created_at or datetime.now(UTC),
+        )
+        self._session.add(model)
+        await self._session.flush()
+        return entry
+
+    async def list_for_user(self, user_id: str) -> list[ShadowTrialLog]:
+        stmt = (
+            select(ShadowTrialLogModel)
+            .where(ShadowTrialLogModel.user_id == user_id)
+            .order_by(ShadowTrialLogModel.created_at.asc())
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_shadow_trial_log(r) for r in rows]

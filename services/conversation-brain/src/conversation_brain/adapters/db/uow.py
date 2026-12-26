@@ -14,6 +14,7 @@ from conversation_brain.adapters.db.repositories import (
     SqlAlchemyHoldSettlementOutboxRepository,
     SqlAlchemyNotifiedReleasedHoldRepository,
     SqlAlchemyProcessedEventRepository,
+    SqlAlchemyShadowTrialLogRepository,
     SqlAlchemyTurnQueueRepository,
     SqlAlchemyUserAccountRepository,
     SqlAlchemyUserMemoryRepository,
@@ -28,6 +29,7 @@ from conversation_brain.ports.repositories import (
     HoldSettlementOutboxRepository,
     NotifiedReleasedHoldRepository,
     ProcessedEventRepository,
+    ShadowTrialLogRepository,
     TurnQueueRepository,
     UserAccountRepository,
     UserMemoryRepository,
@@ -52,6 +54,7 @@ class SqlAlchemyBrainUnitOfWork:
         self._hold_settlement_outbox: HoldSettlementOutboxRepository | None = None
         self._notified_released_holds: NotifiedReleasedHoldRepository | None = None
         self._processed_events: ProcessedEventRepository | None = None
+        self._shadow_trial_logs: ShadowTrialLogRepository | None = None
 
     def _require[T](self, repo: T | None, name: str) -> T:
         if repo is None:
@@ -106,6 +109,10 @@ class SqlAlchemyBrainUnitOfWork:
     def processed_events(self) -> ProcessedEventRepository:
         return self._require(self._processed_events, "processed_events")
 
+    @property
+    def shadow_trial_logs(self) -> ShadowTrialLogRepository:
+        return self._require(self._shadow_trial_logs, "shadow_trial_logs")
+
     async def __aenter__(self) -> SqlAlchemyBrainUnitOfWork:
         session = self._session_factory()
         self._session = session
@@ -123,6 +130,7 @@ class SqlAlchemyBrainUnitOfWork:
             session
         )
         self._processed_events = SqlAlchemyProcessedEventRepository(session)
+        self._shadow_trial_logs = SqlAlchemyShadowTrialLogRepository(session)
         return self
 
     async def __aexit__(
@@ -151,6 +159,7 @@ class SqlAlchemyBrainUnitOfWork:
             self._hold_settlement_outbox = None
             self._notified_released_holds = None
             self._processed_events = None
+            self._shadow_trial_logs = None
 
     async def commit(self) -> None:
         if self._session is None:

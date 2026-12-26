@@ -13,6 +13,7 @@ from conversation_brain.domain.entities import (
     CrisisCheckInJob,
     DelayedFlowJob,
     HoldSettlementOutboxItem,
+    ShadowTrialLog,
     TurnQueueItem,
     UserAccount,
     UserLongTermMemory,
@@ -184,6 +185,12 @@ class ProcessedEventRepository(Protocol):
     async def record(self, event_id: str, event_type: str) -> bool: ...
 
 
+class ShadowTrialLogRepository(Protocol):
+    async def create(self, entry: ShadowTrialLog) -> ShadowTrialLog: ...
+
+    async def list_for_user(self, user_id: str) -> list[ShadowTrialLog]: ...
+
+
 class BrainUnitOfWork(Protocol):
     @property
     def users(self) -> UserAccountRepository: ...
@@ -220,6 +227,9 @@ class BrainUnitOfWork(Protocol):
 
     @property
     def processed_events(self) -> ProcessedEventRepository: ...
+
+    @property
+    def shadow_trial_logs(self) -> ShadowTrialLogRepository: ...
 
     async def __aenter__(self) -> BrainUnitOfWork: ...
 

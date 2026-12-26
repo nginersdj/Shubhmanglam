@@ -90,4 +90,6 @@ class HttpLlmClient:
             "text": str(result_text or ""),
             "structured_output": result_json,
             "from_cache": bool(data_dict.get("from_cache", False)),
+            "estimated_cost_usd_micros": data_dict.get("estimated_cost_usd_micros", 0),
+            "latency_ms": data_dict.get("latency_ms", 0),
         }

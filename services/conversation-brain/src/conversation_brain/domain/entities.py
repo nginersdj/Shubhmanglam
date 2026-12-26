@@ -193,3 +193,19 @@ class CompactedSummary:
     compacted_through_message_id: str
     token_estimate: int = 0
     created_at: datetime | None = None
+
+
+@dataclass
+class ShadowTrialLog:
+    id: str
+    user_id: str
+    turn_id: str
+    trial_mode: str
+    live_reply_text: str | None = None
+    shadow_reply_text: str | None = None
+    shadow_actions_json: list[dict[str, Any]] = field(default_factory=list)
+    guardrail_flags_json: list[str] = field(default_factory=list)
+    reasoning_summary: str | None = None
+    cost_usd_micros: int = 0
+    latency_ms: int = 0
+    created_at: datetime | None = None

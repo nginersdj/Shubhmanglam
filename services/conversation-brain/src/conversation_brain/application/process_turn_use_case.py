@@ -22,6 +22,7 @@ from conversation_brain.application.reading_orchestrator import (
     ReadingExecutionRequest,
     ReadingOrchestrator,
 )
+from conversation_brain.application.shadow_trial_runner import ShadowTrialRunner
 from conversation_brain.domain.birth_rules import (
     BirthUncertaintyDefaults,
     detect_family_relationship,
@@ -35,11 +36,21 @@ from conversation_brain.domain.entities import (
     ConversationState,
     TurnQueueItem,
     UserAccount,
+    UserLongTermMemory,
 )
 from conversation_brain.domain.errors import (
     OrdersConflictError,
     OrdersPermanentError,
     OrdersTransientError,
+)
+from conversation_brain.domain.flows.conv_v2_flow import (
+    is_conv_v2_eligible,
+    verify_extracted_fields,
+)
+from conversation_brain.domain.flows.legacy_flow import (
+    apply_mind_pass_to_reply,
+    evaluate_mind_pass,
+    evaluate_side_talk,
 )
 from conversation_brain.domain.language_rules import (
     detect_explicit_language_request,
@@ -49,6 +60,7 @@ from conversation_brain.domain.paywall_rules import extract_utr, is_cancel_utr
 from conversation_brain.domain.priority_gates import (
     GateDecision,
     evaluate_priority_gates,
+    resolve_effective_flow,
 )
 from conversation_brain.domain.probing_rules import build_interactive_buttons
 from conversation_brain.domain.state_machine import (
@@ -101,6 +113,8 @@ class ProcessTurnUseCase:
         self._orders_client = orders_client
         self._media_client = media_client
         self._scripture_port = scripture_port
+        self._llm_client = llm_client
+        self._shadow_trial_runner = ShadowTrialRunner(llm_client=llm_client)
         self._clock = clock
         self._birth_service = BirthCollectionService(
             astrology_client=astrology_client,
@@ -296,16 +310,36 @@ class ProcessTurnUseCase:
         uncertainty_defaults = BirthUncertaintyDefaults.from_config(
             raw_uncertainty if isinstance(raw_uncertainty, dict) else None
         )
+        default_flow = str(await self._config_store.get("default_flow") or "legacy")
+        raw_tester_overrides = await self._config_store.get("tester_flow_overrides")
+        tester_flow_overrides: dict[str, str] = (
+            {str(k): str(v) for k, v in raw_tester_overrides.items()}
+            if isinstance(raw_tester_overrides, dict)
+            else {}
+        )
+        agent_trial_mode = str(
+            await self._config_store.get("agent_trial_mode") or "off"
+        )
 
         downstream_reply: TurnReply | None = None
         reading_request: ReadingExecutionRequest | None = None
+        pending_alerts: list[AlertPayload] = []
         stage_after: str = FlowStage.ONBOARDING.value
+        flow_after: str = default_flow
 
         async with self._uow_factory() as uow:
             user = await uow.users.get_by_id(item.user_id)
             state = await uow.states.get_for_update(item.user_id)
             if user is None or state is None:
                 return
+
+            effective_flow = resolve_effective_flow(
+                user_flow_override=user.flow_override,
+                tester_group=user.tester_group,
+                tester_flow_overrides=tester_flow_overrides,
+                default_flow=default_flow,
+            )
+            state.active_flow = effective_flow
 
             decision = evaluate_priority_gates(
                 user=user,
@@ -337,9 +371,12 @@ class ProcessTurnUseCase:
                     max_free_probes=max_free_probes,
                     max_free_followups=max_free_followups,
                     uncertainty_defaults=uncertainty_defaults,
+                    agent_trial_mode=agent_trial_mode,
+                    pending_alerts=pending_alerts,
                 )
 
             stage_after = state.stage.value
+            flow_after = state.active_flow
             await uow.users.save(user)
             await uow.states.save(state)
             await uow.commit()
@@ -349,9 +386,13 @@ class ProcessTurnUseCase:
             trace_id=item.trace_id,
             turn_id=item.turn_id,
             user_id=item.user_id,
+            flow=flow_after,
             stage=stage_after,
             status=decision.action,
         )
+
+        for alert in pending_alerts:
+            await self._alert_sink.emit(alert)
 
         if decision.emit_alert and decision.alert_category:
             await self._alert_sink.emit(
@@ -421,6 +462,8 @@ class ProcessTurnUseCase:
         max_free_probes: int,
         max_free_followups: int,
         uncertainty_defaults: BirthUncertaintyDefaults,
+        agent_trial_mode: str = "off",
+        pending_alerts: list[AlertPayload] | None = None,
     ) -> tuple[TurnReply | None, ReadingExecutionRequest | None]:
         """Downstream orchestration after priority gates and consent pass."""
         if (
@@ -495,6 +538,7 @@ class ProcessTurnUseCase:
                 text=text,
                 interactive_reply=interactive_reply,
                 item=item,
+                now=now,
                 reference_date=now.date(),
                 auto_confirm_readback_count=auto_confirm_readback_count,
                 max_city_attempts=max_city_attempts,
@@ -503,7 +547,38 @@ class ProcessTurnUseCase:
                 max_free_probes=max_free_probes,
                 max_free_followups=max_free_followups,
                 uncertainty_defaults=uncertainty_defaults,
+                pending_alerts=pending_alerts,
             )
+
+        if (
+            reply is not None
+            and reply.text
+            and reading_req is None
+            and agent_trial_mode in {"shadow", "live", "lead"}
+        ):
+            trial_res = await self._shadow_trial_runner.run(
+                trial_mode=agent_trial_mode,
+                user_id=user.user_id,
+                turn_id=item.turn_id,
+                user_text=text,
+                live_reply_text=reply.text,
+                trace_id=item.trace_id,
+            )
+            if trial_res.log_record is not None:
+                await uow.shadow_trial_logs.create(
+                    trial_res.log_record.to_entity(
+                        log_id=generate_id("shd_"),
+                        created_at=now,
+                    )
+                )
+            if trial_res.final_reply_text != reply.text:
+                reply = TurnReply(
+                    text=trial_res.final_reply_text,
+                    media_id=reply.media_id,
+                    message_type=reply.message_type,
+                    caption=reply.caption,
+                    interactive=reply.interactive,
+                )
 
         if (
             reply is not None
@@ -673,6 +748,7 @@ class ProcessTurnUseCase:
         text: str,
         interactive_reply: dict[str, Any] | None,
         item: TurnQueueItem,
+        now: datetime,
         reference_date: Any,
         auto_confirm_readback_count: int,
         max_city_attempts: int,
@@ -681,7 +757,34 @@ class ProcessTurnUseCase:
         max_free_probes: int,
         max_free_followups: int,
         uncertainty_defaults: BirthUncertaintyDefaults,
+        pending_alerts: list[AlertPayload] | None = None,
     ) -> tuple[TurnReply | None, ReadingExecutionRequest | None]:
+        # Conversational v2 path (strictly post-consent, pre-overview)
+        if state.active_flow == "conv_v2" and is_conv_v2_eligible(
+            consent_accepted=(user.consent_status == ConsentStatus.ACCEPTED),
+            has_received_free_overview=state.has_received_free_overview,
+        ):
+            conv_reply = await self._try_conv_v2_turn(
+                uow=uow,
+                user=user,
+                state=state,
+                text=text,
+                item=item,
+            )
+            if conv_reply is not None:
+                return conv_reply, None
+            # Automatic fallback to Legacy for this turn, preserving profile
+            state.active_flow = "legacy"
+            logger.warning(
+                "conv_v2_fallback_to_legacy",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                flow="legacy",
+                stage=state.stage.value,
+                status="fallback",
+            )
+
         active_profile = (
             await uow.profiles.get_by_id(user.active_profile_id)
             if user.active_profile_id
@@ -692,6 +795,20 @@ class ProcessTurnUseCase:
             and active_profile.confirmation_status
             == ProfileConfirmStatus.CONFIRMED.value
         )
+
+        # Legacy side-talk & Mind Pass when user is on legacy flow
+        legacy_side_reply = await self._maybe_handle_legacy_side_talk_and_mind_pass(
+            uow=uow,
+            user=user,
+            state=state,
+            text=text,
+            item=item,
+            now=now,
+            profile_is_confirmed=profile_is_confirmed,
+            pending_alerts=pending_alerts,
+        )
+        if legacy_side_reply is not None:
+            return legacy_side_reply, None
 
         if (
             active_profile is not None
@@ -855,6 +972,198 @@ class ProcessTurnUseCase:
                 )
 
         return TurnReply(text="Namaste! Aap apna sawaal pooch sakte hain."), None
+
+    async def _try_conv_v2_turn(
+        self,
+        *,
+        uow: BrainUnitOfWork,
+        user: UserAccount,
+        state: ConversationState,
+        text: str,
+        item: TurnQueueItem,
+    ) -> TurnReply | None:
+        """Attempt one Conversational v2 turn; return None to fall back to Legacy."""
+        if self._llm_client is None:
+            return None
+        try:
+            resp = await self._llm_client.generate(
+                task_type="live_agent",
+                instructions=(
+                    "Conversational v2 Pandit ji flow. Return structured JSON with "
+                    "reply_text, extracted, and live_sheet."
+                ),
+                inputs=[{"role": "user", "content": text}],
+                expected_output_format="structured_json",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+            )
+            result_json = (
+                resp.get("result_json")
+                if isinstance(resp, dict) and isinstance(resp.get("result_json"), dict)
+                else None
+            )
+            if result_json is None:
+                return None
+            raw_reply = result_json.get("reply_text")
+            if not isinstance(raw_reply, str) or not raw_reply.strip():
+                return None
+
+            extracted = result_json.get("extracted")
+            if isinstance(extracted, dict):
+                verified = verify_extracted_fields(
+                    user_text=text,
+                    extracted=extracted,
+                )
+                profile = (
+                    await uow.profiles.get_by_id(user.active_profile_id)
+                    if user.active_profile_id
+                    else None
+                )
+                if profile is not None and verified.verified_fields:
+                    name_val = verified.verified_fields.get("display_name")
+                    if isinstance(name_val, str) and name_val.strip():
+                        profile.display_name = name_val.strip()
+                    await uow.profiles.save(profile)
+
+            live_sheet = result_json.get("live_sheet")
+            if isinstance(live_sheet, dict):
+                merged_sheet = dict(state.live_sheet_json or {})
+                merged_sheet.update(live_sheet)
+                state.live_sheet_json = merged_sheet
+
+            logger.info(
+                "conv_v2_turn_handled",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                flow="conv_v2",
+                stage=state.stage.value,
+                status="ok",
+            )
+            return TurnReply(text=raw_reply.strip())
+        except Exception as exc:
+            logger.warning(
+                "conv_v2_turn_error",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                flow="conv_v2",
+                stage=state.stage.value,
+                error_type=type(exc).__name__,
+                status="error",
+            )
+            return None
+
+    async def _maybe_handle_legacy_side_talk_and_mind_pass(
+        self,
+        *,
+        uow: BrainUnitOfWork,
+        user: UserAccount,
+        state: ConversationState,
+        text: str,
+        item: TurnQueueItem,
+        now: datetime,
+        profile_is_confirmed: bool,
+        pending_alerts: list[AlertPayload] | None,
+    ) -> TurnReply | None:
+        """Handle Legacy static side-talk, small-talk LLM chat, and Mind Pass."""
+        if not text.strip() or state.active_flow != "legacy":
+            return None
+
+        memory = await uow.memories.get(user.user_id)
+        existing_facts = tuple(memory.facts_json) if memory is not None else ()
+        mind_decision = evaluate_mind_pass(
+            text=text,
+            turn_kind="normal",
+            now=now,
+            last_angry_alert_at=state.last_angry_alert_at,
+            existing_facts=existing_facts,
+        )
+
+        # Persist anger alert cooldown & queue ops alert when triggered
+        if mind_decision.emit_angry_alert:
+            state.last_angry_alert_at = mind_decision.new_last_angry_alert_at
+            if pending_alerts is not None:
+                pending_alerts.append(
+                    AlertPayload(
+                        service="conversation-brain",
+                        severity="warning",
+                        category="angry_human_request",
+                        message="User expressed anger or requested human support",
+                        context={
+                            "turn_id": item.turn_id,
+                            "user_id": user.user_id,
+                            "trace_id": item.trace_id,
+                            "stage": state.stage.value,
+                        },
+                    )
+                )
+
+        if memory is not None and mind_decision.extracted_facts != existing_facts:
+            memory.facts_json = list(mind_decision.extracted_facts)
+            await uow.memories.save(memory)
+        elif memory is None and mind_decision.extracted_facts:
+            await uow.memories.create(
+                UserLongTermMemory(
+                    user_id=user.user_id,
+                    facts_json=list(mind_decision.extracted_facts),
+                )
+            )
+
+        # Static rule-matched side-talk (preserves stage)
+        side = evaluate_side_talk(
+            text,
+            stage=state.stage.value,
+            language=user.language,
+        )
+        if side.matched and side.reply_text:
+            final_text = apply_mind_pass_to_reply(side.reply_text, mind_decision)
+            return TurnReply(text=final_text)
+
+        # If user is angry and needs human help during birth collection,
+        # acknowledge warmly
+        if mind_decision.emit_angry_alert and not profile_is_confirmed:
+            base = (
+                "Maine aapka sandesh hamari team ko bhej diya hai ji, "
+                "hum jald hi aapki madad karenge."
+            )
+            return TurnReply(text=apply_mind_pass_to_reply(base, mind_decision))
+
+        # Unmatched small talk in probing stage without a confirmed profile -> LLM chat
+        if (
+            not profile_is_confirmed
+            and state.stage == FlowStage.PROBING
+            and side.needs_llm_companion
+            and self._llm_client is not None
+        ):
+            try:
+                resp = await self._llm_client.generate(
+                    task_type="chat",
+                    instructions=(
+                        "Reply warmly as Pandit ji to brief small talk while keeping "
+                        "the conversation gentle and respectful."
+                    ),
+                    inputs=[{"role": "user", "content": text}],
+                    expected_output_format="plain_text",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                )
+                chat_text = resp.get("text") if isinstance(resp, dict) else None
+                if isinstance(chat_text, str) and chat_text.strip():
+                    return TurnReply(
+                        text=apply_mind_pass_to_reply(chat_text.strip(), mind_decision)
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "legacy_side_talk_chat_failed",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                    user_id=user.user_id,
+                    error_type=type(exc).__name__,
+                    status="chat_error",
+                )
+
+        return None
 
 
 def _extract_turn_input(

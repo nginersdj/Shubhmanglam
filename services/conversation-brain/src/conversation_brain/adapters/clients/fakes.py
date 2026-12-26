@@ -19,6 +19,7 @@ from conversation_brain.domain.entities import (
     CrisisCheckInJob,
     DelayedFlowJob,
     HoldSettlementOutboxItem,
+    ShadowTrialLog,
     TurnQueueItem,
     UserAccount,
     UserLongTermMemory,
@@ -816,6 +817,7 @@ class InMemoryBrainStore:
         self.hold_settlement_outbox: dict[str, HoldSettlementOutboxItem] = {}
         self.notified_released_holds: set[str] = set()
         self.processed_events: dict[str, str] = {}
+        self.shadow_trial_logs: list[ShadowTrialLog] = []
 
 
 class _InMemoryUserRepo:
@@ -1234,6 +1236,18 @@ class _InMemoryProcessedEventRepo:
         return True
 
 
+class _InMemoryShadowTrialLogRepo:
+    def __init__(self, store: InMemoryBrainStore) -> None:
+        self._store = store
+
+    async def create(self, entry: ShadowTrialLog) -> ShadowTrialLog:
+        self._store.shadow_trial_logs.append(entry)
+        return entry
+
+    async def list_for_user(self, user_id: str) -> list[ShadowTrialLog]:
+        return [e for e in self._store.shadow_trial_logs if e.user_id == user_id]
+
+
 class InMemoryBrainUnitOfWork:
     """In-memory BrainUnitOfWork backed by InMemoryBrainStore."""
 
@@ -1251,6 +1265,7 @@ class InMemoryBrainUnitOfWork:
         self.hold_settlement_outbox = _InMemoryOutboxRepo(store)
         self.notified_released_holds = _InMemoryNotifiedReleasedHoldRepo(store)
         self.processed_events = _InMemoryProcessedEventRepo(store)
+        self.shadow_trial_logs = _InMemoryShadowTrialLogRepo(store)
         self.committed = False
         self.rolled_back = False
 
