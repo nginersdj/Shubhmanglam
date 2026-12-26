@@ -1030,6 +1030,28 @@
       ]
     },
     {
+      "id": "3.3-fix1",
+      "phase": "P8",
+      "title": "conversation-brain P8 output_schema, Unwired Flow Logic, Shadow UoW & LOW Cleanups",
+      "depends_on": ["3.3"],
+      "folders": [
+        "services/conversation-brain/",
+        "docs/tech/contracts/api/llm.yaml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/llm.yaml",
+        "docs/build/phases/P8/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "conversation-brain#fix3"
+      ]
+    },
+    {
       "id": "4.1a",
       "phase": "P9",
       "title": "messaging-gateway Schema, Webhook Ingest, Blocklist/Allowlist & Global Pause",
@@ -1148,7 +1170,7 @@
       "id": "5.1",
       "phase": "P10",
       "title": "End-to-End Integration Suite (docker compose up)",
-      "depends_on": ["1.2", "1.4", "1.6b", "2.2", "2.3c", "3.3", "4.2"],
+      "depends_on": ["1.2", "1.4", "1.6b", "2.2", "2.3c", "3.3", "3.3-fix1", "4.2"],
       "folders": [
         "tests/e2e/"
       ],

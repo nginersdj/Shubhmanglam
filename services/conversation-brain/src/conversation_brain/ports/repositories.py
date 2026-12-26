@@ -190,6 +190,8 @@ class ShadowTrialLogRepository(Protocol):
 
     async def list_for_user(self, user_id: str) -> list[ShadowTrialLog]: ...
 
+    async def count_by_mode(self) -> dict[str, int]: ...
+
 
 class BrainUnitOfWork(Protocol):
     @property

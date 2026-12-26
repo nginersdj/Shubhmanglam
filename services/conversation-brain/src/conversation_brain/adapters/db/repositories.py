@@ -1134,3 +1134,11 @@ class SqlAlchemyShadowTrialLogRepository:
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_shadow_trial_log(r) for r in rows]
+
+    async def count_by_mode(self) -> dict[str, int]:
+        stmt = select(
+            ShadowTrialLogModel.trial_mode,
+            func.count(ShadowTrialLogModel.id),
+        ).group_by(ShadowTrialLogModel.trial_mode)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(mode): int(count) for mode, count in rows}

@@ -194,7 +194,9 @@ class AdminUserUseCase:
         async with self._uow_factory() as uow:
             turn_counts = await uow.turn_queue.count_by_status()
             crisis_job_counts = await uow.crisis_jobs.count_by_status()
+            shadow_trial_counts = await uow.shadow_trial_logs.count_by_mode()
         return {
             "turn_queue": turn_counts,
             "crisis_checkin_jobs": crisis_job_counts,
+            "shadow_trial_logs": shadow_trial_counts,
         }

@@ -63,7 +63,7 @@ def resolve_agent_trial_outcome(
 
     fallback_text = (
         mind_pass_fallback_text
-        if mode == "lead" and mind_pass_fallback_text
+        if mode in {"live", "lead"} and mind_pass_fallback_text
         else live_reply_text
     )
     return AgentTrialDecision(

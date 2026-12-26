@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from shared.alerts import AlertPayload, AlertSink
 from shared.logging import get_logger
 
 from conversation_brain.domain.entities import ShadowTrialLog
@@ -14,6 +15,64 @@ from conversation_brain.domain.persona_guardrails import evaluate_draft
 from conversation_brain.ports.clients import LlmClient
 
 logger = get_logger("conversation_brain.application.shadow_trial_runner")
+
+_LIVE_AGENT_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "reply_text": {"type": "string"},
+        "actions": {
+            "type": "array",
+            "items": {"type": "object"},
+        },
+        "reasoning_summary": {"type": "string"},
+    },
+    "required": ["reply_text"],
+}
+
+_QUALITY_JUDGE_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "passed": {"type": "boolean"},
+        "flags": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
+    },
+    "required": ["passed"],
+}
+
+_SAFE_ACTION_TYPES = frozenset(
+    {
+        "save_memory_fact",
+        "city_pick",
+        "update_live_sheet",
+        "set_language",
+    }
+)
+
+
+def _filter_safe_actions(
+    actions: tuple[dict[str, Any], ...],
+    *,
+    trace_id: str | None,
+    turn_id: str,
+    user_id: str,
+) -> tuple[dict[str, Any], ...]:
+    safe: list[dict[str, Any]] = []
+    for action in actions:
+        action_type = str(action.get("type") or "").strip()
+        if action_type in _SAFE_ACTION_TYPES:
+            safe.append(action)
+        else:
+            logger.warning(
+                "shadow_trial_unknown_action_ignored",
+                trace_id=trace_id,
+                turn_id=turn_id,
+                user_id=user_id,
+                action_type=action_type or "missing",
+                status="ignored",
+            )
+    return tuple(safe)
 
 
 def _extract_result_json(resp: object) -> dict[str, Any]:
@@ -68,8 +127,41 @@ class ShadowTrialRunResult:
 class ShadowTrialRunner:
     """Executes Agent Trial (shadow/live/lead) with guardrails and safe fallback."""
 
-    def __init__(self, *, llm_client: LlmClient | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        llm_client: LlmClient | None = None,
+        alert_sink: AlertSink | None = None,
+    ) -> None:
         self._llm_client = llm_client
+        self._alert_sink = alert_sink
+
+    async def _emit_error_alert(
+        self,
+        *,
+        pending_alerts: list[AlertPayload] | None,
+        message: str,
+        user_id: str,
+        turn_id: str,
+        trace_id: str | None,
+        mode: str,
+    ) -> None:
+        payload = AlertPayload(
+            service="conversation-brain",
+            severity="warning",
+            category="shadow_trial_llm_error",
+            message=message,
+            context={
+                "user_id": user_id,
+                "turn_id": turn_id,
+                "trace_id": trace_id,
+                "trial_mode": mode,
+            },
+        )
+        if pending_alerts is not None:
+            pending_alerts.append(payload)
+        elif self._alert_sink is not None:
+            await self._alert_sink.emit(payload)
 
     async def run(
         self,
@@ -81,8 +173,11 @@ class ShadowTrialRunner:
         live_reply_text: str,
         recent_bot_replies: tuple[str, ...] = (),
         known_chart_facts: tuple[str, ...] = (),
+        listed_prices: tuple[str, ...] = (),
+        allowed_numbers: tuple[str, ...] = (),
         mind_pass_fallback_text: str | None = None,
         trace_id: str | None = None,
+        pending_alerts: list[AlertPayload] | None = None,
     ) -> ShadowTrialRunResult:
         mode = (trial_mode or "off").strip().lower()
         if mode == "off" or self._llm_client is None:
@@ -113,6 +208,7 @@ class ShadowTrialRunner:
                 ),
                 inputs=[{"role": "user", "content": user_text}],
                 expected_output_format="structured_json",
+                output_schema=_LIVE_AGENT_OUTPUT_SCHEMA,
                 trace_id=trace_id,
                 turn_id=turn_id,
             )
@@ -131,16 +227,17 @@ class ShadowTrialRunner:
                 if isinstance(resp, dict)
                 else None
             )
-            if raw_cost is None and isinstance(resp, dict):
-                raw_cost = resp.get("cost_usd_micros", 0)
             cost_usd_micros = max(0, int(raw_cost or 0))
-            latency_ms = max(0, int(resp.get("latency_ms", 0) or 0))
+            raw_latency = resp.get("latency_ms", 0) if isinstance(resp, dict) else 0
+            latency_ms = max(0, int(raw_latency or 0))
 
             if candidate_reply is not None:
                 gr = evaluate_draft(
                     candidate_reply,
                     recent_bot_replies=recent_bot_replies,
                     known_chart_facts=known_chart_facts,
+                    listed_prices=listed_prices,
+                    allowed_numbers=allowed_numbers,
                 )
                 guardrail_flags.extend(gr.flags)
 
@@ -156,6 +253,7 @@ class ShadowTrialRunner:
                             {"role": "assistant", "content": candidate_reply},
                         ],
                         expected_output_format="structured_json",
+                        output_schema=_QUALITY_JUDGE_OUTPUT_SCHEMA,
                         trace_id=trace_id,
                         turn_id=turn_id,
                     )
@@ -176,6 +274,17 @@ class ShadowTrialRunner:
                         error_type=type(judge_exc).__name__,
                         status="judge_error",
                     )
+                    await self._emit_error_alert(
+                        pending_alerts=pending_alerts,
+                        message=(
+                            "Shadow trial quality_judge LLM error: "
+                            f"{type(judge_exc).__name__}"
+                        ),
+                        user_id=user_id,
+                        turn_id=turn_id,
+                        trace_id=trace_id,
+                        mode=mode,
+                    )
                     if mode in {"live", "lead"}:
                         judge_passed = False
         except Exception as exc:
@@ -189,6 +298,14 @@ class ShadowTrialRunner:
                 error_type=type(exc).__name__,
                 status="llm_error",
             )
+            await self._emit_error_alert(
+                pending_alerts=pending_alerts,
+                message=f"Shadow trial live_agent LLM error: {type(exc).__name__}",
+                user_id=user_id,
+                turn_id=turn_id,
+                trace_id=trace_id,
+                mode=mode,
+            )
 
         decision = resolve_agent_trial_outcome(
             trial_mode=mode,
@@ -201,13 +318,19 @@ class ShadowTrialRunner:
             mind_pass_fallback_text=mind_pass_fallback_text,
             reasoning_summary=reasoning_summary,
         )
+        safe_actions = _filter_safe_actions(
+            decision.actions,
+            trace_id=trace_id,
+            turn_id=turn_id,
+            user_id=user_id,
+        )
         log_record = ShadowTrialLogRecord(
             user_id=user_id,
             turn_id=turn_id,
             trial_mode=decision.mode,
             live_reply_text=live_reply_text,
             shadow_reply_text=candidate_reply,
-            shadow_actions_json=candidate_actions,
+            shadow_actions_json=list(candidate_actions),
             guardrail_flags_json=list(guardrail_flags),
             reasoning_summary=reasoning_summary,
             cost_usd_micros=cost_usd_micros,
@@ -215,7 +338,7 @@ class ShadowTrialRunner:
         )
         return ShadowTrialRunResult(
             final_reply_text=decision.reply_text,
-            actions=decision.actions,
+            actions=safe_actions,
             guardrail_flags=decision.guardrail_flags,
             fell_back=decision.fell_back_to_legacy,
             log_record=log_record,

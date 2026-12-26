@@ -1247,6 +1247,12 @@ class _InMemoryShadowTrialLogRepo:
     async def list_for_user(self, user_id: str) -> list[ShadowTrialLog]:
         return [e for e in self._store.shadow_trial_logs if e.user_id == user_id]
 
+    async def count_by_mode(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for entry in self._store.shadow_trial_logs:
+            counts[entry.trial_mode] = counts.get(entry.trial_mode, 0) + 1
+        return counts
+
 
 class InMemoryBrainUnitOfWork:
     """In-memory BrainUnitOfWork backed by InMemoryBrainStore."""

@@ -150,6 +150,7 @@ async def test_3_3_19_conv_v2_and_shadow_log_persistence_db_brain() -> None:
                     "live_sheet": {"name": "Asha", "mood": "calm"},
                 },
             },
+            RuntimeError("conv_v2 temporary failure"),
             {
                 "status": "Success",
                 "result_json": {
@@ -158,7 +159,6 @@ async def test_3_3_19_conv_v2_and_shadow_log_persistence_db_brain() -> None:
                     "reasoning_summary": "shadow compare",
                 },
             },
-            RuntimeError("conv_v2 temporary failure"),
         ]
         llm.responses_by_task_type["quality_judge"] = [
             {"status": "Success", "result_json": {"passed": True, "flags": []}}
@@ -176,9 +176,9 @@ async def test_3_3_19_conv_v2_and_shadow_log_persistence_db_brain() -> None:
             media_client=FakeMediaClient(),
         )
 
-        # Turn 1: healthy conv_v2 turn updates live_sheet_json
+        # Turn 1: healthy conv_v2 turn updates live_sheet_json (skips shadow)
         await uc.claim_and_process_next()
-        first_live_reply = gw.sent_messages[-1].text
+        assert gw.sent_messages[-1].text is not None
 
         # Turn 2: conv_v2 error falls back to legacy without losing profile
         t2 = generate_id("trn_")
@@ -202,6 +202,7 @@ async def test_3_3_19_conv_v2_and_shadow_log_persistence_db_brain() -> None:
             await uow.commit()
 
         await uc.claim_and_process_next()
+        second_live_reply = gw.sent_messages[-1].text
 
         async with async_sf() as session:
             st = await session.get(ConversationStateModel, uid)
@@ -224,8 +225,8 @@ async def test_3_3_19_conv_v2_and_shadow_log_persistence_db_brain() -> None:
             )
             assert len(shadow_rows) >= 1
             assert shadow_rows[0].trial_mode == "shadow"
-            assert shadow_rows[0].live_reply_text == first_live_reply
-            assert shadow_rows[0].shadow_reply_text != first_live_reply
+            assert shadow_rows[0].live_reply_text == second_live_reply
+            assert shadow_rows[0].shadow_reply_text != second_live_reply
     finally:
         await engine.dispose()
 

@@ -40,7 +40,10 @@ paths:
                       role: { type: string, enum: [user, assistant, system] }
                       content: { type: string, minLength: 1 }
                 expected_output_format: { type: string, enum: [plain_text, structured_json], default: plain_text }
-                output_schema: { type: object, nullable: true }
+                output_schema:
+                  type: object
+                  nullable: true
+                  description: "Required when expected_output_format is structured_json; returns HTTP 422 if omitted or null."
                 variability: { type: number, minimum: 0, maximum: 1, nullable: true }
                 max_output_length: { type: integer, minimum: 1, nullable: true }
                 custom_time_limit_sec: { type: integer, minimum: 1, nullable: true }

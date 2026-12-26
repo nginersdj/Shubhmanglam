@@ -348,7 +348,7 @@ def evaluate_priority_gates(
                 "Kripya thodi der prateeksha karein."
             ),
             emit_alert=should_alert,
-            alert_category="human_help_requested" if should_alert else None,
+            alert_category="angry_human_request" if should_alert else None,
             alert_message=(
                 "User politely requested human assistance" if should_alert else None
             ),
