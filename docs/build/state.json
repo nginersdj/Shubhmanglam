@@ -43,7 +43,7 @@
     "3.2b": { "status": "done", "round": 3, "base_commit": "f88321f6fdf343ec0142fcb90e102be6f4737ddb", "commit": "d639f2b45516b9503cf36d085b482aa7c814ca6b" },
     "3.2c": { "status": "done", "round": 3, "base_commit": "d639f2b45516b9503cf36d085b482aa7c814ca6b", "commit": "15b5a7b95bcd30f88e9234c13bf5c048af576480" },
     "3.2c-fix1": { "status": "done", "round": 3, "base_commit": "15b5a7b95bcd30f88e9234c13bf5c048af576480", "commit": "523009d4d565f3207d13de242c6a8e7c9620616d" },
-    "3.2c-fix2": { "status": "todo", "round": 0, "base_commit": null },
+    "3.2c-fix2": { "status": "awaiting_commit", "round": 3, "base_commit": "489ea3f95e23cc11045e0685ba4304badfbd3948" },
     "3.3":  { "status": "todo", "round": 0, "base_commit": null },
     "4.1a": { "status": "todo", "round": 0, "base_commit": null },
     "4.1b": { "status": "todo", "round": 0, "base_commit": null },

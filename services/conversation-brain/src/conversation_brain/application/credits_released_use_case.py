@@ -29,7 +29,7 @@ class CreditsReleasedCommand:
 
 
 class CreditsReleasedUseCase:
-    """Handles credits.released callbacks with caller_release dedup."""
+    """Handles credits.released with caller_release/timeout_auto_release dedup."""
 
     def __init__(
         self,
@@ -56,7 +56,7 @@ class CreditsReleasedUseCase:
                 return "deduplicated"
 
             if (
-                command.release_reason == "caller_release"
+                command.release_reason in ("caller_release", "timeout_auto_release")
                 and command.hold_id is not None
                 and await uow.notified_released_holds.exists(command.hold_id)
             ):
@@ -133,6 +133,11 @@ class CreditsReleasedUseCase:
         )
 
         async with self._uow_factory() as uow:
+            if (
+                command.release_reason == "timeout_auto_release"
+                and command.hold_id is not None
+            ):
+                await uow.notified_released_holds.record(command.hold_id)
             await uow.processed_events.record(command.event_id, _EVENT_TYPE)
             await uow.commit()
 

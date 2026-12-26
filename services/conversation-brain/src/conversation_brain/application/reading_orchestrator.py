@@ -61,6 +61,7 @@ from conversation_brain.domain.state_machine import (
 )
 from conversation_brain.ports.clients import (
     AstrologyClient,
+    EntitlementCheckResult,
     KundliResult,
     LlmClient,
     MessagingGatewayClient,
@@ -77,6 +78,14 @@ logger = get_logger("conversation_brain.application.reading_orchestrator")
 
 _TURN_LEASE_SECONDS = 120
 _IMMEDIATE_SETTLEMENT_ATTEMPTS = 3
+_ENTITLEMENT_CHECK_ERROR_TEXT = (
+    "Kshama karein, abhi credits check nahi ho pa rahe hain. "
+    "Kripya thodi der baad dobara koshish karein."
+)
+_INSUFFICIENT_CREDITS_TEXT = (
+    "Is gehre prashna ki reading ke liye aapke wallet mein "
+    "paryapt credits nahi hain. Kripya credits recharge karein."
+)
 
 
 @dataclass(frozen=True)
@@ -99,7 +108,7 @@ def _resolve_requested_action(profile: BirthProfile) -> str:
     )
 
 
-def _resolve_entitled_action(ent: Any, requested_action: str) -> str:
+def _resolve_entitled_action(ent: EntitlementCheckResult, requested_action: str) -> str:
     return (
         "deep_question"
         if ent.profile_already_unlocked
@@ -189,6 +198,16 @@ class ReadingOrchestrator:
             )
             return TurnReply(text=decision.question_to_ask), None
 
+        if profile.relationship != "self":
+            return await self._check_entitlement_and_prompt(
+                user=user,
+                state=state,
+                profile=profile,
+                item=item,
+                text=decision.worry or text,
+                topic=decision.topic,
+            )
+
         state.stage = FlowStage.GENERATING_READING
         logger.info(
             "probing_completed",
@@ -276,6 +295,42 @@ class ReadingOrchestrator:
                     return TurnReply(text=answer), None
 
         # Step 2: Paid entitlement check & precautionary notice (0 hold)
+        return await self._check_entitlement_and_prompt(
+            user=user,
+            state=state,
+            profile=profile,
+            item=item,
+            text=text,
+            topic=None,
+        )
+
+    async def _emit_entitlement_failed_alert(
+        self,
+        *,
+        message: str,
+        context: dict[str, Any],
+    ) -> None:
+        await self._alert_sink.emit(
+            AlertPayload(
+                service="conversation-brain",
+                severity="error",
+                category="orders_entitlement_failed",
+                message=message,
+                context=context,
+            )
+        )
+
+    async def _check_entitlement_and_prompt(
+        self,
+        *,
+        user: UserAccount,
+        state: ConversationState,
+        profile: BirthProfile,
+        item: TurnQueueItem,
+        text: str,
+        topic: str | None,
+    ) -> tuple[TurnReply | None, ReadingExecutionRequest | None]:
+        """Check paid entitlement and route to paywall or precautionary notice."""
         if self._orders_client is None:
             return TurnReply(text="Namaste! Aap apna sawaal pooch sakte hain."), None
 
@@ -289,141 +344,159 @@ class ReadingOrchestrator:
                 turn_id=item.turn_id,
             )
         except (OrdersConflictError, OrdersTransientError, OrdersPermanentError) as exc:
-            await self._alert_sink.emit(
-                AlertPayload(
-                    service="conversation-brain",
-                    severity="error",
-                    category="orders_entitlement_failed",
-                    message=f"Entitlement check failed: {exc.domain_status}",
-                    context={
-                        "trace_id": item.trace_id,
-                        "turn_id": item.turn_id,
-                        "user_id": user.user_id,
-                    },
-                )
+            await self._emit_entitlement_failed_alert(
+                message=f"Entitlement check failed: {exc.domain_status}",
+                context={
+                    "trace_id": item.trace_id,
+                    "turn_id": item.turn_id,
+                    "user_id": user.user_id,
+                },
             )
+            return TurnReply(text=_ENTITLEMENT_CHECK_ERROR_TEXT), None
+
+        if not ent.eligible:
             return (
-                TurnReply(
-                    text=(
-                        "Kshama karein, abhi credits check nahi ho pa rahe hain. "
-                        "Kripya thodi der baad dobara koshish karein."
-                    )
+                await self._handle_insufficient_credits(
+                    user=user,
+                    state=state,
+                    item=item,
+                    text=text,
                 ),
                 None,
             )
 
-        if not ent.eligible:
-            now = self._clock()
-            daily_cap = int(await self._config_store.get("paywall_daily_cap"))
-            min_gap_hours = int(await self._config_store.get("paywall_min_gap_hours"))
-            decision = evaluate_paywall_pitch(
+        resolved_topic = topic or detect_topic(text)
+        action_type = _resolve_entitled_action(ent, requested_action)
+        return (
+            self._stage_precautionary_prompt(
+                user=user,
+                state=state,
+                profile=profile,
+                item=item,
                 text=text,
-                now=now,
-                paywall_pitches_today=state.paywall_pitches_today,
-                paywall_pitch_date_ist=state.paywall_pitch_date_ist,
-                last_paywall_pitch_at=state.last_paywall_pitch_at,
-                non_ack_turns_since_pitch=state.non_ack_turns_since_pitch,
-                paywall_daily_cap=daily_cap,
-                paywall_min_gap_hours=min_gap_hours,
-            )
-            state.paywall_pitches_today = decision.updated_pitches_today
-            state.paywall_pitch_date_ist = decision.updated_pitch_date_ist
-            state.non_ack_turns_since_pitch = decision.updated_non_ack_turns
-            state.pending_payment_question = text
+                topic=resolved_topic,
+                action_type=action_type,
+                credits_required=ent.credits_required,
+            ),
+            None,
+        )
 
-            if not decision.allow_pitch:
-                logger.info(
-                    "paid_reading_paywall_suppressed",
-                    trace_id=item.trace_id,
-                    turn_id=item.turn_id,
-                    user_id=user.user_id,
-                    stage=state.stage.value,
-                    status=decision.reason,
-                )
-                return (
-                    TurnReply(
-                        text=(
-                            "Ji, main aapki baat samajh raha hoon. Jab aap "
-                            "taiyaar hon, toh is gehre prashna ki poori reading "
-                            "ke liye credits jodkar mujhse pooch sakte hain."
-                        )
-                    ),
-                    None,
-                )
+    async def _handle_insufficient_credits(
+        self,
+        *,
+        user: UserAccount,
+        state: ConversationState,
+        item: TurnQueueItem,
+        text: str,
+    ) -> TurnReply:
+        """Apply paywall anti-spam cadence and optionally start a payment link."""
+        assert self._orders_client is not None
+        now = self._clock()
+        daily_cap = int(await self._config_store.get("paywall_daily_cap"))
+        min_gap_hours = int(await self._config_store.get("paywall_min_gap_hours"))
+        decision = evaluate_paywall_pitch(
+            text=text,
+            now=now,
+            paywall_pitches_today=state.paywall_pitches_today,
+            paywall_pitch_date_ist=state.paywall_pitch_date_ist,
+            last_paywall_pitch_at=state.last_paywall_pitch_at,
+            non_ack_turns_since_pitch=state.non_ack_turns_since_pitch,
+            paywall_daily_cap=daily_cap,
+            paywall_min_gap_hours=min_gap_hours,
+        )
+        state.paywall_pitches_today = decision.updated_pitches_today
+        state.paywall_pitch_date_ist = decision.updated_pitch_date_ist
+        state.non_ack_turns_since_pitch = decision.updated_non_ack_turns
+        state.pending_payment_question = text
 
-            state.last_paywall_pitch_at = now
-            offers: list[dict[str, Any]] = []
-            try:
-                offers = await self._orders_client.get_catalog_offers(
-                    user_id=user.user_id,
-                    trace_id=item.trace_id,
-                )
-            except (OrdersConflictError, OrdersTransientError, OrdersPermanentError):
-                offers = []
-
-            payment_url: str | None = None
-            if offers:
-                first_offer = offers[0]
-                pack_id = str(first_offer.get("pack_id") or first_offer.get("id") or "")
-                if pack_id:
-                    try:
-                        started = await self._orders_client.start_payment(
-                            user_id=user.user_id,
-                            pack_id=pack_id,
-                            idempotency_key=f"pay:{item.turn_id}",
-                            trace_id=item.trace_id,
-                        )
-                        raw_url = started.get("payment_url")
-                        if isinstance(raw_url, str) and raw_url.strip():
-                            payment_url = raw_url.strip()
-                        payment_mode = started.get("payment_mode") or started.get(
-                            "mode"
-                        )
-                        if payment_mode == "manual_upi":
-                            oid = started.get("order_id")
-                            if isinstance(oid, str) and oid.strip():
-                                state.pending_payment_order_id = oid.strip()
-                                state.pending_utr_claim = True
-                    except (
-                        OrdersConflictError,
-                        OrdersTransientError,
-                        OrdersPermanentError,
-                    ):
-                        payment_url = None
-
+        if not decision.allow_pitch:
             logger.info(
-                "paid_reading_paywall_pitched",
+                "paid_reading_paywall_suppressed",
                 trace_id=item.trace_id,
                 turn_id=item.turn_id,
                 user_id=user.user_id,
                 stage=state.stage.value,
-                status="insufficient_credits",
+                status=decision.reason,
             )
-            if payment_url:
-                return (
-                    TurnReply(
-                        text=(
-                            "Is gehre prashna ki poori reading ke liye kripya "
-                            f"credits recharge karein: {payment_url}"
-                        )
-                    ),
-                    None,
+            return TurnReply(
+                text=(
+                    "Ji, main aapki baat samajh raha hoon. Jab aap "
+                    "taiyaar hon, toh is gehre prashna ki poori reading "
+                    "ke liye credits jodkar mujhse pooch sakte hain."
                 )
-            return (
-                TurnReply(
-                    text=(
-                        "Is gehre prashna ki reading ke liye aapke wallet mein "
-                        "paryapt credits nahi hain. Kripya credits recharge karein."
-                    )
-                ),
-                None,
             )
 
-        topic = detect_topic(text)
-        action_type = _resolve_entitled_action(ent, requested_action)
+        state.last_paywall_pitch_at = now
+        offers: list[dict[str, Any]] = []
+        try:
+            offers = await self._orders_client.get_catalog_offers(
+                user_id=user.user_id,
+                trace_id=item.trace_id,
+            )
+        except (OrdersConflictError, OrdersTransientError, OrdersPermanentError):
+            offers = []
+
+        payment_url: str | None = None
+        if offers:
+            first_offer = offers[0]
+            pack_id = str(first_offer.get("pack_id") or first_offer.get("id") or "")
+            if pack_id:
+                try:
+                    started = await self._orders_client.start_payment(
+                        user_id=user.user_id,
+                        pack_id=pack_id,
+                        idempotency_key=f"pay:{item.turn_id}",
+                        trace_id=item.trace_id,
+                    )
+                    raw_url = started.get("payment_url")
+                    if isinstance(raw_url, str) and raw_url.strip():
+                        payment_url = raw_url.strip()
+                    payment_mode = started.get("payment_mode") or started.get("mode")
+                    if payment_mode == "manual_upi":
+                        oid = started.get("order_id")
+                        if isinstance(oid, str) and oid.strip():
+                            state.pending_payment_order_id = oid.strip()
+                            state.pending_utr_claim = True
+                except (
+                    OrdersConflictError,
+                    OrdersTransientError,
+                    OrdersPermanentError,
+                ):
+                    payment_url = None
+
+        logger.info(
+            "paid_reading_paywall_pitched",
+            trace_id=item.trace_id,
+            turn_id=item.turn_id,
+            user_id=user.user_id,
+            stage=state.stage.value,
+            status="insufficient_credits",
+        )
+        if payment_url:
+            return TurnReply(
+                text=(
+                    "Is gehre prashna ki poori reading ke liye kripya "
+                    f"credits recharge karein: {payment_url}"
+                )
+            )
+        return TurnReply(text=_INSUFFICIENT_CREDITS_TEXT)
+
+    def _stage_precautionary_prompt(
+        self,
+        *,
+        user: UserAccount,
+        state: ConversationState,
+        profile: BirthProfile,
+        item: TurnQueueItem,
+        text: str,
+        topic: str,
+        action_type: str,
+        credits_required: int,
+    ) -> TurnReply:
+        """Persist pending precautionary confirmation and return interactive reply."""
         state.pending_precautionary_json = {
             "action_type": action_type,
-            "credits_required": ent.credits_required,
+            "credits_required": credits_required,
             "profile_id": profile.profile_id,
             "question": text,
             "topic": topic,
@@ -437,14 +510,11 @@ class ReadingOrchestrator:
             stage=FlowStage.AWAITING_PRECAUTIONARY_CONFIRM.value,
             status="awaiting_confirm",
         )
-        prompt = _build_precautionary_prompt(ent.credits_required)
-        return (
-            TurnReply(
-                text=prompt,
-                message_type="interactive",
-                interactive=precautionary_buttons(prompt),
-            ),
-            None,
+        prompt = _build_precautionary_prompt(credits_required)
+        return TurnReply(
+            text=prompt,
+            message_type="interactive",
+            interactive=precautionary_buttons(prompt),
         )
 
     async def handle_precautionary_reply(
@@ -751,10 +821,26 @@ class ReadingOrchestrator:
                     user_id=req.user.user_id,
                     reason=abort_state["reason"],
                 )
-                if abort_state["reason"] != "hold_expired":
-                    await self._record_and_release_hold(req=req, hold_id=hold_id)
+                if abort_state["reason"] == "hold_expired":
+                    async with self._uow_factory() as uow:
+                        already_notified = await uow.notified_released_holds.exists(
+                            hold_id
+                        )
+                        if not already_notified:
+                            await uow.notified_released_holds.record(hold_id)
+                        st = await uow.states.get_for_update(req.user.user_id)
+                        if st is not None and st.stage == FlowStage.GENERATING_READING:
+                            st.stage = (
+                                FlowStage.POST_OVERVIEW
+                                if st.has_received_free_overview
+                                else FlowStage.PROBING
+                            )
+                            await uow.states.save(st)
+                        await uow.commit()
+                    if already_notified:
+                        return
                 else:
-                    await self._reset_stage_after_abort(req.user.user_id)
+                    await self._record_and_release_hold(req=req, hold_id=hold_id)
                 await self._send_text(
                     req.item,
                     idempotency_key=f"msg:{req.item.turn_id}:apology:a1",
@@ -1314,25 +1400,60 @@ class ReadingOrchestrator:
 
         requested_action = _resolve_requested_action(profile)
         topic = detect_topic(question)
+        trace_id = generate_id("trc_")
+
+        ent: EntitlementCheckResult | None = None
+        if self._orders_client is not None:
+            try:
+                ent = await self._orders_client.check_entitlement(
+                    user_id=user_id,
+                    action_type=requested_action,
+                    profile_id=profile.profile_id,
+                    trace_id=trace_id,
+                )
+            except (
+                OrdersConflictError,
+                OrdersTransientError,
+                OrdersPermanentError,
+            ) as exc:
+                await self._emit_entitlement_failed_alert(
+                    message=(
+                        f"Post-payment entitlement check failed: {exc.domain_status}"
+                    ),
+                    context={
+                        "trace_id": trace_id,
+                        "user_id": user_id,
+                        "job_id": job_id,
+                        "profile_id": profile.profile_id,
+                    },
+                )
+                await self._gateway_client.send_message(
+                    channel=user.channel,
+                    channel_user_id=user.channel_user_id,
+                    message_type="text",
+                    idempotency_key=f"msg:postpay:{job_id}:ent_err:a1",
+                    text=_ENTITLEMENT_CHECK_ERROR_TEXT,
+                )
+                return
+
+        if ent is not None and not ent.eligible:
+            await self._gateway_client.send_message(
+                channel=user.channel,
+                channel_user_id=user.channel_user_id,
+                message_type="text",
+                idempotency_key=f"msg:postpay:{job_id}:paywall:a1",
+                text=_INSUFFICIENT_CREDITS_TEXT,
+            )
+            return
+
+        action_type = (
+            _resolve_entitled_action(ent, requested_action)
+            if ent is not None
+            else requested_action
+        )
 
         if not pre_payment_confirmed:
-            credits_required = 1
-            action_type = requested_action
-            if self._orders_client is not None:
-                try:
-                    ent = await self._orders_client.check_entitlement(
-                        user_id=user_id,
-                        action_type=requested_action,
-                        profile_id=profile.profile_id,
-                    )
-                    credits_required = ent.credits_required or 1
-                    action_type = _resolve_entitled_action(ent, requested_action)
-                except (
-                    OrdersConflictError,
-                    OrdersTransientError,
-                    OrdersPermanentError,
-                ):
-                    pass
+            credits_required = ent.credits_required if ent is not None else 1
 
             async with self._uow_factory() as uow:
                 st = await uow.states.get_for_update(user_id)
@@ -1370,14 +1491,14 @@ class ReadingOrchestrator:
                 "job_id": job_id,
                 "items": [{"item_index": 0, "text": question}],
             },
-            trace_id=generate_id("trc_"),
+            trace_id=trace_id,
         )
         await self.execute_reading(
             ReadingExecutionRequest(
                 user=user,
                 profile=profile,
                 item=item,
-                action_type=requested_action,
+                action_type=action_type,
                 question=question,
                 topic=topic,
             )
