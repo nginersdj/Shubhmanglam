@@ -980,10 +980,32 @@
       ]
     },
     {
+      "id": "3.2c-fix2",
+      "phase": "P7",
+      "title": "conversation-brain Family Profile Probing Entitlement, Post-Pay Unlocked Check & LOW Cleanups",
+      "depends_on": ["3.2c-fix1"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/orders-payments.yaml",
+        "docs/tech/contracts/api/conversation-brain.yaml",
+        "docs/build/phases/P7/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "conversation-brain#fix2"
+      ]
+    },
+    {
       "id": "3.3",
       "phase": "P8",
       "title": "conversation-brain Legacy, Conversational v2 & Agent Trial / Shadow Flows",
-      "depends_on": ["3.2c-fix1"],
+      "depends_on": ["3.2c-fix2"],
       "folders": [
         "services/conversation-brain/",
         "docker-compose.yml"
