@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -31,6 +33,7 @@ from conversation_brain.ports.clients import (
     BatchDeleteResult,
     ChartImageResult,
     EntitlementCheckResult,
+    HoldHeartbeatResult,
     HoldSettlementResult,
     KundliResult,
     LocationCandidate,
@@ -40,6 +43,7 @@ from conversation_brain.ports.clients import (
     ReserveHoldResult,
     SendMessageResult,
     SpendCreditsResult,
+    TransitsResult,
 )
 
 
@@ -71,6 +75,14 @@ class FakeMessagingGatewayClient:
         self.reachability_by_user: dict[tuple[str, str], ReachabilityResult] = {}
         self.reachability_errors: dict[tuple[str, str], Exception] = {}
         self.default_send_status: str = "Accepted"
+        self.send_outcomes: list[SendMessageResult | str] = []
+        self.send_handler: (
+            Callable[
+                [SentMessageCall],
+                SendMessageResult | Awaitable[SendMessageResult] | None,
+            ]
+            | None
+        ) = None
         self._msg_counter: int = 0
 
     async def send_message(
@@ -88,20 +100,35 @@ class FakeMessagingGatewayClient:
         turn_id: str | None = None,
     ) -> SendMessageResult:
         self._msg_counter += 1
-        self.sent_messages.append(
-            SentMessageCall(
-                channel=channel,
-                channel_user_id=channel_user_id,
-                message_type=message_type,
-                idempotency_key=idempotency_key,
-                text=text,
-                media_id=media_id,
-                fallback_text=fallback_text,
-                caption=caption,
-                interactive=interactive,
-                turn_id=turn_id,
-            )
+        call = SentMessageCall(
+            channel=channel,
+            channel_user_id=channel_user_id,
+            message_type=message_type,
+            idempotency_key=idempotency_key,
+            text=text,
+            media_id=media_id,
+            fallback_text=fallback_text,
+            caption=caption,
+            interactive=interactive,
+            turn_id=turn_id,
         )
+        self.sent_messages.append(call)
+        if self.send_handler is not None:
+            handled = self.send_handler(call)
+            if isinstance(handled, Awaitable):
+                handled = await handled
+            if handled is not None:
+                return handled
+        if self.send_outcomes:
+            nxt = self.send_outcomes.pop(0)
+            if isinstance(nxt, SendMessageResult):
+                return nxt
+            return SendMessageResult(
+                status=nxt,
+                message_id=f"msg_fake_{self._msg_counter}"
+                if nxt == "Accepted"
+                else None,
+            )
         return SendMessageResult(
             status=self.default_send_status,
             message_id=f"msg_fake_{self._msg_counter}",
@@ -146,6 +173,7 @@ class FakeOrdersClient:
         self.entitlement_calls: list[dict[str, Any]] = []
         self.spend_calls: list[dict[str, Any]] = []
         self.reserve_hold_calls: list[dict[str, Any]] = []
+        self.heartbeat_calls: list[dict[str, Any]] = []
         self.errors_by_hold: dict[str, list[Exception | None]] = {}
         self.default_error: Exception | None = None
         self.entitlement_responses: list[EntitlementCheckResult] = []
@@ -162,6 +190,10 @@ class FakeOrdersClient:
         )
         self.spend_error: Exception | None = None
         self.reserve_hold_error: Exception | None = None
+        self.reserve_hold_outcomes: list[ReserveHoldResult | Exception] = []
+        self.heartbeat_outcomes: list[HoldHeartbeatResult | Exception] = []
+        self.heartbeat_error: Exception | None = None
+        self.on_release: Callable[[str], None] | None = None
         self._hold_counter: int = 0
 
     def set_outcomes(self, hold_id: str, outcomes: list[Exception | None]) -> None:
@@ -244,6 +276,11 @@ class FakeOrdersClient:
                 "trace_id": trace_id,
             }
         )
+        if self.reserve_hold_outcomes:
+            outcome = self.reserve_hold_outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
         if self.reserve_hold_error is not None:
             raise self.reserve_hold_error
         self._hold_counter += 1
@@ -251,6 +288,33 @@ class FakeOrdersClient:
             status="Success",
             hold_id=f"hld_fake_{self._hold_counter}",
             credits_held=1,
+        )
+
+    async def heartbeat_hold(
+        self,
+        *,
+        hold_id: str,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> HoldHeartbeatResult:
+        self.heartbeat_calls.append(
+            {
+                "hold_id": hold_id,
+                "trace_id": trace_id,
+                "turn_id": turn_id,
+            }
+        )
+        if self.heartbeat_outcomes:
+            outcome = self.heartbeat_outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        if self.heartbeat_error is not None:
+            raise self.heartbeat_error
+        return HoldHeartbeatResult(
+            status="Success",
+            hold_id=hold_id,
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
         )
 
     async def release_hold(
@@ -262,6 +326,8 @@ class FakeOrdersClient:
         trace_id: str | None = None,
         turn_id: str | None = None,
     ) -> HoldSettlementResult:
+        if self.on_release is not None:
+            self.on_release(hold_id)
         self.calls.append(
             HoldSettlementCall(
                 action="release",
@@ -309,33 +375,58 @@ class FakeOrdersClient:
 
 
 class FakeLlmClient:
-    """Deterministic fake LlmClient (optionally configured to raise)."""
+    """Deterministic fake LlmClient (configurable to raise or queue responses)."""
 
     def __init__(self, *, fail_with: Exception | None = None) -> None:
         self.fail_with = fail_with
         self.calls: list[dict[str, Any]] = []
+        self.responses_by_task_type: dict[str, list[dict[str, Any] | Exception]] = {}
+        self.response_handler: (
+            Callable[
+                [dict[str, Any]], dict[str, Any] | Awaitable[dict[str, Any]] | None
+            ]
+            | None
+        ) = None
+        self.delay_sec: float = 0.0
 
     async def generate(
         self,
         *,
         task_type: str,
         instructions: str,
-        inputs: dict[str, Any],
+        inputs: list[dict[str, str]] | dict[str, Any],
         expected_output_format: str = "plain_text",
         output_schema: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
     ) -> dict[str, Any]:
-        self.calls.append(
-            {
-                "task_type": task_type,
-                "instructions": instructions,
-                "inputs": inputs,
-                "expected_output_format": expected_output_format,
-                "output_schema": output_schema,
-            }
-        )
+        call = {
+            "task_type": task_type,
+            "instructions": instructions,
+            "inputs": inputs,
+            "expected_output_format": expected_output_format,
+            "output_schema": output_schema,
+            "trace_id": trace_id,
+            "turn_id": turn_id,
+        }
+        self.calls.append(call)
+        if self.delay_sec > 0:
+            await asyncio.sleep(self.delay_sec)
+        if self.response_handler is not None:
+            handled = self.response_handler(call)
+            if isinstance(handled, Awaitable):
+                handled = await handled
+            if handled is not None:
+                return handled
+        queue = self.responses_by_task_type.get(task_type)
+        if queue:
+            nxt = queue.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
         if self.fail_with is not None:
             raise self.fail_with
-        return {"status": "Success", "text": "Namaste"}
+        return {"status": "Success", "text": "Namaste", "result_text": "Namaste"}
 
 
 class FakeVoiceSpeechClient:
@@ -429,7 +520,12 @@ class FakeAstrologyClient:
     def __init__(self) -> None:
         self.resolve_calls: list[dict[str, Any]] = []
         self.chart_calls: list[dict[str, Any]] = []
+        self.get_chart_calls: list[dict[str, Any]] = []
+        self.get_transits_calls: list[dict[str, Any]] = []
         self.chart_image_calls: list[dict[str, Any]] = []
+        self.get_chart_outcomes: list[KundliResult | Exception] = []
+        self.get_transits_outcomes: list[TransitsResult | Exception] = []
+        self.get_transits_error: Exception | None = None
         self.location_responses: dict[str, LocationResolveResult | Exception] = {}
         self.default_location = LocationResolveResult(
             match_type="exact",
@@ -545,6 +641,75 @@ class FakeAstrologyClient:
             reused=not force_regenerate,
         )
 
+    async def get_chart(
+        self,
+        *,
+        kundli_id: str,
+        reference_date: str | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> KundliResult:
+        self.get_chart_calls.append(
+            {
+                "kundli_id": kundli_id,
+                "reference_date": reference_date,
+                "trace_id": trace_id,
+                "turn_id": turn_id,
+            }
+        )
+        if self.get_chart_outcomes:
+            outcome = self.get_chart_outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        if self.chart_error is not None:
+            raise self.chart_error
+        return KundliResult(
+            kundli_id=kundli_id,
+            cache_hit=True,
+            raw_data={
+                "kundli_id": kundli_id,
+                "lagna": "Mesh",
+                "moon_sign": "Vrishabha",
+                "active_dasha": "Jupiter-Saturn",
+            },
+        )
+
+    async def get_transits(
+        self,
+        *,
+        kundli_id: str,
+        reference_date: str | None = None,
+        include_marriage_windows: bool = True,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> TransitsResult:
+        self.get_transits_calls.append(
+            {
+                "kundli_id": kundli_id,
+                "reference_date": reference_date,
+                "include_marriage_windows": include_marriage_windows,
+                "trace_id": trace_id,
+                "turn_id": turn_id,
+            }
+        )
+        if self.get_transits_outcomes:
+            outcome = self.get_transits_outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        if self.get_transits_error is not None:
+            raise self.get_transits_error
+        return TransitsResult(
+            kundli_id=kundli_id,
+            status="Success",
+            raw_data={
+                "kundli_id": kundli_id,
+                "jupiter_transit": "Taurus",
+                "marriage_windows": [] if not include_marriage_windows else ["2027-Q1"],
+            },
+        )
+
 
 class FakeAlertSink:
     """Captures emitted AlertPayload instances."""
@@ -616,6 +781,7 @@ class InMemoryBrainStore:
         self.crisis_jobs: dict[str, CrisisCheckInJob] = {}
         self.delayed_jobs: dict[str, DelayedFlowJob] = {}
         self.hold_settlement_outbox: dict[str, HoldSettlementOutboxItem] = {}
+        self.notified_released_holds: set[str] = set()
 
 
 class _InMemoryUserRepo:
@@ -800,6 +966,19 @@ class _InMemoryTurnQueueRepo:
         self._store.turn_queue[item.turn_id] = item
         return item
 
+    async def renew_lease(
+        self,
+        turn_id: str,
+        *,
+        locked_until: datetime,
+    ) -> None:
+        item = self._store.turn_queue.get(turn_id)
+        if item is not None:
+            item.locked_until = locked_until
+            state = self._store.states.get(item.user_id)
+            if state is not None and state.active_turn_id == turn_id:
+                state.active_turn_locked_until = locked_until
+
     async def count_by_status(self) -> dict[str, int]:
         counts: dict[str, int] = {}
         for item in self._store.turn_queue.values():
@@ -947,6 +1126,17 @@ class _InMemoryOutboxRepo:
         return list(self._store.hold_settlement_outbox.values())
 
 
+class _InMemoryNotifiedReleasedHoldRepo:
+    def __init__(self, store: InMemoryBrainStore) -> None:
+        self._store = store
+
+    async def record(self, hold_id: str) -> None:
+        self._store.notified_released_holds.add(hold_id)
+
+    async def exists(self, hold_id: str) -> bool:
+        return hold_id in self._store.notified_released_holds
+
+
 class InMemoryBrainUnitOfWork:
     """In-memory BrainUnitOfWork backed by InMemoryBrainStore."""
 
@@ -962,6 +1152,7 @@ class InMemoryBrainUnitOfWork:
         self.crisis_jobs = _InMemoryCrisisJobRepo(store)
         self.delayed_jobs = _InMemoryDelayedJobRepo(store)
         self.hold_settlement_outbox = _InMemoryOutboxRepo(store)
+        self.notified_released_holds = _InMemoryNotifiedReleasedHoldRepo(store)
         self.committed = False
         self.rolled_back = False
 

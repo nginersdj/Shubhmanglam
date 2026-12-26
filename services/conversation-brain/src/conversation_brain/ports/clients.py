@@ -29,6 +29,20 @@ class HoldSettlementResult:
 
 
 @dataclass(frozen=True)
+class HoldHeartbeatResult:
+    status: str
+    hold_id: str
+    expires_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class TransitsResult:
+    kundli_id: str
+    status: str = "Success"
+    raw_data: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
 class BatchDeleteResult:
     deleted_count: int
     results: dict[str, str] | None = None
@@ -156,6 +170,25 @@ class AstrologyClient(Protocol):
         turn_id: str | None = None,
     ) -> ChartImageResult: ...
 
+    async def get_chart(
+        self,
+        *,
+        kundli_id: str,
+        reference_date: str | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> KundliResult: ...
+
+    async def get_transits(
+        self,
+        *,
+        kundli_id: str,
+        reference_date: str | None = None,
+        include_marriage_windows: bool = True,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> TransitsResult: ...
+
 
 class MessagingGatewayClient(Protocol):
     async def send_message(
@@ -240,6 +273,14 @@ class OrdersClient(Protocol):
         turn_id: str | None = None,
     ) -> HoldSettlementResult: ...
 
+    async def heartbeat_hold(
+        self,
+        *,
+        hold_id: str,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> HoldHeartbeatResult: ...
+
 
 class LlmClient(Protocol):
     async def generate(
@@ -247,9 +288,11 @@ class LlmClient(Protocol):
         *,
         task_type: str,
         instructions: str,
-        inputs: dict[str, Any],
+        inputs: list[dict[str, str]] | dict[str, Any],
         expected_output_format: str = "plain_text",
         output_schema: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
     ) -> dict[str, Any]: ...
 
 

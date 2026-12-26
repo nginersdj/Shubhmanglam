@@ -18,6 +18,10 @@ from conversation_brain.application.birth_collection_service import (
 from conversation_brain.application.chart_reuse_service import ChartReuseService
 from conversation_brain.application.compaction_service import CompactionService
 from conversation_brain.application.dto import ProcessTurnResult
+from conversation_brain.application.reading_orchestrator import (
+    ReadingExecutionRequest,
+    ReadingOrchestrator,
+)
 from conversation_brain.domain.birth_rules import (
     BirthUncertaintyDefaults,
     detect_family_relationship,
@@ -54,6 +58,7 @@ from conversation_brain.ports.clients import (
     OrdersClient,
     VoiceSpeechClient,
 )
+from conversation_brain.ports.providers import ScriptureKnowledgePort
 from conversation_brain.ports.repositories import BrainUnitOfWork
 
 TURN_LEASE_SECONDS = 120
@@ -77,6 +82,7 @@ class ProcessTurnUseCase:
         astrology_client: AstrologyClient | None = None,
         orders_client: OrdersClient | None = None,
         media_client: MediaClient | None = None,
+        scripture_port: ScriptureKnowledgePort | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._uow_factory = uow_factory
@@ -87,6 +93,7 @@ class ProcessTurnUseCase:
         self._astrology_client = astrology_client
         self._orders_client = orders_client
         self._media_client = media_client
+        self._scripture_port = scripture_port
         self._clock = clock
         self._birth_service = BirthCollectionService(
             astrology_client=astrology_client,
@@ -101,6 +108,18 @@ class ProcessTurnUseCase:
         self._compaction_service = CompactionService(
             llm_client=llm_client,
             alert_sink=alert_sink,
+        )
+        self._reading_orchestrator = ReadingOrchestrator(
+            uow_factory=uow_factory,
+            gateway_client=gateway_client,
+            orders_client=orders_client,
+            astrology_client=astrology_client,
+            llm_client=llm_client,
+            scripture_port=scripture_port,
+            compaction_service=self._compaction_service,
+            alert_sink=alert_sink,
+            config_store=config_store,
+            clock=clock,
         )
 
     async def claim_and_process_next(self) -> ProcessTurnResult | None:
@@ -257,12 +276,17 @@ class ProcessTurnUseCase:
         child_safe_cutoff_years = int(
             await self._config_store.get("child_safe_cutoff_years")
         )
+        max_free_probes = int(await self._config_store.get("max_free_probes"))
+        max_free_followups = int(
+            await self._config_store.get("max_free_followups_per_reading")
+        )
         raw_uncertainty = await self._config_store.get("birth_uncertainty_defaults")
         uncertainty_defaults = BirthUncertaintyDefaults.from_config(
             raw_uncertainty if isinstance(raw_uncertainty, dict) else None
         )
 
         downstream_reply: TurnReply | None = None
+        reading_request: ReadingExecutionRequest | None = None
         stage_after: str = FlowStage.ONBOARDING.value
 
         async with self._uow_factory() as uow:
@@ -284,7 +308,7 @@ class ProcessTurnUseCase:
 
             if decision.should_continue:
                 effective_text = decision.replay_text or text
-                downstream_reply = await self._continue_after_gates(
+                downstream_reply, reading_request = await self._continue_after_gates(
                     uow=uow,
                     user=user,
                     state=state,
@@ -298,6 +322,8 @@ class ProcessTurnUseCase:
                     compaction_threshold_pct=compaction_threshold_pct,
                     underage_cutoff_years=underage_cutoff_years,
                     child_safe_cutoff_years=child_safe_cutoff_years,
+                    max_free_probes=max_free_probes,
+                    max_free_followups=max_free_followups,
                     uncertainty_defaults=uncertainty_defaults,
                 )
 
@@ -356,6 +382,9 @@ class ProcessTurnUseCase:
                 turn_id=item.turn_id,
             )
 
+        if reading_request is not None:
+            await self._reading_orchestrator.execute_reading(reading_request)
+
     async def _continue_after_gates(
         self,
         *,
@@ -372,8 +401,10 @@ class ProcessTurnUseCase:
         compaction_threshold_pct: int,
         underage_cutoff_years: int,
         child_safe_cutoff_years: int,
+        max_free_probes: int,
+        max_free_followups: int,
         uncertainty_defaults: BirthUncertaintyDefaults,
-    ) -> TurnReply | None:
+    ) -> tuple[TurnReply | None, ReadingExecutionRequest | None]:
         """Downstream orchestration after priority gates and consent pass."""
         if (
             user.consent_status == ConsentStatus.ACCEPTED
@@ -427,12 +458,13 @@ class ProcessTurnUseCase:
         ) or detect_explicit_language_request(text) is not None
 
         reply: TurnReply | None
+        reading_req: ReadingExecutionRequest | None = None
         if is_lang_switch_turn:
             reply = TurnReply(
                 text=f"Got it! I will continue in {user.language.title()}."
             )
         else:
-            reply = await self._route_domain_turn(
+            reply, reading_req = await self._route_domain_turn(
                 uow=uow,
                 user=user,
                 state=state,
@@ -444,6 +476,8 @@ class ProcessTurnUseCase:
                 max_city_attempts=max_city_attempts,
                 underage_cutoff_years=underage_cutoff_years,
                 child_safe_cutoff_years=child_safe_cutoff_years,
+                max_free_probes=max_free_probes,
+                max_free_followups=max_free_followups,
                 uncertainty_defaults=uncertainty_defaults,
             )
 
@@ -478,7 +512,7 @@ class ProcessTurnUseCase:
                 )
             )
 
-        return reply
+        return reply, reading_req
 
     async def _route_domain_turn(
         self,
@@ -494,32 +528,10 @@ class ProcessTurnUseCase:
         max_city_attempts: int,
         underage_cutoff_years: int,
         child_safe_cutoff_years: int,
+        max_free_probes: int,
+        max_free_followups: int,
         uncertainty_defaults: BirthUncertaintyDefaults,
-    ) -> TurnReply | None:
-        if (
-            state.pending_precautionary_json is not None
-            or state.stage == FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
-        ):
-            return await self._birth_service.handle_precautionary_reply(
-                uow,
-                user=user,
-                state=state,
-                item=item,
-                text=text,
-                interactive_reply=interactive_reply,
-            )
-
-        if state.stage == FlowStage.CITY_DISAMBIGUATION:
-            return await self._birth_service.handle_city_disambiguation(
-                uow,
-                user=user,
-                state=state,
-                item=item,
-                text=text,
-                interactive_reply=interactive_reply,
-                max_attempts=max_city_attempts,
-            )
-
+    ) -> tuple[TurnReply | None, ReadingExecutionRequest | None]:
         active_profile = (
             await uow.profiles.get_by_id(user.active_profile_id)
             if user.active_profile_id
@@ -530,27 +542,6 @@ class ProcessTurnUseCase:
             and active_profile.confirmation_status
             == ProfileConfirmStatus.CONFIRMED.value
         )
-
-        if state.stage == FlowStage.BIRTH_COLLECTION and not profile_is_confirmed:
-            if (
-                self._astrology_client is None
-                and self._orders_client is None
-                and self._media_client is None
-            ):
-                return None
-            return await self._birth_service.handle_birth_collection(
-                uow,
-                user=user,
-                state=state,
-                item=item,
-                text=text,
-                interactive_reply=interactive_reply,
-                reference_date=reference_date,
-                defaults=uncertainty_defaults,
-                auto_confirm_readback_count=auto_confirm_readback_count,
-                underage_cutoff_years=underage_cutoff_years,
-                child_safe_cutoff_years=child_safe_cutoff_years,
-            )
 
         if (
             active_profile is not None
@@ -564,28 +555,102 @@ class ProcessTurnUseCase:
                 turn_id=item.turn_id,
             )
             if outcome.media_id is not None:
-                return TurnReply(
-                    message_type="image",
-                    media_id=outcome.media_id,
-                    caption="Yeh rahi aapki Janam Kundli.",
+                return (
+                    TurnReply(
+                        message_type="image",
+                        media_id=outcome.media_id,
+                        caption="Yeh rahi aapki Janam Kundli.",
+                    ),
+                    None,
                 )
-            return TurnReply(text=outcome.apology_text)
+            return TurnReply(text=outcome.apology_text), None
+
+        if (
+            state.pending_precautionary_json is not None
+            or state.stage == FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
+        ):
+            pending_action = (
+                str(state.pending_precautionary_json.get("action_type") or "")
+                if isinstance(state.pending_precautionary_json, dict)
+                else ""
+            )
+            if pending_action == "post_confirm_edit":
+                return (
+                    await self._birth_service.handle_precautionary_reply(
+                        uow,
+                        user=user,
+                        state=state,
+                        item=item,
+                        text=text,
+                        interactive_reply=interactive_reply,
+                    ),
+                    None,
+                )
+            return await self._reading_orchestrator.handle_precautionary_reply(
+                uow,
+                user=user,
+                state=state,
+                item=item,
+                text=text,
+                interactive_reply=interactive_reply,
+            )
+
+        if state.stage == FlowStage.CITY_DISAMBIGUATION:
+            return (
+                await self._birth_service.handle_city_disambiguation(
+                    uow,
+                    user=user,
+                    state=state,
+                    item=item,
+                    text=text,
+                    interactive_reply=interactive_reply,
+                    max_attempts=max_city_attempts,
+                ),
+                None,
+            )
+
+        if state.stage == FlowStage.BIRTH_COLLECTION and not profile_is_confirmed:
+            if (
+                self._astrology_client is None
+                and self._orders_client is None
+                and self._media_client is None
+            ):
+                return None, None
+            return (
+                await self._birth_service.handle_birth_collection(
+                    uow,
+                    user=user,
+                    state=state,
+                    item=item,
+                    text=text,
+                    interactive_reply=interactive_reply,
+                    reference_date=reference_date,
+                    defaults=uncertainty_defaults,
+                    auto_confirm_readback_count=auto_confirm_readback_count,
+                    underage_cutoff_years=underage_cutoff_years,
+                    child_safe_cutoff_years=child_safe_cutoff_years,
+                ),
+                None,
+            )
 
         if (
             active_profile is not None
             and profile_is_confirmed
             and is_post_confirm_edit_request(text)
         ):
-            return await self._birth_service.handle_post_confirm_edit(
-                uow,
-                user=user,
-                state=state,
-                profile=active_profile,
-                item=item,
-                text=text,
-                interactive_reply=interactive_reply,
-                reference_date=reference_date,
-                defaults=uncertainty_defaults,
+            return (
+                await self._birth_service.handle_post_confirm_edit(
+                    uow,
+                    user=user,
+                    state=state,
+                    profile=active_profile,
+                    item=item,
+                    text=text,
+                    interactive_reply=interactive_reply,
+                    reference_date=reference_date,
+                    defaults=uncertainty_defaults,
+                ),
+                None,
             )
 
         family_rel = detect_family_relationship(text)
@@ -602,18 +667,21 @@ class ProcessTurnUseCase:
                 or probe.birth_time is not None
                 or probe.raw_birthplace is not None
             ):
-                return await self._birth_service.handle_new_family_profile(
-                    uow,
-                    user=user,
-                    state=state,
-                    item=item,
-                    relationship=family_rel,
-                    text=text,
-                    interactive_reply=interactive_reply,
-                    reference_date=reference_date,
-                    defaults=uncertainty_defaults,
-                    underage_cutoff_years=underage_cutoff_years,
-                    child_safe_cutoff_years=child_safe_cutoff_years,
+                return (
+                    await self._birth_service.handle_new_family_profile(
+                        uow,
+                        user=user,
+                        state=state,
+                        item=item,
+                        relationship=family_rel,
+                        text=text,
+                        interactive_reply=interactive_reply,
+                        reference_date=reference_date,
+                        defaults=uncertainty_defaults,
+                        underage_cutoff_years=underage_cutoff_years,
+                        child_safe_cutoff_years=child_safe_cutoff_years,
+                    ),
+                    None,
                 )
 
         if (
@@ -622,15 +690,38 @@ class ProcessTurnUseCase:
             and active_profile.relationship != "self"
             and self._orders_client is not None
         ):
-            return await self._birth_service.handle_family_profile_reading_hold(
-                uow,
-                user=user,
-                state=state,
-                profile=active_profile,
-                item=item,
+            return (
+                await self._birth_service.handle_family_profile_reading_hold(
+                    uow,
+                    user=user,
+                    state=state,
+                    profile=active_profile,
+                    item=item,
+                ),
+                None,
             )
 
-        return TurnReply(text="Namaste! Aap apna sawaal pooch sakte hain.")
+        if active_profile is not None and profile_is_confirmed:
+            if state.stage == FlowStage.PROBING:
+                return await self._reading_orchestrator.handle_probing_turn(
+                    user=user,
+                    state=state,
+                    profile=active_profile,
+                    item=item,
+                    text=text,
+                    max_free_probes=max_free_probes,
+                )
+            if state.stage == FlowStage.POST_OVERVIEW:
+                return await self._reading_orchestrator.handle_post_overview_turn(
+                    user=user,
+                    state=state,
+                    profile=active_profile,
+                    item=item,
+                    text=text,
+                    max_free_followups=max_free_followups,
+                )
+
+        return TurnReply(text="Namaste! Aap apna sawaal pooch sakte hain."), None
 
 
 def _extract_turn_input(

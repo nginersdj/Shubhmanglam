@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -19,6 +20,7 @@ from conversation_brain.domain.errors import (
 )
 from conversation_brain.ports.clients import (
     EntitlementCheckResult,
+    HoldHeartbeatResult,
     HoldSettlementResult,
     ReserveHoldResult,
     SpendCreditsResult,
@@ -227,6 +229,43 @@ class HttpOrdersClient:
             trace_id=trace_id,
             turn_id=turn_id,
             credits_key="credits_committed",
+        )
+
+    async def heartbeat_hold(
+        self,
+        *,
+        hold_id: str,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> HoldHeartbeatResult:
+        try:
+            response = await self._http_client.post(
+                f"/v1/holds/{hold_id}/heartbeat",
+                headers=build_correlation_headers(trace_id=trace_id, turn_id=turn_id),
+                json={},
+            )
+        except httpx.HTTPError as exc:
+            raise OrdersTransientError(
+                f"orders-payments request failed: {type(exc).__name__}",
+                status_code=503,
+            ) from exc
+
+        payload, domain_status, err_msg = parse_envelope_error(response)
+        self._raise_for_status(response, payload, domain_status, err_msg)
+
+        data = payload.get("data")
+        data_dict = data if isinstance(data, dict) else {}
+        expires_at: datetime | None = None
+        raw_exp = data_dict.get("expires_at")
+        if isinstance(raw_exp, str) and raw_exp.strip():
+            try:
+                expires_at = datetime.fromisoformat(raw_exp.replace("Z", "+00:00"))
+            except ValueError:
+                expires_at = None
+        return HoldHeartbeatResult(
+            status=domain_status,
+            hold_id=str(data_dict.get("hold_id") or hold_id),
+            expires_at=expires_at,
         )
 
     async def _post_settlement(

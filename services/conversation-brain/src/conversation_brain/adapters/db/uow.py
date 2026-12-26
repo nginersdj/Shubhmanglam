@@ -12,6 +12,7 @@ from conversation_brain.adapters.db.repositories import (
     SqlAlchemyCrisisCheckInJobRepository,
     SqlAlchemyDelayedFlowJobRepository,
     SqlAlchemyHoldSettlementOutboxRepository,
+    SqlAlchemyNotifiedReleasedHoldRepository,
     SqlAlchemyTurnQueueRepository,
     SqlAlchemyUserAccountRepository,
     SqlAlchemyUserMemoryRepository,
@@ -24,6 +25,7 @@ from conversation_brain.ports.repositories import (
     CrisisCheckInJobRepository,
     DelayedFlowJobRepository,
     HoldSettlementOutboxRepository,
+    NotifiedReleasedHoldRepository,
     TurnQueueRepository,
     UserAccountRepository,
     UserMemoryRepository,
@@ -46,6 +48,7 @@ class SqlAlchemyBrainUnitOfWork:
         self._crisis_jobs: CrisisCheckInJobRepository | None = None
         self._delayed_jobs: DelayedFlowJobRepository | None = None
         self._hold_settlement_outbox: HoldSettlementOutboxRepository | None = None
+        self._notified_released_holds: NotifiedReleasedHoldRepository | None = None
 
     def _require[T](self, repo: T | None, name: str) -> T:
         if repo is None:
@@ -92,6 +95,10 @@ class SqlAlchemyBrainUnitOfWork:
     def hold_settlement_outbox(self) -> HoldSettlementOutboxRepository:
         return self._require(self._hold_settlement_outbox, "hold_settlement_outbox")
 
+    @property
+    def notified_released_holds(self) -> NotifiedReleasedHoldRepository:
+        return self._require(self._notified_released_holds, "notified_released_holds")
+
     async def __aenter__(self) -> SqlAlchemyBrainUnitOfWork:
         session = self._session_factory()
         self._session = session
@@ -105,6 +112,9 @@ class SqlAlchemyBrainUnitOfWork:
         self._crisis_jobs = SqlAlchemyCrisisCheckInJobRepository(session)
         self._delayed_jobs = SqlAlchemyDelayedFlowJobRepository(session)
         self._hold_settlement_outbox = SqlAlchemyHoldSettlementOutboxRepository(session)
+        self._notified_released_holds = SqlAlchemyNotifiedReleasedHoldRepository(
+            session
+        )
         return self
 
     async def __aexit__(
@@ -131,6 +141,7 @@ class SqlAlchemyBrainUnitOfWork:
             self._crisis_jobs = None
             self._delayed_jobs = None
             self._hold_settlement_outbox = None
+            self._notified_released_holds = None
 
     async def commit(self) -> None:
         if self._session is None:

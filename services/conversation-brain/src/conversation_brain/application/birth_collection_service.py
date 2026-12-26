@@ -33,6 +33,10 @@ from conversation_brain.domain.errors import (
     OrdersPermanentError,
     OrdersTransientError,
 )
+from conversation_brain.domain.probing_rules import (
+    parse_precautionary_choice,
+    precautionary_buttons,
+)
 from conversation_brain.domain.state_machine import FlowStage, ProfileConfirmStatus
 from conversation_brain.ports.clients import AstrologyClient, KundliResult, OrdersClient
 from conversation_brain.ports.repositories import BrainUnitOfWork
@@ -328,7 +332,7 @@ class BirthCollectionService:
                 f"Janam details update karne mein {ent.credits_required} credit "
                 "lagega. Kya aap aage badhna chahte hain?"
             ),
-            interactive=_precautionary_buttons(),
+            interactive=precautionary_buttons(),
         )
 
     async def handle_precautionary_reply(
@@ -346,36 +350,16 @@ class BirthCollectionService:
             state.stage = FlowStage.POST_OVERVIEW
             return TurnReply(text="Koi pending confirmation nahi hai.")
 
-        rid = (
-            str(interactive_reply.get("id") or "").strip().lower()
-            if isinstance(interactive_reply, dict)
-            else ""
-        )
-        lowered = text.strip().lower()
-
-        is_cancel = rid == "precautionary_cancel" or lowered in (
-            "cancel",
-            "no",
-            "nahi",
-            "nahin",
-        )
-        is_confirm = rid == "precautionary_confirm" or lowered in (
-            "confirm",
-            "yes",
-            "haan",
-            "ok",
-            "proceed",
-        )
-
-        if is_cancel:
+        choice = parse_precautionary_choice(text, interactive_reply)
+        if choice == "cancel":
             state.pending_precautionary_json = None
             state.stage = FlowStage.POST_OVERVIEW
             return TurnReply(text="Theek hai, koi badlav nahi kiya gaya hai.")
 
-        if not is_confirm:
+        if choice != "confirm":
             return TurnReply(
                 text="Kripya Confirm ya Cancel par tap karein.",
-                interactive=_precautionary_buttons(),
+                interactive=precautionary_buttons(),
             )
 
         profile_id = str(pending.get("profile_id") or "")
@@ -948,16 +932,6 @@ def _readback_buttons() -> dict[str, Any]:
         "buttons": [
             {"id": "birth_confirm", "title": "Confirm"},
             {"id": "birth_fix", "title": "Fix"},
-        ],
-    }
-
-
-def _precautionary_buttons() -> dict[str, Any]:
-    return {
-        "type": "buttons",
-        "buttons": [
-            {"id": "precautionary_confirm", "title": "Confirm"},
-            {"id": "precautionary_cancel", "title": "Cancel"},
         ],
     }
 

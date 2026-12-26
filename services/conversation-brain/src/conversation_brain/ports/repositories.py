@@ -85,6 +85,13 @@ class TurnQueueRepository(Protocol):
 
     async def save(self, item: TurnQueueItem) -> TurnQueueItem: ...
 
+    async def renew_lease(
+        self,
+        turn_id: str,
+        *,
+        locked_until: datetime,
+    ) -> None: ...
+
     async def count_by_status(self) -> dict[str, int]: ...
 
 
@@ -148,6 +155,12 @@ class HoldSettlementOutboxRepository(Protocol):
     async def list_all(self) -> list[HoldSettlementOutboxItem]: ...
 
 
+class NotifiedReleasedHoldRepository(Protocol):
+    async def record(self, hold_id: str) -> None: ...
+
+    async def exists(self, hold_id: str) -> bool: ...
+
+
 class BrainUnitOfWork(Protocol):
     @property
     def users(self) -> UserAccountRepository: ...
@@ -178,6 +191,9 @@ class BrainUnitOfWork(Protocol):
 
     @property
     def hold_settlement_outbox(self) -> HoldSettlementOutboxRepository: ...
+
+    @property
+    def notified_released_holds(self) -> NotifiedReleasedHoldRepository: ...
 
     async def __aenter__(self) -> BrainUnitOfWork: ...
 

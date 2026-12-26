@@ -24,6 +24,9 @@ from conversation_brain.adapters.clients.llm_client import HttpLlmClient
 from conversation_brain.adapters.clients.media_client import HttpMediaClient
 from conversation_brain.adapters.clients.orders_client import HttpOrdersClient
 from conversation_brain.adapters.db.uow import SqlAlchemyBrainUnitOfWork
+from conversation_brain.adapters.providers.llm_scripture_adapter import (
+    LlmScriptureAdapter,
+)
 from conversation_brain.application.admin_user_use_case import AdminUserUseCase
 from conversation_brain.application.crisis_checkin_use_case import CrisisCheckInUseCase
 from conversation_brain.application.hold_settlement_outbox_use_case import (
@@ -39,6 +42,7 @@ from conversation_brain.ports.clients import (
     OrdersClient,
     VoiceSpeechClient,
 )
+from conversation_brain.ports.providers import ScriptureKnowledgePort
 from conversation_brain.ports.repositories import BrainUnitOfWork
 from conversation_brain.settings import DEFAULT_RUNTIME_CONFIG, BrainSettings
 from conversation_brain.worker.runner import BrainWorkerRunner
@@ -92,6 +96,7 @@ def build_container(
     astrology_client: AstrologyClient | None = None,
     llm_client: LlmClient | None = None,
     voice_client: VoiceSpeechClient | None = None,
+    scripture_port: ScriptureKnowledgePort | None = None,
     alert_sink: AlertSink | None = None,
     config_store: RuntimeConfigStore | None = None,
     db_healthcheck: Callable[[], Awaitable[bool]] | None = None,
@@ -188,6 +193,7 @@ def build_container(
         owned_http_clients.append(llm_http)
         llm_client = HttpLlmClient(llm_http)
 
+    resolved_scripture = scripture_port or LlmScriptureAdapter(llm_client)
     resolved_alerts = alert_sink or build_alert_sink(
         webhook_url=resolved_settings.alert_webhook_url
     )
@@ -208,6 +214,7 @@ def build_container(
         astrology_client=astrology_client,
         orders_client=orders_client,
         media_client=media_client,
+        scripture_port=resolved_scripture,
     )
     outbox_uc = HoldSettlementOutboxUseCase(
         uow_factory=uow_factory,

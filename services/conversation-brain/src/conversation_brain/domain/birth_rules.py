@@ -350,8 +350,12 @@ def detect_family_relationship(text: str) -> str | None:
 def is_post_confirm_edit_request(text: str) -> bool:
     """Return True if the user is asking to edit confirmed birth details."""
     lowered = text.lower()
-    has_verb = any(verb in lowered for verb in _EDIT_VERB_MARKERS)
-    has_field = any(field in lowered for field in _EDIT_FIELD_MARKERS)
+    has_verb = any(
+        re.search(rf"\b{re.escape(verb)}\b", lowered) for verb in _EDIT_VERB_MARKERS
+    )
+    has_field = any(
+        re.search(rf"\b{re.escape(field)}\b", lowered) for field in _EDIT_FIELD_MARKERS
+    )
     return has_verb and has_field
 
 

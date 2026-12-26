@@ -139,3 +139,43 @@ class AstrologyError(BrainError):
             code=code,
             details=details,
         )
+
+
+class AstrologyNotFoundError(AstrologyError):
+    """Raised on 404 Not Found from astrology-kundli (triggers silent re-create)."""
+
+    def __init__(
+        self,
+        message: str = "Kundli not found",
+        *,
+        code: str = "NOT_FOUND",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=404,
+            domain_status="Not Found",
+            code=code,
+            details=details,
+        )
+
+
+class LlmError(BrainError):
+    """Raised on non-Success responses from the internal llm service."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 503,
+        domain_status: str = "All Providers Failed",
+        code: str = "LLM_ERROR",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=status_code,
+            domain_status=domain_status,
+            message=message,
+            code=code,
+            details=details,
+        )

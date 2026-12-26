@@ -18,6 +18,7 @@ from conversation_brain.adapters.db.models import (
     CrisisCheckInJobModel,
     DelayedFlowJobModel,
     HoldSettlementOutboxModel,
+    NotifiedReleasedHoldModel,
     TurnQueueItemModel,
     UserAccountModel,
     UserLongTermMemoryModel,
@@ -648,6 +649,25 @@ class SqlAlchemyTurnQueueRepository:
         await self._session.flush()
         return _to_turn(row)
 
+    async def renew_lease(
+        self,
+        turn_id: str,
+        *,
+        locked_until: datetime,
+    ) -> None:
+        row = await self._session.get(TurnQueueItemModel, turn_id)
+        if row is not None:
+            row.locked_until = locked_until
+            await self._session.execute(
+                update(ConversationStateModel)
+                .where(
+                    ConversationStateModel.user_id == row.user_id,
+                    ConversationStateModel.active_turn_id == turn_id,
+                )
+                .values(active_turn_locked_until=locked_until)
+            )
+            await self._session.flush()
+
     async def count_by_status(self) -> dict[str, int]:
         stmt = select(
             TurnQueueItemModel.status,
@@ -943,3 +963,21 @@ class SqlAlchemyHoldSettlementOutboxRepository:
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_outbox(r) for r in rows]
+
+
+class SqlAlchemyNotifiedReleasedHoldRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def record(self, hold_id: str) -> None:
+        stmt = (
+            pg_insert(NotifiedReleasedHoldModel)
+            .values(hold_id=hold_id, notified_at=datetime.now(UTC))
+            .on_conflict_do_nothing(index_elements=["hold_id"])
+        )
+        await self._session.execute(stmt)
+        await self._session.flush()
+
+    async def exists(self, hold_id: str) -> bool:
+        row = await self._session.get(NotifiedReleasedHoldModel, hold_id)
+        return row is not None

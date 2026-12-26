@@ -1,5 +1,5 @@
 {
-  "current_task": "3.2a",
+  "current_task": "3.2b",
   "phases": {
     "P0": { "status": "verified" },
     "P1": { "status": "verified" },
@@ -39,8 +39,8 @@
     "2.3c": { "status": "done", "round": 2, "base_commit": "f8ca1b8ab6630c38a9d1b949e92c76b7f7977250", "commit": "0ccea0fef8f5c82a1977b613e8d1855927a032c8" },
     "3.1a": { "status": "done", "round": 3, "base_commit": "bf3a8047357e7657e7f22f32028eb00cb89f177c", "commit": "c0ae944072825dc48358981ae5566ef2a7b37d27" },
     "3.1b": { "status": "done", "round": 2, "base_commit": "c0ae944072825dc48358981ae5566ef2a7b37d27", "commit": "7328c508b41653e82343b514149f755a3affffa9" },
-    "3.2a": { "status": "awaiting_commit", "round": 2, "base_commit": "1bb3d2b68b9e7327f387703985332b0f9bfe7857" },
-    "3.2b": { "status": "todo", "round": 0, "base_commit": null },
+    "3.2a": { "status": "done", "round": 2, "base_commit": "1bb3d2b68b9e7327f387703985332b0f9bfe7857", "commit": "f88321f6fdf343ec0142fcb90e102be6f4737ddb" },
+    "3.2b": { "status": "awaiting_commit", "round": 3, "base_commit": "f88321f6fdf343ec0142fcb90e102be6f4737ddb" },
     "3.2c": { "status": "todo", "round": 0, "base_commit": null },
     "3.3":  { "status": "todo", "round": 0, "base_commit": null },
     "4.1a": { "status": "todo", "round": 0, "base_commit": null },
