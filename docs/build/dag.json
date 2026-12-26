@@ -548,6 +548,33 @@
       ]
     },
     {
+      "id": "1.6-fix1",
+      "phase": "P3",
+      "title": "orders-payments Contract Alignment, Concurrent Idempotency, 72h Cutoff, Client/CLI Tests & Settings Defaults",
+      "depends_on": ["1.6b"],
+      "folders": [
+        "services/orders-payments/",
+        ".env.example",
+        "docs/tech/contracts/events.md",
+        "docs/tech/services/orders-payments.md"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/orders-payments.md",
+        "docs/tech/contracts/api/orders-payments.yaml",
+        "docs/tech/contracts/api/conversation-brain.yaml",
+        "docs/tech/contracts/events.md",
+        "docs/build/phases/P3/card.md",
+        "docs/build/phases/P3/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "orders#fix1"
+      ]
+    },
+    {
       "id": "2.1a",
       "phase": "P4",
       "title": "astrology-kundli Schema, Bundled Gazetteer, Prokerala + SwissEph Engines & Dedup",

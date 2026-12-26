@@ -10,10 +10,10 @@ from shared.ids import generate_id
 
 from orders_payments.application._helpers import (
     allocate_and_debit_fifo_lots,
-    check_idempotency,
     ensure_service_enabled,
     lock_or_create_wallet,
     normalize_optional_profile_id,
+    replay_idempotency,
     require_non_empty,
     save_idempotency_200,
     utc_now,
@@ -89,24 +89,30 @@ class DirectSpendCreditsUseCase:
 
         async with self._uow_factory() as uow:
             await ensure_service_enabled(uow)
+            now = self._clock()
 
             # Pre-lock idempotency check (handles cross-user reuse immediately)
-            replayed = check_idempotency(
-                await uow.idempotency.get(_OPERATION_NAME, idempotency_key),
-                request_hash,
-                _deserialize_result,
+            replayed = await replay_idempotency(
+                uow,
+                operation=_OPERATION_NAME,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=_deserialize_result,
+                now=now,
             )
             if replayed is not None:
                 return replayed
 
-            now = self._clock()
             wallet = await lock_or_create_wallet(uow, user_id, now)
 
             # Post-lock idempotency check (serializes concurrent same-key races)
-            replayed = check_idempotency(
-                await uow.idempotency.get(_OPERATION_NAME, idempotency_key),
-                request_hash,
-                _deserialize_result,
+            replayed = await replay_idempotency(
+                uow,
+                operation=_OPERATION_NAME,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=_deserialize_result,
+                now=now,
             )
             if replayed is not None:
                 return replayed

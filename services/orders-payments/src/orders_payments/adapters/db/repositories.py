@@ -859,29 +859,41 @@ class SqlAlchemyIdempotencyRepository:
         self,
         operation: str,
         idempotency_key: str,
+        *,
+        now: datetime | None = None,
     ) -> IdempotencyRecord | None:
         stmt = select(IdempotencyRecordModel).where(
             IdempotencyRecordModel.operation == operation,
             IdempotencyRecordModel.idempotency_key == idempotency_key,
         )
+        if now is not None:
+            stmt = stmt.where(IdempotencyRecordModel.expires_at > now)
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_idempotency(row) if row is not None else None
 
-    async def save(self, record: IdempotencyRecord) -> None:
-        stmt = (
-            insert(IdempotencyRecordModel)
-            .values(
-                operation=record.operation,
-                idempotency_key=record.idempotency_key,
-                request_hash=record.request_hash,
-                http_status=record.http_status,
-                response_json=dict(record.response_json),
-                created_at=record.created_at,
-                expires_at=record.expires_at,
-            )
-            .on_conflict_do_nothing(index_elements=["operation", "idempotency_key"])
+    async def save(self, record: IdempotencyRecord) -> bool:
+        insert_stmt = insert(IdempotencyRecordModel).values(
+            operation=record.operation,
+            idempotency_key=record.idempotency_key,
+            request_hash=record.request_hash,
+            http_status=record.http_status,
+            response_json=dict(record.response_json),
+            created_at=record.created_at,
+            expires_at=record.expires_at,
         )
-        await self._session.execute(stmt)
+        upsert_stmt = insert_stmt.on_conflict_do_update(
+            index_elements=["operation", "idempotency_key"],
+            set_={
+                "request_hash": insert_stmt.excluded.request_hash,
+                "http_status": insert_stmt.excluded.http_status,
+                "response_json": insert_stmt.excluded.response_json,
+                "created_at": insert_stmt.excluded.created_at,
+                "expires_at": insert_stmt.excluded.expires_at,
+            },
+            where=(IdempotencyRecordModel.expires_at <= record.created_at),
+        ).returning(IdempotencyRecordModel.operation)
+        inserted = (await self._session.execute(upsert_stmt)).scalar_one_or_none()
+        return inserted is not None
 
 
 class SqlAlchemyConfigRepository:
@@ -1030,15 +1042,18 @@ class SqlAlchemyPaymentOrderRepository:
     async def find_latest_awaiting_manual_upi_for_update(
         self,
         user_id: str,
+        *,
+        created_after: datetime | None = None,
     ) -> PaymentOrder | None:
+        stmt = select(PaymentOrderModel).where(
+            PaymentOrderModel.user_id == user_id,
+            PaymentOrderModel.payment_mode == PaymentMode.MANUAL_UPI.value,
+            PaymentOrderModel.status == PaymentOrderStatus.AWAITING_PAYMENT.value,
+        )
+        if created_after is not None:
+            stmt = stmt.where(PaymentOrderModel.created_at >= created_after)
         stmt = (
-            select(PaymentOrderModel)
-            .where(
-                PaymentOrderModel.user_id == user_id,
-                PaymentOrderModel.payment_mode == PaymentMode.MANUAL_UPI.value,
-                PaymentOrderModel.status == PaymentOrderStatus.AWAITING_PAYMENT.value,
-            )
-            .order_by(
+            stmt.order_by(
                 PaymentOrderModel.created_at.desc(),
                 PaymentOrderModel.id.desc(),
             )

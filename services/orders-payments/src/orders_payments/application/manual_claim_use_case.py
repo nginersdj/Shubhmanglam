@@ -105,6 +105,9 @@ class SubmitManualClaimUseCase:
                     "UTR is already associated with an active manual claim"
                 )
             else:
+                expiry_hours = int(
+                    await uow.config.get_value("manual_claim_expiry_hours", 72)
+                )
                 if command.order_id is not None and command.order_id.strip():
                     order = await uow.payment_orders.get_for_update(
                         command.order_id.strip()
@@ -124,7 +127,10 @@ class SubmitManualClaimUseCase:
                     find_latest = (
                         uow.payment_orders.find_latest_awaiting_manual_upi_for_update
                     )
-                    order = await find_latest(user_id)
+                    order = await find_latest(
+                        user_id,
+                        created_after=now - timedelta(hours=expiry_hours),
+                    )
                     if order is None:
                         raise InvalidInputError(
                             "No awaiting manual_upi payment order found for user"
@@ -138,9 +144,6 @@ class SubmitManualClaimUseCase:
                         "An active manual claim already exists for this order"
                     )
 
-                expiry_hours = int(
-                    await uow.config.get_value("manual_claim_expiry_hours", 72)
-                )
                 expires_at = now + timedelta(hours=expiry_hours)
                 claim = ManualPaymentClaim(
                     id=generate_id("clm_"),
@@ -276,7 +279,7 @@ class ApproveManualClaimUseCase:
                     "claim_id": claim.id,
                     "utr_normalized": claim.utr_normalized,
                 },
-                verification_source="manual_upi",
+                verification_source="manual_admin",
                 verified_by=operator_id,
                 provider_payment_id=None,
                 trace_id=trace_id,

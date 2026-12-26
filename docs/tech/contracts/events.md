@@ -74,7 +74,7 @@
 - **Producer:** `orders-payments` (`worker/` after atomic credit grant from Razorpay webhook or Manual UPI approval)
 - **Consumer:** `conversation-brain` **ONLY** (`POST /v1/callbacks/payment-confirmed`, `REQ-PAY-019`)
 - **Delivery Guarantee:** At-least-once via Postgres outbox with exponential backoff; Brain deduplicates by `event_id` and calls `messaging-gateway` `Check Reachability` before messaging user (`REQ-CONV-021`).
-- **Payload Schema:**
+- **Payload Schema:** (`verification_source` is strictly `"automatic_gateway"` for Razorpay webhooks or `"manual_admin"` for operator/signed-link manual UPI approvals, matching `conversation-brain.yaml`.)
   ```json
   {
     "order_id": "ord_019...",

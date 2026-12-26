@@ -11,6 +11,8 @@ import asyncio
 import json
 import sys
 
+from shared.errors import DomainError
+
 from orders_payments.application.dto import AnonymizeUserCommand
 from orders_payments.bootstrap import build_container
 from orders_payments.settings import OrdersSettings
@@ -20,9 +22,21 @@ async def _run(user_id: str, *, force: bool) -> int:
     settings = OrdersSettings()
     container = build_container(settings, enable_background_workers=False)
     try:
-        result = await container.anonymize_user.execute(
-            AnonymizeUserCommand(user_id=user_id, force=force)
-        )
+        try:
+            result = await container.anonymize_user.execute(
+                AnonymizeUserCommand(user_id=user_id, force=force)
+            )
+        except DomainError as exc:
+            print(
+                json.dumps(
+                    {
+                        "error": str(exc.domain_status),
+                        "message": exc.message,
+                    }
+                ),
+                file=sys.stderr,
+            )
+            return 1
         print(
             json.dumps(
                 {

@@ -175,6 +175,8 @@ class PaymentOrderRepository(Protocol):
     async def find_latest_awaiting_manual_upi_for_update(
         self,
         user_id: str,
+        *,
+        created_after: datetime | None = None,
     ) -> PaymentOrder | None: ...
 
     async def list_expired_awaiting_payment_for_update(
@@ -254,9 +256,16 @@ class IdempotencyRepository(Protocol):
         self,
         operation: str,
         idempotency_key: str,
+        *,
+        now: datetime | None = None,
     ) -> IdempotencyRecord | None: ...
 
-    async def save(self, record: IdempotencyRecord) -> None: ...
+    async def save(self, record: IdempotencyRecord) -> bool:
+        """Persist record, replacing any expired row.
+
+        Returns True if inserted/replaced, or False if a live row already exists.
+        """
+        ...
 
 
 class ConfigRepository(Protocol):

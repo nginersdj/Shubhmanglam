@@ -459,6 +459,8 @@ class FakePaymentOrderRepository:
     async def find_latest_awaiting_manual_upi_for_update(
         self,
         user_id: str,
+        *,
+        created_after: datetime | None = None,
     ) -> PaymentOrder | None:
         matches = [
             deepcopy(o)
@@ -466,6 +468,7 @@ class FakePaymentOrderRepository:
             if o.user_id == user_id
             and o.payment_mode == PaymentMode.MANUAL_UPI.value
             and o.status == PaymentOrderStatus.AWAITING_PAYMENT
+            and (created_after is None or o.created_at >= created_after)
         ]
         if not matches:
             return None
@@ -669,14 +672,23 @@ class FakeIdempotencyRepository:
         self,
         operation: str,
         idempotency_key: str,
+        *,
+        now: datetime | None = None,
     ) -> IdempotencyRecord | None:
         rec = self._db.idempotency.get((operation, idempotency_key))
-        return deepcopy(rec) if rec is not None else None
+        if rec is None:
+            return None
+        if now is not None and rec.expires_at <= now:
+            return None
+        return deepcopy(rec)
 
-    async def save(self, record: IdempotencyRecord) -> None:
-        self._db.idempotency[(record.operation, record.idempotency_key)] = deepcopy(
-            record
-        )
+    async def save(self, record: IdempotencyRecord) -> bool:
+        key = (record.operation, record.idempotency_key)
+        existing = self._db.idempotency.get(key)
+        if existing is not None and existing.expires_at > record.created_at:
+            return False
+        self._db.idempotency[key] = deepcopy(record)
+        return True
 
 
 class FakeConfigRepository:

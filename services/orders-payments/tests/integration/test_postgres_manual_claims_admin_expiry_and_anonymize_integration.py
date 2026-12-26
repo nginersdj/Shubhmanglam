@@ -414,7 +414,7 @@ async def test_1_6b_03_manual_claim_signed_token_approve_and_admin_reject(
         )
         assert order_row["status"] == "PAID"
         assert order_row["verified_by"] == "signed_link_operator"
-        assert order_row["verification_source"] == "manual_upi"
+        assert order_row["verification_source"] == "manual_admin"
         assert order_row["paid_at"] is not None
 
         grant_count = (
@@ -454,7 +454,7 @@ async def test_1_6b_03_manual_claim_signed_token_approve_and_admin_reject(
             .all()
         )
         assert len(outbox_rows) == 1
-        assert outbox_rows[0]["payload_json"]["verification_source"] == "manual_upi"
+        assert outbox_rows[0]["payload_json"]["verification_source"] == "manual_admin"
         assert outbox_rows[0]["payload_json"]["order_id"] == ord_a
 
     # (c) Single-use guard rejects second approve with 400 Invalid Input

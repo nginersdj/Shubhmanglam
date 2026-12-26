@@ -101,6 +101,20 @@ def check_idempotency[T](
     return deserializer(record.response_json)
 
 
+async def replay_idempotency[T](
+    uow: OrdersUnitOfWork,
+    *,
+    operation: str,
+    idempotency_key: str,
+    request_hash: str,
+    deserializer: Callable[[dict[str, Any]], T],
+    now: datetime,
+) -> T | None:
+    """Look up an active idempotency record and replay or reject on hash mismatch."""
+    record = await uow.idempotency.get(operation, idempotency_key, now=now)
+    return check_idempotency(record, request_hash, deserializer)
+
+
 async def save_idempotency_200(
     uow: OrdersUnitOfWork,
     *,
@@ -111,7 +125,7 @@ async def save_idempotency_200(
     now: datetime,
 ) -> None:
     """Cache 200 Success responses only (D-025)."""
-    await uow.idempotency.save(
+    saved = await uow.idempotency.save(
         IdempotencyRecord(
             operation=operation,
             idempotency_key=idempotency_key,
@@ -122,6 +136,10 @@ async def save_idempotency_200(
             expires_at=now + IDEMPOTENCY_TTL,
         )
     )
+    if not saved:
+        raise InvalidInputError(
+            "Idempotency key already used with a different request payload"
+        )
 
 
 async def allocate_and_debit_fifo_lots(

@@ -11,10 +11,10 @@ from shared.ids import generate_id
 
 from orders_payments.application._helpers import (
     allocate_and_debit_fifo_lots,
-    check_idempotency,
     ensure_service_enabled,
     lock_or_create_wallet,
     normalize_optional_profile_id,
+    replay_idempotency,
     require_non_empty,
     save_idempotency_200,
     utc_now,
@@ -262,22 +262,28 @@ class ReserveHoldUseCase:
 
         async with self._uow_factory() as uow:
             await ensure_service_enabled(uow)
+            now = self._clock()
 
-            replayed = check_idempotency(
-                await uow.idempotency.get(_OP_RESERVE, idempotency_key),
-                request_hash,
-                _deserialize_reserve,
+            replayed = await replay_idempotency(
+                uow,
+                operation=_OP_RESERVE,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=_deserialize_reserve,
+                now=now,
             )
             if replayed is not None:
                 return replayed
 
-            now = self._clock()
             wallet = await lock_or_create_wallet(uow, user_id, now)
 
-            replayed = check_idempotency(
-                await uow.idempotency.get(_OP_RESERVE, idempotency_key),
-                request_hash,
-                _deserialize_reserve,
+            replayed = await replay_idempotency(
+                uow,
+                operation=_OP_RESERVE,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=_deserialize_reserve,
+                now=now,
             )
             if replayed is not None:
                 return replayed
@@ -478,21 +484,27 @@ class CommitHoldUseCase:
         request_hash = compute_request_hash({"hold_id": hold_id})
 
         async with self._uow_factory() as uow:
-            replayed = check_idempotency(
-                await uow.idempotency.get(_OP_COMMIT, idempotency_key),
-                request_hash,
-                _deserialize_commit,
+            now = self._clock()
+            replayed = await replay_idempotency(
+                uow,
+                operation=_OP_COMMIT,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=_deserialize_commit,
+                now=now,
             )
             if replayed is not None:
                 return replayed
 
-            now = self._clock()
             hold = await uow.holds.get_for_update(hold_id)
 
-            replayed = check_idempotency(
-                await uow.idempotency.get(_OP_COMMIT, idempotency_key),
-                request_hash,
-                _deserialize_commit,
+            replayed = await replay_idempotency(
+                uow,
+                operation=_OP_COMMIT,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=_deserialize_commit,
+                now=now,
             )
             if replayed is not None:
                 return replayed
@@ -592,21 +604,27 @@ class ReleaseHoldUseCase:
         request_hash = compute_request_hash({"hold_id": hold_id, "reason": note})
 
         async with self._uow_factory() as uow:
-            replayed = check_idempotency(
-                await uow.idempotency.get(_OP_RELEASE, idempotency_key),
-                request_hash,
-                _deserialize_release,
+            now = self._clock()
+            replayed = await replay_idempotency(
+                uow,
+                operation=_OP_RELEASE,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=_deserialize_release,
+                now=now,
             )
             if replayed is not None:
                 return replayed
 
-            now = self._clock()
             hold = await uow.holds.get_for_update(hold_id)
 
-            replayed = check_idempotency(
-                await uow.idempotency.get(_OP_RELEASE, idempotency_key),
-                request_hash,
-                _deserialize_release,
+            replayed = await replay_idempotency(
+                uow,
+                operation=_OP_RELEASE,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=_deserialize_release,
+                now=now,
             )
             if replayed is not None:
                 return replayed

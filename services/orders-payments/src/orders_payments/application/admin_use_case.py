@@ -10,8 +10,8 @@ from shared.ids import generate_id
 
 from orders_payments.application._helpers import (
     allocate_and_debit_fifo_lots,
-    check_idempotency,
     lock_or_create_wallet,
+    replay_idempotency,
     require_non_empty,
     save_idempotency_200,
     utc_now,
@@ -70,7 +70,7 @@ _ALLOWED_CONFIG_KEYS: frozenset[str] = frozenset(
 class RefundPaymentOrderUseCase:
     """Strict 1h / 0-spend PaymentOrder refund policy (D-020)."""
 
-    _OPERATION = "admin_refund_order"
+    _OPERATION = "refund_payment_order"
 
     def __init__(
         self,
@@ -80,6 +80,16 @@ class RefundPaymentOrderUseCase:
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock or utc_now
+
+    @staticmethod
+    def _deserialize(data: dict[str, Any]) -> RefundPaymentOrderResult:
+        return RefundPaymentOrderResult(
+            order_id=str(data["order_id"]),
+            status=str(data["status"]),
+            credits_revoked=int(data["credits_revoked"]),
+            available_credits=int(data["available_credits"]),
+            ledger_entry_id=str(data["ledger_entry_id"]),
+        )
 
     async def execute(
         self, command: RefundPaymentOrderCommand
@@ -92,22 +102,30 @@ class RefundPaymentOrderUseCase:
         request_hash = compute_request_hash({"order_id": order_id, "reason": reason})
 
         async with self._uow_factory() as uow:
-            existing = await uow.idempotency.get(self._OPERATION, idempotency_key)
-            replayed = check_idempotency(
-                existing,
-                request_hash,
-                lambda data: RefundPaymentOrderResult(
-                    order_id=str(data["order_id"]),
-                    status=str(data["status"]),
-                    credits_revoked=int(data["credits_revoked"]),
-                    available_credits=int(data["available_credits"]),
-                    ledger_entry_id=str(data["ledger_entry_id"]),
-                ),
+            replayed = await replay_idempotency(
+                uow,
+                operation=self._OPERATION,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=self._deserialize,
+                now=now,
             )
             if replayed is not None:
                 return replayed
 
             order = await uow.payment_orders.get_for_update(order_id)
+
+            replayed = await replay_idempotency(
+                uow,
+                operation=self._OPERATION,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=self._deserialize,
+                now=now,
+            )
+            if replayed is not None:
+                return replayed
+
             if order is None:
                 raise ResourceNotFoundError(f"PaymentOrder {order_id} not found")
             if order.status != PaymentOrderStatus.PAID:
@@ -200,7 +218,7 @@ class RefundPaymentOrderUseCase:
 class ReverseServiceOrderUseCase:
     """Reverse a DELIVERED ServiceOrder, restore credits, optionally notify Brain."""
 
-    _OPERATION = "admin_reverse_service_order"
+    _OPERATION = "reverse_service_order"
 
     def __init__(
         self,
@@ -210,6 +228,16 @@ class ReverseServiceOrderUseCase:
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock or utc_now
+
+    @staticmethod
+    def _deserialize(data: dict[str, Any]) -> ReverseServiceOrderResult:
+        return ReverseServiceOrderResult(
+            service_order_id=str(data["service_order_id"]),
+            status=str(data["status"]),
+            credits_restored=int(data["credits_restored"]),
+            available_credits=int(data["available_credits"]),
+            ledger_entry_id=str(data["ledger_entry_id"]),
+        )
 
     async def execute(
         self, command: ReverseServiceOrderCommand
@@ -231,22 +259,30 @@ class ReverseServiceOrderUseCase:
         )
 
         async with self._uow_factory() as uow:
-            existing = await uow.idempotency.get(self._OPERATION, idempotency_key)
-            replayed = check_idempotency(
-                existing,
-                request_hash,
-                lambda data: ReverseServiceOrderResult(
-                    service_order_id=str(data["service_order_id"]),
-                    status=str(data["status"]),
-                    credits_restored=int(data["credits_restored"]),
-                    available_credits=int(data["available_credits"]),
-                    ledger_entry_id=str(data["ledger_entry_id"]),
-                ),
+            replayed = await replay_idempotency(
+                uow,
+                operation=self._OPERATION,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=self._deserialize,
+                now=now,
             )
             if replayed is not None:
                 return replayed
 
             svc_order = await uow.service_orders.get_for_update(service_order_id)
+
+            replayed = await replay_idempotency(
+                uow,
+                operation=self._OPERATION,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=self._deserialize,
+                now=now,
+            )
+            if replayed is not None:
+                return replayed
+
             if svc_order is None:
                 raise ResourceNotFoundError(
                     f"ServiceOrder {service_order_id} not found"
@@ -356,7 +392,7 @@ class ReverseServiceOrderUseCase:
 class AdjustCreditsUseCase:
     """Admin positive/negative credit adjustment with FIFO debit & idempotency."""
 
-    _OPERATION = "admin_adjust_credits"
+    _OPERATION = "adjust_credits"
 
     def __init__(
         self,
@@ -366,6 +402,14 @@ class AdjustCreditsUseCase:
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock or utc_now
+
+    @staticmethod
+    def _deserialize(data: dict[str, Any]) -> AdjustCreditsResult:
+        return AdjustCreditsResult(
+            ledger_entry_id=str(data["ledger_entry_id"]),
+            available_credits=int(data["available_credits"]),
+            held_credits=int(data["held_credits"]),
+        )
 
     async def execute(self, command: AdjustCreditsCommand) -> AdjustCreditsResult:
         user_id = require_non_empty(command.user_id, "user_id")
@@ -387,20 +431,30 @@ class AdjustCreditsUseCase:
         )
 
         async with self._uow_factory() as uow:
-            existing = await uow.idempotency.get(self._OPERATION, idempotency_key)
-            replayed = check_idempotency(
-                existing,
-                request_hash,
-                lambda data: AdjustCreditsResult(
-                    ledger_entry_id=str(data["ledger_entry_id"]),
-                    available_credits=int(data["available_credits"]),
-                    held_credits=int(data["held_credits"]),
-                ),
+            replayed = await replay_idempotency(
+                uow,
+                operation=self._OPERATION,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=self._deserialize,
+                now=now,
             )
             if replayed is not None:
                 return replayed
 
             wallet = await lock_or_create_wallet(uow, user_id, now)
+
+            replayed = await replay_idempotency(
+                uow,
+                operation=self._OPERATION,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                deserializer=self._deserialize,
+                now=now,
+            )
+            if replayed is not None:
+                return replayed
+
             metadata: dict[str, Any] = {}
             if command.reference_id is not None and command.reference_id.strip():
                 metadata["reference_id"] = command.reference_id.strip()
