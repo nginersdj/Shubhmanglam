@@ -71,7 +71,7 @@
   - **Acceptance Tests:** `AT-ASTRO-07`, `AT-ASTRO-08`, `AT-ASTRO-09`, `AT-ASTRO-11`.
 
 ### 2B. `voice-speech` (`:8002`, `db_voice`)
-- [ ] **Task 2.3 — `voice-speech` Script Prep, Meaning Guard, Budgets & STT/TTS Core**
+- [x] **Task 2.3 — `voice-speech` Script Prep, Meaning Guard, Budgets & STT/TTS Core**
   - **Read:** `docs/tech/services/voice-speech.md`, `docs/tech/contracts/api/voice-speech.yaml`
   - **Deliverables:** Alembic migrations (`persona_profiles`, `stt_transcript_cache`, `daily_voice_counters`, `voice_usage_logs`, `voice_provider_health`, `service_config`), `script_prep.py`, `meaning_guard.py`, `budget_rules.py` (120k TTS w/ 30% paid reserve, 1k STT min), `ProviderRegistry` + Navana/Bolna/Local/Fake adapters, `AudioProcessor` (`ffmpeg`/`ffprobe` OGG/Opus + pause stitching per `D-017`), `POST /v1/stt`, `POST /v1/tts`, `/v1/admin/*`, daily `02:30 IST` cache/usage cleanup worker, `Dockerfile`.
   - **Acceptance Tests:** Acceptance Tests #1–#15 from `docs/tech/services/voice-speech.md` §13.

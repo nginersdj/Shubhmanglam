@@ -22,6 +22,7 @@ dev = [
     "shared",
     "types-PyYAML>=6.0",
     "types-jsonschema>=4.23",
+    "voice-speech",
 ]
 
 [tool.uv.sources]
@@ -31,6 +32,7 @@ llm-service = { workspace = true }
 media-storage = { workspace = true }
 orders-payments = { workspace = true }
 shared = { workspace = true }
+voice-speech = { workspace = true }
 
 [tool.uv.workspace]
 members = [
@@ -69,6 +71,7 @@ mypy_path = [
     "services/llm/src",
     "services/orders-payments/src",
     "services/astrology-kundli/src",
+    "services/voice-speech/src",
     "tools/eval-cli/src",
 ]
 exclude = [
@@ -79,7 +82,7 @@ exclude = [
 ]
 
 [tool.importlinter]
-root_packages = ["media_storage", "llm_service", "orders_payments", "astrology_kundli"]
+root_packages = ["media_storage", "llm_service", "orders_payments", "astrology_kundli", "voice_speech"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -189,6 +192,34 @@ source_modules = [
 ]
 forbidden_modules = [
     "astrology_kundli.adapters",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "voice_speech domain layer must remain pure"
+type = "forbidden"
+source_modules = [
+    "voice_speech.domain",
+]
+forbidden_modules = [
+    "voice_speech.api",
+    "voice_speech.adapters",
+    "voice_speech.worker",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "voice_speech application layer must not depend on adapters or web/db/http frameworks"
+type = "forbidden"
+source_modules = [
+    "voice_speech.application",
+]
+forbidden_modules = [
+    "voice_speech.adapters",
     "fastapi",
     "sqlalchemy",
     "httpx",

@@ -11,6 +11,7 @@ members = [
     "orders-payments",
     "shared",
     "shubhmanglam",
+    "voice-speech",
 ]
 
 [[package]]
@@ -978,6 +979,7 @@ dev = [
     { name = "shared" },
     { name = "types-jsonschema" },
     { name = "types-pyyaml" },
+    { name = "voice-speech" },
 ]
 
 [package.metadata]
@@ -999,6 +1001,7 @@ dev = [
     { name = "shared", editable = "libs/shared" },
     { name = "types-jsonschema", specifier = ">=4.23" },
     { name = "types-pyyaml", specifier = ">=6.0" },
+    { name = "voice-speech", editable = "services/voice-speech" },
 ]
 
 [[package]]
@@ -1102,4 +1105,23 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/2c/8f/89bff6f7703a2663a234374ee3ae9ec6b99815cb4cfbec2b9f78f781b749/uvicorn-0.58.0.tar.gz", hash = "sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f", size = 119380, upload-time = "2026-12-16T10:15:27.532Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl", hash = "sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e", size = 89603, upload-time = "2026-12-16T10:15:26.102Z" },
+]
+
+[[package]]
+name = "voice-speech"
+version = "0.1.0"
+source = { editable = "services/voice-speech" }
+dependencies = [
+    { name = "alembic" },
+    { name = "pydantic-settings" },
+    { name = "shared" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.14" },
+    { name = "pydantic-settings", specifier = ">=2.7" },
+    { name = "shared", editable = "libs/shared" },
+    { name = "uvicorn", specifier = ">=0.34" },
 ]

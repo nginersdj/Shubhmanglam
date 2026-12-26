@@ -154,6 +154,48 @@ services:
     networks:
       - shubhmanglam_net
 
+  voice-speech:
+    build:
+      context: .
+      dockerfile: services/voice-speech/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${VOICE_SPEECH_PORT:-8002}:8002"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/db_voice
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-change-me-internal-api-key}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-change-me-admin-api-key}
+      MEDIA_STORAGE_BASE_URL: ${MEDIA_STORAGE_BASE_URL:-http://media-storage:8007}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://llm:8003}
+      NAVANA_MODE: ${NAVANA_MODE:-real}
+      NAVANA_API_KEY: ${NAVANA_API_KEY:-}
+      NAVANA_STT_BASE_URL: ${NAVANA_STT_BASE_URL:-https://stt.navana.ai}
+      NAVANA_TTS_BASE_URL: ${NAVANA_TTS_BASE_URL:-https://tts.navana.ai}
+      NAVANA_STT_MODEL: ${NAVANA_STT_MODEL:-hi-banking-v2-8khz}
+      BOLNA_MODE: ${BOLNA_MODE:-real}
+      BOLNA_API_KEY: ${BOLNA_API_KEY:-}
+      BOLNA_BASE_URL: ${BOLNA_BASE_URL:-https://api.bolna.ai}
+      LOCAL_VOICE_MODE: ${LOCAL_VOICE_MODE:-fake}
+      LOCAL_VOICE_BASE_URL: ${LOCAL_VOICE_BASE_URL:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PORT: "8002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      media-storage:
+        condition: service_healthy
+      llm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - shubhmanglam_net
+
 volumes:
   pg_data:
   media_data:
