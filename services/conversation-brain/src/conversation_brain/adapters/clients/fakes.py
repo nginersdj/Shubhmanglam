@@ -26,6 +26,7 @@ from conversation_brain.domain.state_machine import (
     TurnStatus,
 )
 from conversation_brain.ports.clients import (
+    BatchDeleteResult,
     HoldSettlementResult,
     ReachabilityResult,
     SendMessageResult,
@@ -258,6 +259,42 @@ class FakeVoiceSpeechClient:
         return {"status": "Success", "media_id": "med_fake_tts"}
 
 
+@dataclass
+class BatchDeleteCall:
+    media_ids: list[str]
+    idempotency_key: str
+    trace_id: str | None = None
+
+
+class FakeMediaClient:
+    """Deterministic fake MediaClient for unit/contract/integration tests."""
+
+    def __init__(self, *, fail_with: Exception | None = None) -> None:
+        self.fail_with = fail_with
+        self.batch_delete_calls: list[BatchDeleteCall] = []
+
+    async def batch_delete(
+        self,
+        media_ids: list[str],
+        *,
+        idempotency_key: str,
+        trace_id: str | None = None,
+    ) -> BatchDeleteResult:
+        self.batch_delete_calls.append(
+            BatchDeleteCall(
+                media_ids=list(media_ids),
+                idempotency_key=idempotency_key,
+                trace_id=trace_id,
+            )
+        )
+        if self.fail_with is not None:
+            raise self.fail_with
+        return BatchDeleteResult(
+            deleted_count=len(set(media_ids)),
+            results={mid: "deleted" for mid in set(media_ids)},
+        )
+
+
 class FakeAlertSink:
     """Captures emitted AlertPayload instances."""
 
@@ -353,6 +390,32 @@ class _InMemoryUserRepo:
         self._store.users[user.user_id] = user
         return user
 
+    async def delete(self, user_id: str) -> bool:
+        if user_id not in self._store.users:
+            return False
+        del self._store.users[user_id]
+        self._store.states.pop(user_id, None)
+        self._store.memories.pop(user_id, None)
+        self._store.turn_queue = {
+            tid: item
+            for tid, item in self._store.turn_queue.items()
+            if item.user_id != user_id
+        }
+        self._store.chat_messages = [
+            msg for msg in self._store.chat_messages if msg.user_id != user_id
+        ]
+        self._store.crisis_jobs = {
+            jid: job
+            for jid, job in self._store.crisis_jobs.items()
+            if job.user_id != user_id
+        }
+        self._store.delayed_jobs = {
+            jid: job
+            for jid, job in self._store.delayed_jobs.items()
+            if job.user_id != user_id
+        }
+        return True
+
 
 class _InMemoryStateRepo:
     def __init__(self, store: InMemoryBrainStore) -> None:
@@ -443,6 +506,13 @@ class _InMemoryTurnQueueRepo:
         self._store.turn_queue[item.turn_id] = item
         return item
 
+    async def count_by_status(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for item in self._store.turn_queue.values():
+            key = item.status.value
+            counts[key] = counts.get(key, 0) + 1
+        return counts
+
 
 class _InMemoryChatMessageRepo:
     def __init__(self, store: InMemoryBrainStore) -> None:
@@ -454,6 +524,13 @@ class _InMemoryChatMessageRepo:
 
     async def list_for_user(self, user_id: str) -> list[ChatMessage]:
         return [m for m in self._store.chat_messages if m.user_id == user_id]
+
+    async def list_private_audio_media_ids(self, user_id: str) -> list[str]:
+        seen: dict[str, None] = {}
+        for msg in self._store.chat_messages:
+            if msg.user_id == user_id and msg.audio_media_id is not None:
+                seen[msg.audio_media_id] = None
+        return list(seen.keys())
 
 
 class _InMemoryCrisisJobRepo:
@@ -488,6 +565,13 @@ class _InMemoryCrisisJobRepo:
 
     async def list_for_user(self, user_id: str) -> list[CrisisCheckInJob]:
         return [j for j in self._store.crisis_jobs.values() if j.user_id == user_id]
+
+    async def count_by_status(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for job in self._store.crisis_jobs.values():
+            key = job.status.value
+            counts[key] = counts.get(key, 0) + 1
+        return counts
 
 
 class _InMemoryDelayedJobRepo:

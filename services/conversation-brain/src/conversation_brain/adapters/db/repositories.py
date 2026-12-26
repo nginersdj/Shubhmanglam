@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import and_, or_, select, text, update
+from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -266,6 +266,12 @@ class SqlAlchemyUserAccountRepository:
         await self._session.flush()
         return _to_user(row)
 
+    async def delete(self, user_id: str) -> bool:
+        stmt = delete(UserAccountModel).where(UserAccountModel.user_id == user_id)
+        result = cast(CursorResult[Any], await self._session.execute(stmt))
+        await self._session.flush()
+        return int(result.rowcount or 0) > 0
+
 
 class SqlAlchemyConversationStateRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -468,6 +474,14 @@ class SqlAlchemyTurnQueueRepository:
         await self._session.flush()
         return _to_turn(row)
 
+    async def count_by_status(self) -> dict[str, int]:
+        stmt = select(
+            TurnQueueItemModel.status,
+            func.count(TurnQueueItemModel.turn_id),
+        ).group_by(TurnQueueItemModel.status)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(status): int(count) for status, count in rows}
+
 
 class SqlAlchemyChatMessageRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -501,6 +515,18 @@ class SqlAlchemyChatMessageRepository:
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_chat_message(r) for r in rows]
+
+    async def list_private_audio_media_ids(self, user_id: str) -> list[str]:
+        stmt = (
+            select(ChatMessageModel.audio_media_id)
+            .where(
+                ChatMessageModel.user_id == user_id,
+                ChatMessageModel.audio_media_id.is_not(None),
+            )
+            .distinct()
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [str(mid) for mid in rows if mid is not None]
 
 
 class SqlAlchemyCrisisCheckInJobRepository:
@@ -582,6 +608,14 @@ class SqlAlchemyCrisisCheckInJobRepository:
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_crisis_job(r) for r in rows]
+
+    async def count_by_status(self) -> dict[str, int]:
+        stmt = select(
+            CrisisCheckInJobModel.status,
+            func.count(CrisisCheckInJobModel.job_id),
+        ).group_by(CrisisCheckInJobModel.status)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(status): int(count) for status, count in rows}
 
 
 class SqlAlchemyDelayedFlowJobRepository:

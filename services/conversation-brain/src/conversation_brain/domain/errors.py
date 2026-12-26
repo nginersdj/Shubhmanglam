@@ -47,3 +47,34 @@ class OrdersTransientError(BrainError):
             message=message,
             details=details,
         )
+
+
+class UserNotFoundError(BrainError):
+    """Raised when an operator or flow references a missing user_id."""
+
+    def __init__(self, user_id: str) -> None:
+        super().__init__(
+            http_status=404,
+            domain_status="Not Found",
+            message=f"User {user_id!r} not found",
+            code="USER_NOT_FOUND",
+            details={"user_id": user_id},
+        )
+
+
+class InvalidConfigError(BrainError):
+    """Raised when PATCH /v1/admin/config receives an invalid key, type, or bound."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=422,
+            domain_status="Unprocessable Entity",
+            message=message,
+            code="INVALID_CONFIG",
+            details=details,
+        )

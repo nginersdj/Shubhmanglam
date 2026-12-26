@@ -11,11 +11,13 @@ from shared.config_store import RuntimeConfigStore
 from shared.errors import register_exception_handlers
 from shared.logging import configure_logging
 
+from conversation_brain.api.admin_router import admin_router
 from conversation_brain.api.health_router import health_router
 from conversation_brain.api.router import router as turns_router
 from conversation_brain.bootstrap import build_container
 from conversation_brain.ports.clients import (
     LlmClient,
+    MediaClient,
     MessagingGatewayClient,
     OrdersClient,
     VoiceSpeechClient,
@@ -30,6 +32,7 @@ def create_app(
     uow_factory: Callable[[], BrainUnitOfWork] | None = None,
     gateway_client: MessagingGatewayClient | None = None,
     orders_client: OrdersClient | None = None,
+    media_client: MediaClient | None = None,
     llm_client: LlmClient | None = None,
     voice_client: VoiceSpeechClient | None = None,
     alert_sink: AlertSink | None = None,
@@ -43,6 +46,7 @@ def create_app(
         uow_factory=uow_factory,
         gateway_client=gateway_client,
         orders_client=orders_client,
+        media_client=media_client,
         llm_client=llm_client,
         voice_client=voice_client,
         alert_sink=alert_sink,
@@ -67,4 +71,5 @@ def create_app(
     register_exception_handlers(app)
     app.include_router(health_router)
     app.include_router(turns_router)
+    app.include_router(admin_router)
     return app

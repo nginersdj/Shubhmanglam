@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 from shared.http_client import SharedHttpClient
 
-from conversation_brain.adapters.clients._json import safe_json
+from conversation_brain.adapters.clients._json import parse_envelope_error
 from conversation_brain.domain.errors import OrdersPermanentError, OrdersTransientError
 from conversation_brain.ports.clients import HoldSettlementResult
 
@@ -88,14 +88,7 @@ class HttpOrdersClient:
                 status_code=503,
             ) from exc
 
-        payload = safe_json(response)
-        domain_status = str(payload.get("status") or f"HTTP {response.status_code}")
-        err_obj = payload.get("error")
-        err_msg = (
-            str(err_obj.get("message"))
-            if isinstance(err_obj, dict) and err_obj.get("message")
-            else domain_status
-        )
+        payload, domain_status, err_msg = parse_envelope_error(response)
 
         if response.status_code in (400, 404):
             raise OrdersPermanentError(

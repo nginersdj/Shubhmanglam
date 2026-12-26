@@ -19,8 +19,10 @@ from sqlalchemy.ext.asyncio import (
 from conversation_brain.adapters.clients.gateway_client import (
     HttpMessagingGatewayClient,
 )
+from conversation_brain.adapters.clients.media_client import HttpMediaClient
 from conversation_brain.adapters.clients.orders_client import HttpOrdersClient
 from conversation_brain.adapters.db.uow import SqlAlchemyBrainUnitOfWork
+from conversation_brain.application.admin_user_use_case import AdminUserUseCase
 from conversation_brain.application.crisis_checkin_use_case import CrisisCheckInUseCase
 from conversation_brain.application.hold_settlement_outbox_use_case import (
     HoldSettlementOutboxUseCase,
@@ -29,6 +31,7 @@ from conversation_brain.application.process_turn_use_case import ProcessTurnUseC
 from conversation_brain.application.receive_turn_use_case import ReceiveTurnUseCase
 from conversation_brain.ports.clients import (
     LlmClient,
+    MediaClient,
     MessagingGatewayClient,
     OrdersClient,
     VoiceSpeechClient,
@@ -46,12 +49,14 @@ class BrainContainer:
     uow_factory: Callable[[], BrainUnitOfWork]
     gateway_client: MessagingGatewayClient
     orders_client: OrdersClient
+    media_client: MediaClient
     alert_sink: AlertSink
     config_store: RuntimeConfigStore
     receive_turn_use_case: ReceiveTurnUseCase
     process_turn_use_case: ProcessTurnUseCase
     outbox_use_case: HoldSettlementOutboxUseCase
     crisis_checkin_use_case: CrisisCheckInUseCase
+    admin_user_use_case: AdminUserUseCase
     worker_runner: BrainWorkerRunner
     db_healthcheck: Callable[[], Awaitable[bool]]
     owned_engine: AsyncEngine | None = None
@@ -78,6 +83,7 @@ def build_container(
     uow_factory: Callable[[], BrainUnitOfWork] | None = None,
     gateway_client: MessagingGatewayClient | None = None,
     orders_client: OrdersClient | None = None,
+    media_client: MediaClient | None = None,
     llm_client: LlmClient | None = None,
     voice_client: VoiceSpeechClient | None = None,
     alert_sink: AlertSink | None = None,
@@ -146,6 +152,16 @@ def build_container(
         owned_http_clients.append(ord_http)
         orders_client = HttpOrdersClient(ord_http)
 
+    if media_client is None:
+        med_http = SharedHttpClient(
+            caller_service="conversation-brain",
+            internal_api_key=resolved_settings.internal_api_key,
+            base_url=resolved_settings.media_storage_url,
+            timeout_seconds=15.0,
+        )
+        owned_http_clients.append(med_http)
+        media_client = HttpMediaClient(med_http)
+
     resolved_alerts = alert_sink or build_alert_sink(
         webhook_url=resolved_settings.alert_webhook_url
     )
@@ -175,6 +191,12 @@ def build_container(
         alert_sink=resolved_alerts,
         config_store=config_store,
     )
+    admin_user_uc = AdminUserUseCase(
+        uow_factory=uow_factory,
+        media_client=media_client,
+        alert_sink=resolved_alerts,
+        config_store=config_store,
+    )
     worker_runner = BrainWorkerRunner(
         process_turn_use_case=process_turn_uc,
         outbox_use_case=outbox_uc,
@@ -186,12 +208,14 @@ def build_container(
         uow_factory=uow_factory,
         gateway_client=gateway_client,
         orders_client=orders_client,
+        media_client=media_client,
         alert_sink=resolved_alerts,
         config_store=config_store,
         receive_turn_use_case=receive_turn_uc,
         process_turn_use_case=process_turn_uc,
         outbox_use_case=outbox_uc,
         crisis_checkin_use_case=checkin_uc,
+        admin_user_use_case=admin_user_uc,
         worker_runner=worker_runner,
         db_healthcheck=db_healthcheck,
         owned_engine=owned_engine,

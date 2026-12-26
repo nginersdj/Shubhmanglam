@@ -28,6 +28,22 @@ class HoldSettlementResult:
     credits_affected: int = 0
 
 
+@dataclass(frozen=True)
+class BatchDeleteResult:
+    deleted_count: int
+    results: dict[str, str] | None = None
+
+
+class MediaClient(Protocol):
+    async def batch_delete(
+        self,
+        media_ids: list[str],
+        *,
+        idempotency_key: str,
+        trace_id: str | None = None,
+    ) -> BatchDeleteResult: ...
+
+
 class MessagingGatewayClient(Protocol):
     async def send_message(
         self,

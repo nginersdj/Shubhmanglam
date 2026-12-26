@@ -69,3 +69,33 @@ class ReceiveTurnData(BaseModel):
 
     turn_id: str
     disposition: Literal["processed", "queued", "crisis_bypassed", "deduplicated"]
+
+
+class ResumeUserData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str
+    abuse_paused: bool
+    is_underage_blocked: bool
+
+
+class UpdateRoutingRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    tester_group: str | None = None
+    flow_override: Literal["legacy", "conv_v2", "agent_trial"] | None = None
+
+
+class UpdateRoutingData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str
+    tester_group: str | None
+    flow_override: str | None
+
+
+class DeleteUserData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str
+    media_deleted_count: int

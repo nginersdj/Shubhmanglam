@@ -62,3 +62,23 @@ class OutboxBatchResult:
     delivered: int
     retried: int
     dead_lettered: int
+
+
+@dataclass(frozen=True)
+class ResumeUserResult:
+    user_id: str
+    abuse_paused: bool
+    is_underage_blocked: bool
+
+
+@dataclass(frozen=True)
+class UpdateRoutingResult:
+    user_id: str
+    tester_group: str | None
+    flow_override: str | None
+
+
+@dataclass(frozen=True)
+class DeleteUserResult:
+    user_id: str
+    media_deleted_count: int
