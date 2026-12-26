@@ -169,6 +169,25 @@ async def test_2_1a_02_locations_resolve_contract(
     monkeypatch.setenv("ADMIN_API_KEY", TEST_ADMIN_KEY)
     await _reset_db(isolated_astrology_test_database, upgrade_astrology_db)
 
+    # Pre-seed today's daily_transit_cache so lifespan startup warm does not
+    # invoke fake_engine during location resolution contract test (D-047).
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    db = create_async_engine(isolated_astrology_test_database)
+    try:
+        async with db.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO daily_transit_cache "
+                    "(transit_date_ist, ayanamsa, source_provider, positions_json) "
+                    "VALUES (:d, 'lahiri', 'prokerala', '{}'::jsonb)"
+                ),
+                {"d": datetime.now(ZoneInfo("Asia/Kolkata")).date()},
+            )
+    finally:
+        await db.dispose()
+
     fake_engine = FakeAstrologyEngine(provider_name="prokerala")
     app = create_app(
         _make_settings(isolated_astrology_test_database),

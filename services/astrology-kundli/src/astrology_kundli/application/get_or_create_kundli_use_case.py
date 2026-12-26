@@ -14,6 +14,10 @@ from astrology_kundli.application.dto import (
     KundliResult,
     build_kundli_result,
 )
+from astrology_kundli.application.quota_and_fallback import (
+    collect_quota_threshold_alerts,
+    increment_both_periods,
+)
 from astrology_kundli.application.saturn_transit import (
     ist_to_utc,
     resolve_saturn_transit_sign,
@@ -28,7 +32,6 @@ from astrology_kundli.domain.chart_assembly import (
 from astrology_kundli.domain.entities import (
     BirthInput,
     KundliSnapshotRecord,
-    QuotaCounterRecord,
     RawPlanetarySnapshot,
 )
 from astrology_kundli.domain.errors import (
@@ -66,79 +69,6 @@ class GetOrCreateKundliUseCase:
         self._config_store = config_store
         self._alert_sink = alert_sink
 
-    async def _increment_both_periods(
-        self,
-        uow: UnitOfWork,
-        *,
-        daily_key: str,
-        monthly_key: str,
-        provider_name: str,
-        call_delta: int = 0,
-        error_delta: int = 0,
-        fallback_delta: int = 0,
-    ) -> tuple[QuotaCounterRecord, QuotaCounterRecord]:
-        daily = await uow.quota_counters.increment(
-            "daily",
-            daily_key,
-            provider_name,
-            call_delta=call_delta,
-            error_delta=error_delta,
-            fallback_delta=fallback_delta,
-        )
-        monthly = await uow.quota_counters.increment(
-            "monthly",
-            monthly_key,
-            provider_name,
-            call_delta=call_delta,
-            error_delta=error_delta,
-            fallback_delta=fallback_delta,
-        )
-        return daily, monthly
-
-    async def _collect_quota_alerts(
-        self,
-        uow: UnitOfWork,
-        *,
-        period_type: str,
-        period_key: str,
-        provider_name: str,
-        call_count: int,
-        limit: int,
-    ) -> list[AlertPayload]:
-        if limit <= 0:
-            return []
-        pending: list[AlertPayload] = []
-        ratio = call_count / limit
-        for threshold, fraction in ((75, 0.75), (90, 0.90)):
-            if ratio >= fraction:
-                flipped = await uow.quota_counters.mark_alert_sent(
-                    period_type,
-                    period_key,
-                    provider_name,
-                    threshold=threshold,
-                )
-                if flipped:
-                    pending.append(
-                        AlertPayload(
-                            service="astrology-kundli",
-                            severity="warning",
-                            category="prokerala_quota_threshold",
-                            message=(
-                                f"{provider_name} {period_type} quota reached "
-                                f"{threshold}% ({call_count}/{limit})"
-                            ),
-                            context={
-                                "provider": provider_name,
-                                "period_type": period_type,
-                                "period_key": period_key,
-                                "threshold_percent": threshold,
-                                "call_count": call_count,
-                                "limit": limit,
-                            },
-                        )
-                    )
-        return pending
-
     async def _try_cache_hit(
         self,
         *,
@@ -151,7 +81,7 @@ class GetOrCreateKundliUseCase:
             existing = await uow.kundlis.get_by_fingerprint(fingerprint)
             if existing is None:
                 return None
-            await self._increment_both_periods(
+            await increment_both_periods(
                 uow,
                 daily_key=daily_key,
                 monthly_key=monthly_key,
@@ -192,7 +122,7 @@ class GetOrCreateKundliUseCase:
             )
         except Exception as exc:
             async with self._uow_factory() as uow:
-                await self._increment_both_periods(
+                await increment_both_periods(
                     uow,
                     daily_key=daily_key,
                     monthly_key=monthly_key,
@@ -219,7 +149,7 @@ class GetOrCreateKundliUseCase:
             raise AllProvidersFailedError() from exc
 
         async with self._uow_factory() as uow:
-            await self._increment_both_periods(
+            await increment_both_periods(
                 uow,
                 daily_key=daily_key,
                 monthly_key=monthly_key,
@@ -301,7 +231,7 @@ class GetOrCreateKundliUseCase:
             )
         except ProviderCalculationError as exc:
             async with self._uow_factory() as uow:
-                await self._increment_both_periods(
+                await increment_both_periods(
                     uow,
                     daily_key=daily_key,
                     monthly_key=monthly_key,
@@ -323,7 +253,7 @@ class GetOrCreateKundliUseCase:
 
         pending_alerts: list[AlertPayload] = []
         async with self._uow_factory() as uow:
-            new_daily, new_monthly = await self._increment_both_periods(
+            new_daily, new_monthly = await increment_both_periods(
                 uow,
                 daily_key=daily_key,
                 monthly_key=monthly_key,
@@ -331,7 +261,7 @@ class GetOrCreateKundliUseCase:
                 call_delta=1,
             )
             pending_alerts.extend(
-                await self._collect_quota_alerts(
+                await collect_quota_threshold_alerts(
                     uow,
                     period_type="daily",
                     period_key=daily_key,
@@ -341,7 +271,7 @@ class GetOrCreateKundliUseCase:
                 )
             )
             pending_alerts.extend(
-                await self._collect_quota_alerts(
+                await collect_quota_threshold_alerts(
                     uow,
                     period_type="monthly",
                     period_key=monthly_key,

@@ -90,3 +90,62 @@ class QuotaCounterRecord:
     fallback_count: int = 0
     alert_75_sent: bool = False
     alert_90_sent: bool = False
+
+
+@dataclass(frozen=True)
+class TransitPlanetInfo:
+    sign: str
+    sign_number: int
+    degree_in_sign: float
+    is_retrograde: bool
+    house_from_lagna: int
+    house_from_moon: int
+
+
+@dataclass(frozen=True)
+class TransitWindowInfo:
+    planet: Literal["Jupiter", "Saturn"]
+    sign: str
+    sign_number: int
+    start_date: date
+    end_date: date
+    house_from_lagna: int
+    house_from_moon: int
+
+
+@dataclass(frozen=True)
+class MarriageWindowInfo:
+    start_date: date
+    end_date: date
+    score: int
+    dasha_support: str
+    double_transit_factors: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class TransitsResult:
+    kundli_id: str
+    reference_date: date
+    current_transits: dict[str, TransitPlanetInfo]
+    thirty_month_windows: list[TransitWindowInfo]
+    marriage_windows_48m: list[MarriageWindowInfo] | None
+    partial_result: bool = False
+
+
+@dataclass(frozen=True)
+class ChartImageResult:
+    kundli_id: str
+    media_id: str
+    reused: bool
+
+
+@dataclass(frozen=True)
+class AdminMetricsResult:
+    total_kundlis: int
+    cache_hit_rate: float
+    prokerala_calls_today: int
+    prokerala_calls_month: int
+    fallback_count_today: int
+    fallback_rate_today: float
+    provider_error_rate_today: float
+    daily_transit_cache_date: date | None

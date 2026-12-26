@@ -148,3 +148,74 @@ class KundliDataResponse(BaseModel):
     d9: D9ChartResponse
     dasha: DashaDataResponse
     yogas_and_doshas: list[YogaDoshaItemResponse]
+
+
+class TransitPlanetResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    sign: str
+    sign_number: int
+    degree_in_sign: float
+    is_retrograde: bool
+    house_from_lagna: int
+    house_from_moon: int
+
+
+class TransitWindowResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    planet: Literal["Jupiter", "Saturn"]
+    sign: str
+    sign_number: int
+    start_date: str
+    end_date: str
+    house_from_lagna: int
+    house_from_moon: int
+
+
+class MarriageWindowResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    start_date: str
+    end_date: str
+    score: int
+    dasha_support: str
+    double_transit_factors: list[str] = Field(default_factory=list)
+
+
+class TransitsDataResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    kundli_id: str
+    reference_date: str
+    current_transits: dict[str, TransitPlanetResponse]
+    thirty_month_windows: list[TransitWindowResponse]
+    marriage_windows_48m: list[MarriageWindowResponse] | None = None
+
+
+class ChartImageRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    display_birth_label: str | None = None
+    force_regenerate: bool = False
+
+
+class ChartImageDataResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    kundli_id: str
+    media_id: str
+    reused: bool
+
+
+class AdminMetricsDataResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    total_kundlis: int
+    cache_hit_rate: float
+    prokerala_calls_today: int
+    prokerala_calls_month: int
+    fallback_count_today: int
+    fallback_rate_today: float
+    provider_error_rate_today: float
+    daily_transit_cache_date: str | None = None
