@@ -60,12 +60,12 @@
 ## Phase 2 — Mid-Tier Services (Depend on `media-storage` / `llm`)
 
 ### 2A. `astrology-kundli` (`:8005`, `db_astrology`)
-- [ ] **Task 2.1 — `astrology-kundli` Gazetteer, `pyswisseph` + Prokerala Engines & Vedic Rules**
+- [x] **Task 2.1 — `astrology-kundli` Gazetteer, `pyswisseph` + Prokerala Engines & Vedic Rules**
   - **Read:** `docs/tech/services/astrology-kundli.md`, `docs/tech/contracts/api/astrology-kundli.yaml`
   - **Deliverables:** Bundled `indian_gazetteer.json` + `ephe/*.se1`, Alembic migrations, `AstrologyCalculationEngine` protocol + `ProkeralaEngine` (15s timeout) + `SwissEphEngine` (`pyswisseph` Lahiri/Mean Node), D1/D9/Vimshottari Dasha/all 24 Yogas & Doshas, `POST /v1/locations/resolve`, `POST /v1/kundlis`, `GET /v1/kundlis/{id}`.
   - **Acceptance Tests:** `AT-ASTRO-01` through `AT-ASTRO-06`, `AT-ASTRO-10` (proving `≤0.01°` longitude & `≤1 day` Dasha parity).
 
-- [ ] **Task 2.2 — `astrology-kundli` Transits, `Pillow` Chart Renderer & Worker**
+- [x] **Task 2.2 — `astrology-kundli` Transits, `Pillow` Chart Renderer & Worker**
   - **Read:** `docs/tech/services/astrology-kundli.md` (§3b, §6.4–6.5)
   - **Deliverables:** 30m Jupiter/Saturn & 48m top-2 marriage timing windows (`GET /v1/kundlis/{id}/transits`), `Pillow` `1080×1350` parchment North Indian PNG renderer + bundled Devanagari/Latin fonts, `MediaStorageClient` upload (`POST /v1/kundlis/{id}/chart-image`), `00:05 IST` daily transit cache worker, `/v1/admin/*`, `Dockerfile`.
   - **Acceptance Tests:** `AT-ASTRO-07`, `AT-ASTRO-08`, `AT-ASTRO-09`, `AT-ASTRO-11`.
