@@ -8,14 +8,19 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import StringConstraints
 from shared.auth import verify_internal_api_key
 from shared.envelope import ApiResponse, Money
 from shared.errors import DomainError
-from shared.ids import generate_id
 from shared.logging import bind_log_context, get_logger
 
+from orders_payments.api._deps import (
+    ContainerDep,
+    TraceIdHeader,
+    TurnIdHeader,
+    resolve_trace_id,
+)
 from orders_payments.api.schemas import (
     ActionOfferSchema,
     BalanceHistoryData,
@@ -32,6 +37,8 @@ from orders_payments.api.schemas import (
     ReleaseHoldRequest,
     ReserveHoldData,
     ReserveHoldRequest,
+    StartPaymentData,
+    StartPaymentRequest,
     WalletSummarySchema,
 )
 from orders_payments.application.dto import (
@@ -41,22 +48,13 @@ from orders_payments.application.dto import (
     HeartbeatHoldCommand,
     ReleaseHoldCommand,
     ReserveHoldCommand,
+    StartPaymentCommand,
 )
-from orders_payments.bootstrap import OrdersContainer
 from orders_payments.domain.entities import ActionType, OrdersStatus
 
 router = APIRouter(prefix="/v1", tags=["orders-payments"])
 
-
-def _get_container(request: Request) -> OrdersContainer:
-    container: OrdersContainer = request.app.state.container
-    return container
-
-
-ContainerDep = Annotated[OrdersContainer, Depends(_get_container)]
 CallerServiceDep = Annotated[str, Depends(verify_internal_api_key)]
-TraceIdHeader = Annotated[str | None, Header(alias="X-Trace-Id")]
-TurnIdHeader = Annotated[str | None, Header(alias="X-Turn-Id")]
 IdempotencyKeyHeader = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1),
@@ -64,16 +62,11 @@ IdempotencyKeyHeader = Annotated[
 ]
 
 
-def _resolve_trace_id(x_trace_id: str | None) -> str:
-    if x_trace_id and x_trace_id.strip():
-        return x_trace_id.strip()
-    return generate_id("trc_")
-
-
 @dataclass(slots=True)
 class _TraceContext:
     trace_id: str
     hold_id: str | None = None
+    order_id: str | None = None
 
 
 @contextmanager
@@ -84,9 +77,10 @@ def _traced_request(
     x_turn_id: str | None,
     user_id: str | None = None,
     hold_id: str | None = None,
+    order_id: str | None = None,
 ) -> Iterator[_TraceContext]:
-    trace_id = _resolve_trace_id(x_trace_id)
-    ctx = _TraceContext(trace_id=trace_id, hold_id=hold_id)
+    trace_id = resolve_trace_id(x_trace_id)
+    ctx = _TraceContext(trace_id=trace_id, hold_id=hold_id, order_id=order_id)
     start = time.perf_counter()
     status = OrdersStatus.SUCCESS.value
     with bind_log_context(
@@ -113,6 +107,8 @@ def _traced_request(
                 log_fields["user_id"] = user_id
             if ctx.hold_id is not None:
                 log_fields["hold_id"] = ctx.hold_id
+            if ctx.order_id is not None:
+                log_fields["order_id"] = ctx.order_id
             get_logger("orders_payments.api").info(
                 "orders_request_completed",
                 **log_fields,
@@ -489,6 +485,62 @@ async def get_balance_history(
                 ],
                 next_cursor=result.next_cursor,
                 has_more=result.has_more,
+            ),
+            trace_id=ctx.trace_id,
+        )
+
+
+@router.post(
+    "/payments/start",
+    response_model=ApiResponse[StartPaymentData],
+)
+async def start_payment(
+    body: StartPaymentRequest,
+    container: ContainerDep,
+    caller_service: CallerServiceDep,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[StartPaymentData]:
+    with _traced_request(
+        endpoint="/v1/payments/start",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        user_id=body.user_id,
+    ) as ctx:
+        result = await container.start_payment.execute(
+            StartPaymentCommand(
+                user_id=body.user_id,
+                pack_id=body.pack_id,
+                channel=body.channel,
+                promo_code=body.promo_code,
+                caller_service=caller_service,
+                trace_id=ctx.trace_id,
+                turn_id=x_turn_id,
+            )
+        )
+        ctx.order_id = result.order_id
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=StartPaymentData(
+                order_id=result.order_id,
+                reference_code=result.reference_code,
+                payment_mode=result.payment_mode,
+                payment_url=result.payment_url,
+                amount=Money(
+                    amount_minor=result.amount.amount_minor,
+                    currency=result.amount.currency,
+                ),
+                original_amount=Money(
+                    amount_minor=result.original_amount.amount_minor,
+                    currency=result.original_amount.currency,
+                ),
+                discount_amount=Money(
+                    amount_minor=result.discount_amount.amount_minor,
+                    currency=result.discount_amount.currency,
+                ),
+                credits_to_grant=result.credits_to_grant,
+                reused_existing_link=result.reused_existing_link,
+                link_expires_at=result.link_expires_at,
             ),
             trace_id=ctx.trace_id,
         )

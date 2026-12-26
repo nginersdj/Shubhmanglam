@@ -128,3 +128,18 @@ class InvalidStateTransitionError(DomainError):
             details={"entity": entity, "current": current, "target": target},
             code="INVALID_STATE_TRANSITION",
         )
+
+
+class InvalidWebhookSignatureError(DomainError):
+    def __init__(
+        self,
+        message: str = "Invalid or missing webhook signature",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=401,
+            domain_status=OrdersStatus.INVALID_INPUT,
+            message=message,
+            details=details,
+            code="INVALID_WEBHOOK_SIGNATURE",
+        )

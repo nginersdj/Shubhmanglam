@@ -18,10 +18,12 @@ from orders_payments.adapters.db.models import (
     CreditLedgerEntryModel,
     DiscountRuleModel,
     IdempotencyRecordModel,
+    PaymentOrderModel,
     ServiceConfigModel,
     ServiceOrderModel,
     UnlockedProfileModel,
     UserWalletModel,
+    WebhookJobModel,
 )
 from orders_payments.domain.entities import (
     CallbackOutboxEntry,
@@ -36,10 +38,14 @@ from orders_payments.domain.entities import (
     ItemKind,
     LedgerEntryType,
     OutboxStatus,
+    PaymentOrder,
+    PaymentOrderStatus,
     ServiceOrder,
     ServiceOrderStatus,
     UnlockedProfile,
     UserWallet,
+    WebhookJob,
+    WebhookJobStatus,
 )
 from orders_payments.domain.errors import HoldAlreadyActiveError
 
@@ -204,6 +210,51 @@ def _to_outbox_entry(row: CallbackOutboxModel) -> CallbackOutboxEntry:
         turn_id=row.turn_id,
         payload_json=dict(row.payload_json or {}),
         status=OutboxStatus(row.status),
+        attempts=row.attempts,
+        run_at=row.run_at,
+        locked_until=row.locked_until,
+        last_error=row.last_error,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _to_payment_order(row: PaymentOrderModel) -> PaymentOrder:
+    return PaymentOrder(
+        id=row.id,
+        reference_code=row.reference_code,
+        user_id=row.user_id,
+        channel=row.channel,
+        pack_id=row.pack_id,
+        credits_to_grant=row.credits_to_grant,
+        original_amount_minor=row.original_amount_minor,
+        discount_amount_minor=row.discount_amount_minor,
+        final_amount_minor=row.final_amount_minor,
+        currency=row.currency.strip(),
+        applied_discounts_json=list(row.applied_discounts_json or []),
+        payment_mode=row.payment_mode,
+        status=PaymentOrderStatus(row.status),
+        provider_link_id=row.provider_link_id,
+        provider_payment_id=row.provider_payment_id,
+        payment_url=row.payment_url,
+        link_expires_at=row.link_expires_at,
+        verification_source=row.verification_source,
+        verified_by=row.verified_by,
+        refund_note=row.refund_note,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        paid_at=row.paid_at,
+    )
+
+
+def _to_webhook_job(row: WebhookJobModel) -> WebhookJob:
+    return WebhookJob(
+        id=row.id,
+        provider=row.provider,
+        provider_event_id=row.provider_event_id,
+        event_type=row.event_type,
+        payload_json=dict(row.payload_json or {}),
+        status=WebhookJobStatus(row.status),
         attempts=row.attempts,
         run_at=row.run_at,
         locked_until=row.locked_until,
@@ -696,3 +747,216 @@ class SqlAlchemyConfigRepository:
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return default if row is None else row
+
+
+class SqlAlchemyPaymentOrderRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add(self, order: PaymentOrder) -> None:
+        self._session.add(
+            PaymentOrderModel(
+                id=order.id,
+                reference_code=order.reference_code,
+                user_id=order.user_id,
+                channel=order.channel,
+                pack_id=order.pack_id,
+                credits_to_grant=order.credits_to_grant,
+                original_amount_minor=order.original_amount_minor,
+                discount_amount_minor=order.discount_amount_minor,
+                final_amount_minor=order.final_amount_minor,
+                currency=order.currency,
+                applied_discounts_json=list(order.applied_discounts_json),
+                payment_mode=order.payment_mode,
+                status=order.status.value,
+                provider_link_id=order.provider_link_id,
+                provider_payment_id=order.provider_payment_id,
+                payment_url=order.payment_url,
+                link_expires_at=order.link_expires_at,
+                verification_source=order.verification_source,
+                verified_by=order.verified_by,
+                refund_note=order.refund_note,
+                created_at=order.created_at,
+                updated_at=order.updated_at,
+                paid_at=order.paid_at,
+            )
+        )
+        await self._session.flush()
+
+    async def get(self, order_id: str) -> PaymentOrder | None:
+        stmt = select(PaymentOrderModel).where(PaymentOrderModel.id == order_id)
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_payment_order(row) if row is not None else None
+
+    async def get_for_update(self, order_id: str) -> PaymentOrder | None:
+        stmt = (
+            select(PaymentOrderModel)
+            .where(PaymentOrderModel.id == order_id)
+            .with_for_update()
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_payment_order(row) if row is not None else None
+
+    async def find_reusable_awaiting_payment(
+        self,
+        *,
+        user_id: str,
+        pack_id: str,
+        payment_mode: str,
+        now: datetime,
+    ) -> PaymentOrder | None:
+        stmt = (
+            select(PaymentOrderModel)
+            .where(
+                PaymentOrderModel.user_id == user_id,
+                PaymentOrderModel.pack_id == pack_id,
+                PaymentOrderModel.payment_mode == payment_mode,
+                PaymentOrderModel.status == PaymentOrderStatus.AWAITING_PAYMENT.value,
+                PaymentOrderModel.link_expires_at.is_not(None),
+                PaymentOrderModel.link_expires_at > now,
+            )
+            .order_by(
+                PaymentOrderModel.link_expires_at.desc(),
+                PaymentOrderModel.id.desc(),
+            )
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_payment_order(row) if row is not None else None
+
+    async def find_by_provider_link_id_for_update(
+        self,
+        provider_link_id: str,
+    ) -> PaymentOrder | None:
+        stmt = (
+            select(PaymentOrderModel)
+            .where(PaymentOrderModel.provider_link_id == provider_link_id)
+            .order_by(PaymentOrderModel.created_at.desc(), PaymentOrderModel.id.desc())
+            .limit(1)
+            .with_for_update()
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_payment_order(row) if row is not None else None
+
+    async def find_by_reference_code_for_update(
+        self,
+        reference_code: str,
+    ) -> PaymentOrder | None:
+        stmt = (
+            select(PaymentOrderModel)
+            .where(PaymentOrderModel.reference_code == reference_code)
+            .with_for_update()
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_payment_order(row) if row is not None else None
+
+    async def save(self, order: PaymentOrder) -> None:
+        stmt = (
+            update(PaymentOrderModel)
+            .where(PaymentOrderModel.id == order.id)
+            .values(
+                payment_mode=order.payment_mode,
+                status=order.status.value,
+                provider_link_id=order.provider_link_id,
+                provider_payment_id=order.provider_payment_id,
+                payment_url=order.payment_url,
+                link_expires_at=order.link_expires_at,
+                verification_source=order.verification_source,
+                verified_by=order.verified_by,
+                refund_note=order.refund_note,
+                paid_at=order.paid_at,
+                updated_at=order.updated_at,
+            )
+        )
+        await self._session.execute(stmt)
+
+
+class SqlAlchemyWebhookJobRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def insert_if_absent(self, job: WebhookJob) -> bool:
+        stmt = (
+            insert(WebhookJobModel)
+            .values(
+                id=job.id,
+                provider=job.provider,
+                provider_event_id=job.provider_event_id,
+                event_type=job.event_type,
+                payload_json=dict(job.payload_json),
+                status=job.status.value,
+                attempts=job.attempts,
+                run_at=job.run_at,
+                locked_until=job.locked_until,
+                last_error=job.last_error,
+                created_at=job.created_at,
+                updated_at=job.updated_at,
+            )
+            .on_conflict_do_nothing(index_elements=["provider_event_id"])
+            .returning(WebhookJobModel.id)
+        )
+        inserted_id = (await self._session.execute(stmt)).scalar_one_or_none()
+        return inserted_id is not None
+
+    async def get_by_provider_event_id(
+        self,
+        provider_event_id: str,
+    ) -> WebhookJob | None:
+        stmt = select(WebhookJobModel).where(
+            WebhookJobModel.provider_event_id == provider_event_id
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_webhook_job(row) if row is not None else None
+
+    async def claim_due_batch(
+        self,
+        *,
+        now: datetime,
+        lock_until: datetime,
+        limit: int = 50,
+    ) -> list[WebhookJob]:
+        stmt = (
+            select(WebhookJobModel)
+            .where(
+                WebhookJobModel.status.in_(
+                    [
+                        WebhookJobStatus.PENDING.value,
+                        WebhookJobStatus.FAILED_RETRY.value,
+                        WebhookJobStatus.PROCESSING.value,
+                    ]
+                ),
+                WebhookJobModel.run_at <= now,
+                or_(
+                    WebhookJobModel.locked_until.is_(None),
+                    WebhookJobModel.locked_until <= now,
+                ),
+            )
+            .order_by(WebhookJobModel.run_at.asc(), WebhookJobModel.id.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        claimed: list[WebhookJob] = []
+        for row in rows:
+            row.status = WebhookJobStatus.PROCESSING.value
+            row.locked_until = lock_until
+            row.updated_at = now
+            claimed.append(_to_webhook_job(row))
+        if rows:
+            await self._session.flush()
+        return claimed
+
+    async def save(self, job: WebhookJob) -> None:
+        stmt = (
+            update(WebhookJobModel)
+            .where(WebhookJobModel.id == job.id)
+            .values(
+                status=job.status.value,
+                attempts=job.attempts,
+                run_at=job.run_at,
+                locked_until=job.locked_until,
+                last_error=job.last_error,
+                updated_at=job.updated_at,
+            )
+        )
+        await self._session.execute(stmt)

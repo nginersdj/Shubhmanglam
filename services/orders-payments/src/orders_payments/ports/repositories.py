@@ -15,9 +15,11 @@ from orders_payments.domain.entities import (
     DiscountRule,
     IdempotencyRecord,
     ItemKind,
+    PaymentOrder,
     ServiceOrder,
     UnlockedProfile,
     UserWallet,
+    WebhookJob,
 )
 
 
@@ -119,6 +121,54 @@ class CallbackOutboxRepository(Protocol):
     async def save(self, entry: CallbackOutboxEntry) -> None: ...
 
 
+class PaymentOrderRepository(Protocol):
+    async def add(self, order: PaymentOrder) -> None: ...
+
+    async def get(self, order_id: str) -> PaymentOrder | None: ...
+
+    async def get_for_update(self, order_id: str) -> PaymentOrder | None: ...
+
+    async def find_reusable_awaiting_payment(
+        self,
+        *,
+        user_id: str,
+        pack_id: str,
+        payment_mode: str,
+        now: datetime,
+    ) -> PaymentOrder | None: ...
+
+    async def find_by_provider_link_id_for_update(
+        self,
+        provider_link_id: str,
+    ) -> PaymentOrder | None: ...
+
+    async def find_by_reference_code_for_update(
+        self,
+        reference_code: str,
+    ) -> PaymentOrder | None: ...
+
+    async def save(self, order: PaymentOrder) -> None: ...
+
+
+class WebhookJobRepository(Protocol):
+    async def insert_if_absent(self, job: WebhookJob) -> bool: ...
+
+    async def get_by_provider_event_id(
+        self,
+        provider_event_id: str,
+    ) -> WebhookJob | None: ...
+
+    async def claim_due_batch(
+        self,
+        *,
+        now: datetime,
+        lock_until: datetime,
+        limit: int = 50,
+    ) -> list[WebhookJob]: ...
+
+    async def save(self, job: WebhookJob) -> None: ...
+
+
 class IdempotencyRepository(Protocol):
     async def get(
         self,
@@ -153,6 +203,12 @@ class OrdersUnitOfWork(Protocol):
 
     @property
     def outbox(self) -> CallbackOutboxRepository: ...
+
+    @property
+    def payment_orders(self) -> PaymentOrderRepository: ...
+
+    @property
+    def webhook_jobs(self) -> WebhookJobRepository: ...
 
     @property
     def idempotency(self) -> IdempotencyRepository: ...

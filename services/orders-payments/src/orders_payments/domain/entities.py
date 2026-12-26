@@ -92,6 +92,20 @@ class OutboxStatus(StrEnum):
     FAILED_PERMANENT = "FAILED_PERMANENT"
 
 
+class PaymentMode(StrEnum):
+    RAZORPAY = "razorpay"
+    MANUAL_UPI = "manual_upi"
+
+
+class WebhookJobStatus(StrEnum):
+    PENDING = "PENDING"
+    PROCESSING = "PROCESSING"
+    COMPLETED = "COMPLETED"
+    FAILED_RETRY = "FAILED_RETRY"
+    FAILED_PERMANENT = "FAILED_PERMANENT"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+
+
 @dataclass(slots=True)
 class CatalogItem:
     id: str
@@ -245,5 +259,48 @@ class CallbackOutboxEntry:
     created_at: datetime
     updated_at: datetime
     turn_id: str | None = None
+    locked_until: datetime | None = None
+    last_error: str | None = None
+
+
+@dataclass(slots=True)
+class PaymentOrder:
+    id: str
+    reference_code: str
+    user_id: str
+    pack_id: str
+    credits_to_grant: int
+    original_amount_minor: int
+    discount_amount_minor: int
+    final_amount_minor: int
+    payment_mode: str
+    status: PaymentOrderStatus
+    created_at: datetime
+    updated_at: datetime
+    channel: str = "whatsapp"
+    currency: str = "INR"
+    applied_discounts_json: list[dict[str, Any]] = field(default_factory=list)
+    provider_link_id: str | None = None
+    provider_payment_id: str | None = None
+    payment_url: str | None = None
+    link_expires_at: datetime | None = None
+    verification_source: str | None = None
+    verified_by: str | None = None
+    refund_note: str | None = None
+    paid_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class WebhookJob:
+    id: str
+    provider: str
+    provider_event_id: str
+    event_type: str
+    payload_json: dict[str, Any]
+    status: WebhookJobStatus
+    attempts: int
+    run_at: datetime
+    created_at: datetime
+    updated_at: datetime
     locked_until: datetime | None = None
     last_error: str | None = None

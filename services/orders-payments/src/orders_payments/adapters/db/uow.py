@@ -13,8 +13,10 @@ from orders_payments.adapters.db.repositories import (
     SqlAlchemyCreditHoldRepository,
     SqlAlchemyDiscountRepository,
     SqlAlchemyIdempotencyRepository,
+    SqlAlchemyPaymentOrderRepository,
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyWalletRepository,
+    SqlAlchemyWebhookJobRepository,
 )
 
 
@@ -30,6 +32,8 @@ class SqlAlchemyOrdersUnitOfWork:
         self._service_orders: SqlAlchemyServiceOrderRepository | None = None
         self._holds: SqlAlchemyCreditHoldRepository | None = None
         self._outbox: SqlAlchemyCallbackOutboxRepository | None = None
+        self._payment_orders: SqlAlchemyPaymentOrderRepository | None = None
+        self._webhook_jobs: SqlAlchemyWebhookJobRepository | None = None
         self._idempotency: SqlAlchemyIdempotencyRepository | None = None
         self._config: SqlAlchemyConfigRepository | None = None
 
@@ -70,6 +74,18 @@ class SqlAlchemyOrdersUnitOfWork:
         return self._outbox
 
     @property
+    def payment_orders(self) -> SqlAlchemyPaymentOrderRepository:
+        if self._payment_orders is None:
+            raise RuntimeError("UnitOfWork must be entered before accessing repos")
+        return self._payment_orders
+
+    @property
+    def webhook_jobs(self) -> SqlAlchemyWebhookJobRepository:
+        if self._webhook_jobs is None:
+            raise RuntimeError("UnitOfWork must be entered before accessing repos")
+        return self._webhook_jobs
+
+    @property
     def idempotency(self) -> SqlAlchemyIdempotencyRepository:
         if self._idempotency is None:
             raise RuntimeError("UnitOfWork must be entered before accessing repos")
@@ -89,6 +105,8 @@ class SqlAlchemyOrdersUnitOfWork:
         self._service_orders = SqlAlchemyServiceOrderRepository(self._session)
         self._holds = SqlAlchemyCreditHoldRepository(self._session)
         self._outbox = SqlAlchemyCallbackOutboxRepository(self._session)
+        self._payment_orders = SqlAlchemyPaymentOrderRepository(self._session)
+        self._webhook_jobs = SqlAlchemyWebhookJobRepository(self._session)
         self._idempotency = SqlAlchemyIdempotencyRepository(self._session)
         self._config = SqlAlchemyConfigRepository(self._session)
         return self
@@ -113,6 +131,8 @@ class SqlAlchemyOrdersUnitOfWork:
             self._service_orders = None
             self._holds = None
             self._outbox = None
+            self._payment_orders = None
+            self._webhook_jobs = None
             self._idempotency = None
             self._config = None
 

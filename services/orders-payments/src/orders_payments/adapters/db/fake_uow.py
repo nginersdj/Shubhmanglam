@@ -17,6 +17,9 @@ from orders_payments.adapters.db.defaults import (
     default_catalog_items,
     default_service_config,
 )
+from orders_payments.adapters.providers.fake_razorpay_adapter import (
+    FakeRazorpayAdapter,
+)
 from orders_payments.application.catalog_use_case import GetPersonalizedOffersUseCase
 from orders_payments.application.entitlement_use_case import CheckEntitlementUseCase
 from orders_payments.application.history_use_case import GetUserBalanceHistoryUseCase
@@ -27,7 +30,12 @@ from orders_payments.application.hold_use_case import (
     ReleaseOrphanHoldsUseCase,
     ReserveHoldUseCase,
 )
+from orders_payments.application.payment_use_case import StartPaymentFlowUseCase
 from orders_payments.application.spend_use_case import DirectSpendCreditsUseCase
+from orders_payments.application.webhook_use_case import (
+    IngestRazorpayWebhookUseCase,
+    ProcessWebhookJobUseCase,
+)
 from orders_payments.bootstrap import OrdersContainer
 from orders_payments.domain.entities import (
     CallbackOutboxEntry,
@@ -40,9 +48,13 @@ from orders_payments.domain.entities import (
     IdempotencyRecord,
     ItemKind,
     OutboxStatus,
+    PaymentOrder,
+    PaymentOrderStatus,
     ServiceOrder,
     UnlockedProfile,
     UserWallet,
+    WebhookJob,
+    WebhookJobStatus,
 )
 from orders_payments.domain.errors import HoldAlreadyActiveError
 from orders_payments.settings import OrdersSettings
@@ -72,6 +84,8 @@ class FakeOrdersDatabase:
         self.service_orders: dict[str, ServiceOrder] = {}
         self.holds: dict[str, CreditHold] = {}
         self.outbox: dict[str, CallbackOutboxEntry] = {}
+        self.payment_orders: dict[str, PaymentOrder] = {}
+        self.webhook_jobs: dict[str, WebhookJob] = {}
         self.idempotency: dict[tuple[str, str], IdempotencyRecord] = {}
         self.config: dict[str, Any] = default_service_config()
         self.db_ready: bool = True
@@ -286,6 +300,120 @@ class FakeCallbackOutboxRepository:
         self._db.outbox[entry.id] = deepcopy(entry)
 
 
+class FakePaymentOrderRepository:
+    def __init__(self, db: FakeOrdersDatabase) -> None:
+        self._db = db
+
+    async def add(self, order: PaymentOrder) -> None:
+        self._db.payment_orders[order.id] = deepcopy(order)
+
+    async def get(self, order_id: str) -> PaymentOrder | None:
+        order = self._db.payment_orders.get(order_id)
+        return deepcopy(order) if order is not None else None
+
+    async def get_for_update(self, order_id: str) -> PaymentOrder | None:
+        return await self.get(order_id)
+
+    async def find_reusable_awaiting_payment(
+        self,
+        *,
+        user_id: str,
+        pack_id: str,
+        payment_mode: str,
+        now: datetime,
+    ) -> PaymentOrder | None:
+        matches = [
+            deepcopy(o)
+            for o in self._db.payment_orders.values()
+            if o.user_id == user_id
+            and o.pack_id == pack_id
+            and o.payment_mode == payment_mode
+            and o.status == PaymentOrderStatus.AWAITING_PAYMENT
+            and o.link_expires_at is not None
+            and o.link_expires_at > now
+        ]
+        if not matches:
+            return None
+        matches.sort(
+            key=lambda o: (o.link_expires_at or datetime.min.replace(tzinfo=UTC), o.id),
+            reverse=True,
+        )
+        return matches[0]
+
+    async def find_by_provider_link_id_for_update(
+        self,
+        provider_link_id: str,
+    ) -> PaymentOrder | None:
+        for order in self._db.payment_orders.values():
+            if order.provider_link_id == provider_link_id:
+                return deepcopy(order)
+        return None
+
+    async def find_by_reference_code_for_update(
+        self,
+        reference_code: str,
+    ) -> PaymentOrder | None:
+        for order in self._db.payment_orders.values():
+            if order.reference_code == reference_code:
+                return deepcopy(order)
+        return None
+
+    async def save(self, order: PaymentOrder) -> None:
+        self._db.payment_orders[order.id] = deepcopy(order)
+
+
+class FakeWebhookJobRepository:
+    def __init__(self, db: FakeOrdersDatabase) -> None:
+        self._db = db
+
+    async def insert_if_absent(self, job: WebhookJob) -> bool:
+        for existing in self._db.webhook_jobs.values():
+            if existing.provider_event_id == job.provider_event_id:
+                return False
+        self._db.webhook_jobs[job.id] = deepcopy(job)
+        return True
+
+    async def get_by_provider_event_id(
+        self,
+        provider_event_id: str,
+    ) -> WebhookJob | None:
+        for job in self._db.webhook_jobs.values():
+            if job.provider_event_id == provider_event_id:
+                return deepcopy(job)
+        return None
+
+    async def claim_due_batch(
+        self,
+        *,
+        now: datetime,
+        lock_until: datetime,
+        limit: int = 50,
+    ) -> list[WebhookJob]:
+        due = [
+            job
+            for job in self._db.webhook_jobs.values()
+            if job.status
+            in (
+                WebhookJobStatus.PENDING,
+                WebhookJobStatus.FAILED_RETRY,
+                WebhookJobStatus.PROCESSING,
+            )
+            and job.run_at <= now
+            and (job.locked_until is None or job.locked_until <= now)
+        ]
+        due.sort(key=lambda j: (j.run_at, j.id))
+        claimed: list[WebhookJob] = []
+        for job in due[:limit]:
+            job.status = WebhookJobStatus.PROCESSING
+            job.locked_until = lock_until
+            job.updated_at = now
+            claimed.append(deepcopy(job))
+        return claimed
+
+    async def save(self, job: WebhookJob) -> None:
+        self._db.webhook_jobs[job.id] = deepcopy(job)
+
+
 class FakeAlertSink:
     """In-memory AlertSink capturing emitted operational alerts."""
 
@@ -338,6 +466,8 @@ class FakeOrdersUnitOfWork:
         self.service_orders = FakeServiceOrderRepository(db)
         self.holds = FakeCreditHoldRepository(db)
         self.outbox = FakeCallbackOutboxRepository(db)
+        self.payment_orders = FakePaymentOrderRepository(db)
+        self.webhook_jobs = FakeWebhookJobRepository(db)
         self.idempotency = FakeIdempotencyRepository(db)
         self.config = FakeConfigRepository(db)
 
@@ -389,6 +519,10 @@ def build_test_harness(
         return db.db_ready
 
     alert_sink = FakeAlertSink()
+    payment_gateway = FakeRazorpayAdapter(
+        webhook_secret=cfg.razorpay_webhook_secret or "test-razorpay-webhook-secret",
+    )
+    process_webhook_jobs = ProcessWebhookJobUseCase(uow_factory, alert_sink=alert_sink)
     container = OrdersContainer(
         settings=cfg,
         check_entitlement=CheckEntitlementUseCase(uow_factory),
@@ -403,6 +537,17 @@ def build_test_harness(
         release_orphan_holds=ReleaseOrphanHoldsUseCase(
             uow_factory, alert_sink=alert_sink
         ),
+        payment_gateway=payment_gateway,
+        start_payment=StartPaymentFlowUseCase(
+            uow_factory, payment_gateway, alert_sink=alert_sink
+        ),
+        ingest_razorpay_webhook=IngestRazorpayWebhookUseCase(
+            uow_factory,
+            payment_gateway,
+            process_webhook_job=process_webhook_jobs,
+            alert_sink=alert_sink,
+        ),
+        process_webhook_jobs=process_webhook_jobs,
         alert_sink=alert_sink,
     )
     return OrdersTestHarness(db=db, container=container)

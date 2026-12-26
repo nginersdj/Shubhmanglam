@@ -18,6 +18,10 @@ from orders_payments.adapters.clients.brain_callback_client import (
     HttpConversationBrainCallbackClient,
 )
 from orders_payments.adapters.db.uow import SqlAlchemyOrdersUnitOfWork
+from orders_payments.adapters.providers.fake_razorpay_adapter import (
+    FakeRazorpayAdapter,
+)
+from orders_payments.adapters.providers.razorpay_adapter import RazorpayAdapter
 from orders_payments.application.catalog_use_case import GetPersonalizedOffersUseCase
 from orders_payments.application.entitlement_use_case import CheckEntitlementUseCase
 from orders_payments.application.history_use_case import GetUserBalanceHistoryUseCase
@@ -29,9 +33,15 @@ from orders_payments.application.hold_use_case import (
     ReserveHoldUseCase,
 )
 from orders_payments.application.outbox_use_case import DispatchOutboxBatchUseCase
+from orders_payments.application.payment_use_case import StartPaymentFlowUseCase
 from orders_payments.application.spend_use_case import DirectSpendCreditsUseCase
+from orders_payments.application.webhook_use_case import (
+    IngestRazorpayWebhookUseCase,
+    ProcessWebhookJobUseCase,
+)
 from orders_payments.domain.discount_engine import DiscountEngine
 from orders_payments.domain.entitlement_pipeline import EntitlementPipeline
+from orders_payments.ports.providers import PaymentGatewayAdapter
 from orders_payments.settings import OrdersSettings
 from orders_payments.worker.runner import OrdersWorkerRunner
 
@@ -49,12 +59,26 @@ class OrdersContainer:
     commit_hold: CommitHoldUseCase
     release_hold: ReleaseHoldUseCase
     release_orphan_holds: ReleaseOrphanHoldsUseCase
+    start_payment: StartPaymentFlowUseCase
+    ingest_razorpay_webhook: IngestRazorpayWebhookUseCase
+    process_webhook_jobs: ProcessWebhookJobUseCase
     dispatch_outbox: DispatchOutboxBatchUseCase | None = None
+    payment_gateway: PaymentGatewayAdapter | None = None
     callback_client: HttpConversationBrainCallbackClient | None = None
     worker_runner: OrdersWorkerRunner | None = None
     alert_sink: AlertSink | None = None
     engine: AsyncEngine | None = None
     session_factory: async_sessionmaker[AsyncSession] | None = None
+
+    async def close(self) -> None:
+        if self.worker_runner is not None:
+            await self.worker_runner.stop()
+        if self.callback_client is not None:
+            await self.callback_client.aclose()
+        if isinstance(self.payment_gateway, RazorpayAdapter):
+            await self.payment_gateway.aclose()
+        if self.engine is not None:
+            await self.engine.dispose()
 
 
 def build_container(
@@ -93,10 +117,47 @@ def build_container(
         callback_client,
         alert_sink=alert_sink,
     )
+    mode = cfg.razorpay_mode.strip().lower()
+    payment_gateway: PaymentGatewayAdapter
+    if mode == "real":
+        payment_gateway = RazorpayAdapter(
+            key_id=cfg.razorpay_key_id,
+            key_secret=cfg.razorpay_key_secret,
+            webhook_secret=cfg.razorpay_webhook_secret,
+        )
+    elif mode == "fake":
+        payment_gateway = FakeRazorpayAdapter(
+            webhook_secret=(
+                cfg.razorpay_webhook_secret or "test-razorpay-webhook-secret"
+            ),
+        )
+    else:
+        raise ValueError(
+            f"Unsupported RAZORPAY_MODE={cfg.razorpay_mode!r}; "
+            "expected 'real' or 'fake'"
+        )
+
+    start_payment = StartPaymentFlowUseCase(
+        uow_factory,
+        payment_gateway,
+        discount_engine=discount_engine,
+        alert_sink=alert_sink,
+    )
+    process_webhook_jobs = ProcessWebhookJobUseCase(
+        uow_factory,
+        alert_sink=alert_sink,
+    )
+    ingest_razorpay_webhook = IngestRazorpayWebhookUseCase(
+        uow_factory,
+        payment_gateway,
+        process_webhook_job=process_webhook_jobs,
+        alert_sink=alert_sink,
+    )
     worker_runner = (
         OrdersWorkerRunner(
             release_orphan_holds=release_orphan_holds,
             dispatch_outbox=dispatch_outbox,
+            process_webhook_jobs=process_webhook_jobs,
         )
         if enable_background_workers
         else None
@@ -117,6 +178,10 @@ def build_container(
         release_hold=ReleaseHoldUseCase(uow_factory),
         release_orphan_holds=release_orphan_holds,
         dispatch_outbox=dispatch_outbox,
+        payment_gateway=payment_gateway,
+        start_payment=start_payment,
+        ingest_razorpay_webhook=ingest_razorpay_webhook,
+        process_webhook_jobs=process_webhook_jobs,
         callback_client=callback_client,
         worker_runner=worker_runner,
         alert_sink=alert_sink,

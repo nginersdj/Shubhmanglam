@@ -181,3 +181,33 @@ class ReleaseHoldData(BaseModel):
     credits_released: int
     available_credits: int
     held_credits: int
+
+
+class StartPaymentRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str = Field(min_length=1)
+    pack_id: str = Field(min_length=1)
+    channel: str = "whatsapp"
+    promo_code: str | None = None
+
+
+class StartPaymentData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    order_id: str
+    reference_code: str
+    payment_mode: str
+    payment_url: str
+    amount: Money
+    original_amount: Money
+    discount_amount: Money
+    credits_to_grant: int
+    reused_existing_link: bool
+    link_expires_at: datetime
+
+
+class WebhookAcceptedResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    accepted: bool = True

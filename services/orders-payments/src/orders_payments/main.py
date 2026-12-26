@@ -12,6 +12,7 @@ from shared.logging import configure_logging
 from orders_payments.adapters.db.seed import seed_defaults
 from orders_payments.api.health_router import health_router
 from orders_payments.api.router import router as orders_router
+from orders_payments.api.webhook_router import webhook_router
 from orders_payments.bootstrap import OrdersContainer, build_container
 from orders_payments.settings import OrdersSettings
 
@@ -35,12 +36,7 @@ def create_app(
         try:
             yield
         finally:
-            if resolved_container.worker_runner is not None:
-                await resolved_container.worker_runner.stop()
-            if resolved_container.callback_client is not None:
-                await resolved_container.callback_client.aclose()
-            if resolved_container.engine is not None:
-                await resolved_container.engine.dispose()
+            await resolved_container.close()
 
     app = FastAPI(
         title="Orders, Payments & Credits Service",
@@ -51,4 +47,5 @@ def create_app(
     register_exception_handlers(app)
     app.include_router(health_router)
     app.include_router(orders_router)
+    app.include_router(webhook_router)
     return app

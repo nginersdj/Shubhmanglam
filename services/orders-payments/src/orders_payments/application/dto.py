@@ -209,3 +209,51 @@ class DispatchOutboxBatchResult:
     delivered_count: int
     retried_count: int
     failed_permanent_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class StartPaymentCommand:
+    user_id: str
+    pack_id: str
+    channel: str = "whatsapp"
+    promo_code: str | None = None
+    caller_service: str = "conversation-brain"
+    trace_id: str = ""
+    turn_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StartPaymentResult:
+    order_id: str
+    reference_code: str
+    payment_mode: str
+    payment_url: str
+    amount: MoneyDTO
+    original_amount: MoneyDTO
+    discount_amount: MoneyDTO
+    credits_to_grant: int
+    reused_existing_link: bool
+    link_expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class IngestRazorpayWebhookCommand:
+    raw_body: bytes
+    signature: str | None
+    provider_event_id: str | None = None
+    trace_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class IngestRazorpayWebhookResult:
+    accepted: bool = True
+    job_id: str | None = None
+    ignored: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessWebhookJobResult:
+    claimed_count: int
+    completed_count: int
+    retried_count: int
+    needs_review_count: int
