@@ -34,7 +34,85 @@ class BatchDeleteResult:
     results: dict[str, str] | None = None
 
 
+@dataclass(frozen=True)
+class MediaInfoResult:
+    media_id: str
+    status: str  # "active" | "not_found" | "expired"
+    file_type: str | None = None
+    size_bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class LocationCandidate:
+    city: str
+    district: str
+    state: str
+    latitude: float
+    longitude: float
+    timezone: str = "Asia/Kolkata"
+
+
+@dataclass(frozen=True)
+class LocationResolveResult:
+    match_type: str  # "exact" | "ambiguous"
+    resolved: LocationCandidate | None = None
+    candidates: tuple[LocationCandidate, ...] = ()
+
+
+@dataclass(frozen=True)
+class KundliResult:
+    kundli_id: str
+    cache_hit: bool = False
+    approximate_time: bool = False
+    boundary_caution: bool = False
+    chart_image_media_id: str | None = None
+    raw_data: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class ChartImageResult:
+    kundli_id: str
+    media_id: str
+    reused: bool = False
+
+
+@dataclass(frozen=True)
+class EntitlementCheckResult:
+    eligible: bool
+    credits_required: int
+    available_credits: int
+    held_credits: int
+    shortfall_credits: int
+    resolved_action_type: str
+    is_free_allowance: bool = False
+    welcome_just_granted: bool = False
+    profile_already_unlocked: bool = False
+
+
+@dataclass(frozen=True)
+class SpendCreditsResult:
+    status: str
+    credits_spent: int
+    available_credits: int = 0
+    ledger_entry_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ReserveHoldResult:
+    status: str
+    hold_id: str
+    credits_held: int = 0
+    expires_at: datetime | None = None
+
+
 class MediaClient(Protocol):
+    async def check_media_info(
+        self,
+        media_id: str,
+        *,
+        trace_id: str | None = None,
+    ) -> MediaInfoResult: ...
+
     async def batch_delete(
         self,
         media_ids: list[str],
@@ -42,6 +120,41 @@ class MediaClient(Protocol):
         idempotency_key: str,
         trace_id: str | None = None,
     ) -> BatchDeleteResult: ...
+
+
+class AstrologyClient(Protocol):
+    async def resolve_location(
+        self,
+        *,
+        query: str,
+        state_hint: str | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> LocationResolveResult: ...
+
+    async def get_or_create_chart(
+        self,
+        *,
+        birth_date: str,
+        birth_time: str,
+        time_accuracy: str,
+        latitude: float,
+        longitude: float,
+        timezone: str = "Asia/Kolkata",
+        ayanamsa: str = "lahiri",
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> KundliResult: ...
+
+    async def generate_or_get_chart_image(
+        self,
+        *,
+        kundli_id: str,
+        display_birth_label: str | None = None,
+        force_regenerate: bool = False,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> ChartImageResult: ...
 
 
 class MessagingGatewayClient(Protocol):
@@ -76,6 +189,38 @@ class MessagingGatewayClient(Protocol):
 
 
 class OrdersClient(Protocol):
+    async def check_entitlement(
+        self,
+        *,
+        user_id: str,
+        action_type: str,
+        profile_id: str | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> EntitlementCheckResult: ...
+
+    async def spend_credits(
+        self,
+        *,
+        user_id: str,
+        action_type: str,
+        idempotency_key: str,
+        profile_id: str | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> SpendCreditsResult: ...
+
+    async def reserve_hold(
+        self,
+        *,
+        user_id: str,
+        action_type: str,
+        idempotency_key: str,
+        profile_id: str | None = None,
+        turn_id: str | None = None,
+        trace_id: str | None = None,
+    ) -> ReserveHoldResult: ...
+
     async def release_hold(
         self,
         *,

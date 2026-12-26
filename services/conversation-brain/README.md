@@ -1,10 +1,10 @@
 # `conversation-brain` Service
 
-Channel-neutral central conversation orchestrator and sole user-facing speaker (`:8004`, `db_brain`) for Shubhmanglam v1 (`REQ-CONV-001`, `D-001`, `D-003`, `D-013`). Owns canonical `user_id` (`usr_*`) mapping, consent/opt-out/abuse state, user preferences, birth profiles, conversation state, per-user turn queue, long-term memory, chat history, shadow logs, hold-settlement outbox, and 30-minute self-harm care check-ins.
+Channel-neutral central conversation orchestrator and sole user-facing speaker (`:8004`, `db_brain`) for Shubhmanglam v1 (`REQ-CONV-001`, `D-001`, `D-003`, `D-013`). Owns canonical `user_id` (`usr_*`) mapping, consent/opt-out/abuse state, user preferences, birth profiles, conversation state, per-user turn queue, long-term memory, chat history, compacted summaries, shadow logs, hold-settlement outbox, and 30-minute self-harm care check-ins.
 
 ## Scope
 
-### Implemented (`3.1a` + `3.1b` — Phase P6)
+### Implemented (`3.1a` + `3.1b` — Phase P6; `3.2a` — Phase P7)
 - **Alembic schema (`db_brain`, `0001_initial_brain_schema.py`):** creates all 14 tables upfront (`user_accounts`, `birth_profiles`, `conversation_states`, `turn_queue_items`, `user_long_term_memories`, `chat_messages`, `compacted_summaries`, `shadow_trial_logs`, `crisis_checkin_jobs`, `delayed_flow_jobs`, `processed_events`, `hold_settlement_outbox`, `notified_released_holds`, `service_config`), unique constraints (`uq_user_accounts_channel_user`, `uq_hold_settlement_outbox_idem`), FK `ON DELETE CASCADE` to `user_accounts`, and partial indexes on active queues/jobs. The 4 columns holding 5-char-prefix UUIDv7s (`cmsg_`, `csum_`, `djob_`, 41 chars) use `VARCHAR(48)`.
 - **Pure deterministic Crisis Gate (`domain/crisis_gate.py`):** zero-LLM, zero-I/O regex/keyword classifier with Unicode NFC, zero-width stripping, spaced-letter collapse, and leetspeak normalization covering English, Hinglish, and Devanagari self-harm (`14416`) and domestic violence (`112`/`181`) triggers using runtime `crisis_helplines` defaults.
 - **Turn ingress & pre-queue bypass (`application/receive_turn_use_case.py`, `api/router.py`):**
@@ -14,7 +14,15 @@ Channel-neutral central conversation orchestrator and sole user-facing speaker (
   - On normal turns: inserts `turn_queue_items(status="queued")`, cancels pending `delayed_flow_jobs`, and sends at most one 5m rate-limited wait notice when `active_turn_id` is set with `active_turn_is_paid=True`.
 - **Priority gates, consent & age-guard rules (`domain/priority_gates.py`, `domain/birth_rules.py`, `application/process_turn_use_case.py`):**
   - Strict §6.2 gate order: `abuse_paused` silent drop → polite human-help request (6h alert cooldown, no pause) → opt-out keywords & same-turn auto-resume → reply-mode commands (`text`/`voice`/`both`) → 2-strike abuse within 24h (no auto-decay on normal turns) → sexual advances → hard refusals (death prediction, pre-natal sex determination, black magic, gambling/crypto tips, medical advice, credential requests) → explicit consent gate (holds `held_first_message` without overwrite, replays on accept, re-prompts after decline) → underage block guard.
-  - Pure `resolve_effective_flow` (`user.flow_override > tester_flow_overrides[tester_group] > default_flow`, `D-025`) and `domain/birth_rules.py` age-guard/child-safe topic helpers (unit-tested; wired into birth/flow orchestration in P7/P8).
+  - Pure `resolve_effective_flow` (`user.flow_override > tester_flow_overrides[tester_group] > default_flow`, `D-025`) and `domain/birth_rules.py` age-guard/child-safe topic helpers.
+- **Birth collection, family profiles & post-confirm edits (`domain/birth_rules.py`, `application/birth_collection_service.py`):**
+  - Extracts birth details from free text or WhatsApp in-chat interactive forms (`flow_response`), applies the 5 configurable uncertainty rules (`service_config.birth_uncertainty_defaults`: dayparts, unknown time, month+year, year-only, multi-turn partial DOB stitching in `partial_dob_json`), rejects DOB `< 1900-01-01` or future dates, and enforces 18+ / `<10` / `<12` age guards.
+  - Resolves Indian birthplaces via `astrology-kundli` `POST /v1/locations/resolve`, handles `ambiguous` city disambiguation (`max_city_disambiguation_attempts=2`, auto-picks top candidate after max attempts), and handles `422` location errors with 0 credits charged.
+  - Runs read-back confirmation (supports Fix/correction including birthplace re-resolution, auto-confirms after `auto_confirm_readback_count=2`), creates charts via `POST /v1/kundlis` (+ best-effort chart image), and keeps `boundary_caution` strictly internal.
+  - Supports free vs paid `post_confirm_edit` (precautionary Confirm/Cancel prompt before spend; computes Kundli *before* `POST /v1/credits/spend` per `D-022`), free creation of family `birth_profiles`, and atomic `profile_unlock_and_reading` hold reservation (`deep_question` once unlocked).
+- **Smart language switching (`domain/language_rules.py`):** defaults to `hinglish`, tracks consecutive non-Hinglish (`english` or Devanagari `hindi`) streaks, resets on Hinglish turns, appends interactive switch buttons at `language_auto_switch_streak=2`, and immediately locks language on explicit switch request or switch-button tap.
+- **Reusable Kundli chart image lifecycle (`application/chart_reuse_service.py`):** checks `chart_media_id` liveness via `media-storage` `GET /v1/media/{media_id}`; reuses active media directly, regenerates once with `force_regenerate=True` on `404`/`410` and updates `birth_profiles.chart_media_id`, or sends a warm apology and emits an ops alert on failure (0 credits).
+- **Context compaction & 14-fact long-term memory (`domain/compaction_rules.py`, `application/compaction_service.py`):** estimates message tokens, triggers compaction at `>= context_compaction_threshold_pct` (default `60%` of `DEFAULT_CONTEXT_WINDOW_TOKENS = 16_000`), calls `llm` (`task_type="context_empathy"`, `plain_text`) to write `compacted_summaries` (`csum_*`) and mark older `chat_messages.is_compacted=True` while preserving recent turns, degrades gracefully on LLM failure, and deduplicates/caps `user_long_term_memories.facts_json` at `<= 14`.
 - **Operator admin controls (`api/admin_router.py`, `application/admin_user_use_case.py`, `domain/config_rules.py`):**
   - `POST /v1/admin/users/{user_id}/resume`: clears `abuse_paused`, `abuse_strike_count=0`, and `is_underage_blocked`.
   - `PATCH /v1/admin/users/{user_id}/routing`: updates `tester_group` and/or `flow_override` (`legacy`, `conv_v2`, `agent_trial`, or `null`).
@@ -24,11 +32,11 @@ Channel-neutral central conversation orchestrator and sole user-facing speaker (
   - **Turn queue (`1s` poll, `120s` lease, max `3` attempts):** `SELECT ... FOR UPDATE OF cs, t SKIP LOCKED` serializing at most one active turn per user while allowing different users concurrently, with stale-lease recovery and terminal error alerting (`ProcessTurnUseCase`).
   - **Hold-settlement outbox (`5s` poll, `60s` lease, max `20` attempts):** retries `commit`/`release` calls to `orders-payments` with exponential backoff (`5s * 2^(attempts-1)`, capped at `300s`); HTTP `404`/`400` (and other non-429 `4xx`) transitions immediately to `dead_letter` with a `critical` alert (`HoldSettlementOutboxUseCase`).
   - **30m crisis check-in (`30s` poll, `60s` lease):** skips opted-out or unreachable users (`skipped_unreachable`), checks `messaging-gateway` reachability, and sends a warm care check-in message (0 credits) (`CrisisCheckInUseCase`).
-- **HTTP clients & fakes (`adapters/clients/`):** `HttpMessagingGatewayClient`, `HttpOrdersClient`, `HttpMediaClient`, and deterministic fakes (`Fake*`, `InMemoryBrainUnitOfWork`, `InMemoryConfigRepository`).
-- **Probes, logging & architecture gates:** `/healthz`, `/readyz` (`SELECT 1` on `db_brain`), `structlog` JSON logs omitting raw phone numbers and message text at `INFO`, and `import-linter` contracts protecting `conversation_brain.domain` and `conversation_brain.application`.
+- **HTTP clients & fakes (`adapters/clients/`):** `HttpMessagingGatewayClient`, `HttpOrdersClient`, `HttpMediaClient`, `HttpAstrologyClient`, `HttpLlmClient`, and deterministic fakes (`Fake*`, `InMemoryBrainUnitOfWork`, `InMemoryConfigRepository`).
+- **Probes, logging & architecture gates:** `/healthz`, `/readyz` (`SELECT 1` on `db_brain`), `structlog` JSON logs omitting raw phone numbers, display names, and message text at `INFO`, and `import-linter` contracts protecting `conversation_brain.domain` and `conversation_brain.application`.
 
 ### Deferred to Subsequent Tasks
-- **Tasks `3.2a`–`3.2c` (P7):** Birth collection, family profiles, language switching, chart reuse, compaction, probing, reading/hold orchestrator, TTS split/fallback, paywall/UTR, `/v1/callbacks/*`, `delayed_flow_jobs` worker execution.
+- **Tasks `3.2b`–`3.2c` (P7):** Probing, reading/hold orchestrator (60s heartbeat + 15m ceiling), TTS split/fallback, paywall/UTR side-flow, `/v1/callbacks/*`, `delayed_flow_jobs` worker execution.
 - **Task `3.3` (P8):** Legacy, Conversational v2, and Agent Trial/Shadow flows, plus `docker-compose.yml` service entry.
 
 ## Endpoints
@@ -58,10 +66,10 @@ Channel-neutral central conversation orchestrator and sole user-facing speaker (
 | `ADMIN_API_KEY` | `""` | Admin API key for `/v1/admin/*` endpoints (read from `os.environ` by `shared.auth`; fails closed with `401` when empty) |
 | `MESSAGING_GATEWAY_URL` | `http://messaging-gateway:8001` | Base URL for `HttpMessagingGatewayClient` |
 | `VOICE_SPEECH_URL` | `http://voice-speech:8002` | Base URL for future `voice-speech` TTS client |
-| `LLM_SERVICE_URL` | `http://llm:8003` | Base URL for future `llm` client |
-| `ASTROLOGY_KUNDLI_URL` | `http://astrology-kundli:8005` | Base URL for future `astrology-kundli` client |
-| `ORDERS_PAYMENTS_URL` | `http://orders-payments:8006` | Base URL for `HttpOrdersClient` |
-| `MEDIA_STORAGE_URL` | `http://media-storage:8007` | Base URL for `HttpMediaClient` (`POST /v1/media/batch-delete`) |
+| `LLM_SERVICE_URL` | `http://llm:8003` | Base URL for `HttpLlmClient` (`POST /v1/generate`, used by context compaction) |
+| `ASTROLOGY_KUNDLI_URL` | `http://astrology-kundli:8005` | Base URL for `HttpAstrologyClient` (`/v1/locations/resolve`, `/v1/kundlis`, `/v1/kundlis/{id}/chart-image`) |
+| `ORDERS_PAYMENTS_URL` | `http://orders-payments:8006` | Base URL for `HttpOrdersClient` (`/v1/entitlements/check`, `/v1/credits/spend`, `/v1/holds`, commit/release) |
+| `MEDIA_STORAGE_URL` | `http://media-storage:8007` | Base URL for `HttpMediaClient` (`GET /v1/media/{id}`, `POST /v1/media/batch-delete`) |
 | `ALERT_WEBHOOK_URL` | `""` | Optional ops alert webhook (`StdoutJsonAlertSink` is always enabled) |
 | `LOG_LEVEL` | `INFO` | Configured on `BrainSettings` |
 | `ENABLE_WORKERS` | `false` | Set `ENABLE_WORKERS=true` when running the service so background loops start on boot |
@@ -92,6 +100,8 @@ ADMIN_API_KEY=change-me-admin-api-key \
 ENABLE_WORKERS=true \
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5433/db_brain \
 MESSAGING_GATEWAY_URL=http://localhost:8001 \
+LLM_SERVICE_URL=http://localhost:8003 \
+ASTROLOGY_KUNDLI_URL=http://localhost:8005 \
 ORDERS_PAYMENTS_URL=http://localhost:8006 \
 MEDIA_STORAGE_URL=http://localhost:8007 \
   uv run uvicorn --factory conversation_brain.main:create_app --host 0.0.0.0 --port 8004

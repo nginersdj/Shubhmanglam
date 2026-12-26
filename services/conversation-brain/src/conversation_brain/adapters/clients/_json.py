@@ -1,4 +1,4 @@
-"""Shared safe JSON response & envelope error parsers for HTTP clients."""
+"""Shared safe JSON response, correlation header, and error parsers for HTTP clients."""
 
 from __future__ import annotations
 
@@ -29,3 +29,25 @@ def parse_envelope_error(
         else domain_status
     )
     return payload, domain_status, err_msg
+
+
+def extract_error_code(payload: dict[str, Any], default: str) -> str:
+    """Extract error.code from an ApiResponse payload, falling back to default."""
+    err_obj = payload.get("error")
+    if isinstance(err_obj, dict) and err_obj.get("code"):
+        return str(err_obj["code"])
+    return default
+
+
+def build_correlation_headers(
+    *,
+    trace_id: str | None = None,
+    turn_id: str | None = None,
+) -> dict[str, str] | None:
+    """Build optional X-Trace-Id / X-Turn-Id header dict for outbound calls."""
+    headers: dict[str, str] = {}
+    if trace_id is not None:
+        headers["X-Trace-Id"] = trace_id
+    if turn_id is not None:
+        headers["X-Turn-Id"] = turn_id
+    return headers or None

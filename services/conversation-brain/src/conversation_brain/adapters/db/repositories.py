@@ -11,7 +11,9 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from conversation_brain.adapters.db.models import (
+    BirthProfileModel,
     ChatMessageModel,
+    CompactedSummaryModel,
     ConversationStateModel,
     CrisisCheckInJobModel,
     DelayedFlowJobModel,
@@ -21,7 +23,9 @@ from conversation_brain.adapters.db.models import (
     UserLongTermMemoryModel,
 )
 from conversation_brain.domain.entities import (
+    BirthProfile,
     ChatMessage,
+    CompactedSummary,
     ConversationState,
     CrisisCheckInJob,
     DelayedFlowJob,
@@ -122,6 +126,48 @@ def _to_memory(row: UserLongTermMemoryModel) -> UserLongTermMemory:
         core_worry=row.core_worry,
         current_mood=row.current_mood,
         updated_at=row.updated_at,
+    )
+
+
+def _to_birth_profile(row: BirthProfileModel) -> BirthProfile:
+    return BirthProfile(
+        profile_id=row.profile_id,
+        user_id=row.user_id,
+        relationship=row.relationship,
+        display_name=row.display_name,
+        gender=row.gender,
+        birth_date=row.birth_date,
+        birth_date_is_estimated=row.birth_date_is_estimated,
+        birth_time=row.birth_time,
+        time_accuracy=row.time_accuracy,
+        raw_birthplace=row.raw_birthplace,
+        resolved_city=row.resolved_city,
+        resolved_state=row.resolved_state,
+        latitude=row.latitude,
+        longitude=row.longitude,
+        timezone=row.timezone,
+        kundli_id=row.kundli_id,
+        chart_media_id=row.chart_media_id,
+        confirmation_status=row.confirmation_status,
+        readback_count=row.readback_count,
+        boundary_caution=row.boundary_caution,
+        is_under_12=row.is_under_12,
+        partial_dob_json=dict(row.partial_dob_json)
+        if isinstance(row.partial_dob_json, dict)
+        else None,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _to_compacted_summary(row: CompactedSummaryModel) -> CompactedSummary:
+    return CompactedSummary(
+        id=row.id,
+        user_id=row.user_id,
+        summary_text=row.summary_text,
+        compacted_through_message_id=row.compacted_through_message_id,
+        token_estimate=row.token_estimate,
+        created_at=row.created_at,
     )
 
 
@@ -374,6 +420,134 @@ class SqlAlchemyUserMemoryRepository:
         await self._session.flush()
         return _to_memory(model)
 
+    async def save(self, memory: UserLongTermMemory) -> UserLongTermMemory:
+        row = await self._session.get(UserLongTermMemoryModel, memory.user_id)
+        if row is None:
+            return await self.create(memory)
+        row.facts_json = list(memory.facts_json)
+        row.core_worry = memory.core_worry
+        row.current_mood = memory.current_mood
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return _to_memory(row)
+
+
+class SqlAlchemyBirthProfileRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_id(self, profile_id: str) -> BirthProfile | None:
+        row = await self._session.get(BirthProfileModel, profile_id)
+        return _to_birth_profile(row) if row is not None else None
+
+    async def list_for_user(self, user_id: str) -> list[BirthProfile]:
+        stmt = (
+            select(BirthProfileModel)
+            .where(BirthProfileModel.user_id == user_id)
+            .order_by(BirthProfileModel.created_at.asc())
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_birth_profile(r) for r in rows]
+
+    async def get_self_profile(self, user_id: str) -> BirthProfile | None:
+        stmt = (
+            select(BirthProfileModel)
+            .where(
+                BirthProfileModel.user_id == user_id,
+                BirthProfileModel.relationship == "self",
+            )
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_birth_profile(row) if row is not None else None
+
+    async def create(self, profile: BirthProfile) -> BirthProfile:
+        now = datetime.now(UTC)
+        model = BirthProfileModel(
+            profile_id=profile.profile_id,
+            user_id=profile.user_id,
+            relationship=profile.relationship,
+            display_name=profile.display_name,
+            gender=profile.gender,
+            birth_date=profile.birth_date,
+            birth_date_is_estimated=profile.birth_date_is_estimated,
+            birth_time=profile.birth_time,
+            time_accuracy=profile.time_accuracy,
+            raw_birthplace=profile.raw_birthplace,
+            resolved_city=profile.resolved_city,
+            resolved_state=profile.resolved_state,
+            latitude=profile.latitude,
+            longitude=profile.longitude,
+            timezone=profile.timezone,
+            kundli_id=profile.kundli_id,
+            chart_media_id=profile.chart_media_id,
+            confirmation_status=profile.confirmation_status,
+            readback_count=profile.readback_count,
+            boundary_caution=profile.boundary_caution,
+            is_under_12=profile.is_under_12,
+            partial_dob_json=profile.partial_dob_json,
+            created_at=profile.created_at or now,
+            updated_at=profile.updated_at or now,
+        )
+        self._session.add(model)
+        await self._session.flush()
+        return _to_birth_profile(model)
+
+    async def save(self, profile: BirthProfile) -> BirthProfile:
+        row = await self._session.get(BirthProfileModel, profile.profile_id)
+        if row is None:
+            return await self.create(profile)
+        row.relationship = profile.relationship
+        row.display_name = profile.display_name
+        row.gender = profile.gender
+        row.birth_date = profile.birth_date
+        row.birth_date_is_estimated = profile.birth_date_is_estimated
+        row.birth_time = profile.birth_time
+        row.time_accuracy = profile.time_accuracy
+        row.raw_birthplace = profile.raw_birthplace
+        row.resolved_city = profile.resolved_city
+        row.resolved_state = profile.resolved_state
+        row.latitude = profile.latitude
+        row.longitude = profile.longitude
+        row.timezone = profile.timezone
+        row.kundli_id = profile.kundli_id
+        row.chart_media_id = profile.chart_media_id
+        row.confirmation_status = profile.confirmation_status
+        row.readback_count = profile.readback_count
+        row.boundary_caution = profile.boundary_caution
+        row.is_under_12 = profile.is_under_12
+        row.partial_dob_json = profile.partial_dob_json
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return _to_birth_profile(row)
+
+
+class SqlAlchemyCompactedSummaryRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, summary: CompactedSummary) -> CompactedSummary:
+        model = CompactedSummaryModel(
+            id=summary.id,
+            user_id=summary.user_id,
+            summary_text=summary.summary_text,
+            compacted_through_message_id=summary.compacted_through_message_id,
+            token_estimate=summary.token_estimate,
+            created_at=summary.created_at or datetime.now(UTC),
+        )
+        self._session.add(model)
+        await self._session.flush()
+        return _to_compacted_summary(model)
+
+    async def list_for_user(self, user_id: str) -> list[CompactedSummary]:
+        stmt = (
+            select(CompactedSummaryModel)
+            .where(CompactedSummaryModel.user_id == user_id)
+            .order_by(CompactedSummaryModel.created_at.asc())
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_compacted_summary(r) for r in rows]
+
 
 class SqlAlchemyTurnQueueRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -515,6 +689,33 @@ class SqlAlchemyChatMessageRepository:
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_chat_message(r) for r in rows]
+
+    async def list_uncompacted_for_user(self, user_id: str) -> list[ChatMessage]:
+        stmt = (
+            select(ChatMessageModel)
+            .where(
+                ChatMessageModel.user_id == user_id,
+                ChatMessageModel.is_compacted.is_(False),
+            )
+            .order_by(ChatMessageModel.created_at.asc())
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_chat_message(r) for r in rows]
+
+    async def mark_compacted(self, message_ids: list[str]) -> int:
+        if not message_ids:
+            return 0
+        stmt = (
+            update(ChatMessageModel)
+            .where(
+                ChatMessageModel.id.in_(message_ids),
+                ChatMessageModel.is_compacted.is_(False),
+            )
+            .values(is_compacted=True)
+        )
+        result = cast(CursorResult[Any], await self._session.execute(stmt))
+        await self._session.flush()
+        return int(result.rowcount or 0)
 
     async def list_private_audio_media_ids(self, user_id: str) -> list[str]:
         stmt = (

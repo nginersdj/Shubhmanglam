@@ -16,9 +16,11 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from conversation_brain.adapters.clients.astrology_client import HttpAstrologyClient
 from conversation_brain.adapters.clients.gateway_client import (
     HttpMessagingGatewayClient,
 )
+from conversation_brain.adapters.clients.llm_client import HttpLlmClient
 from conversation_brain.adapters.clients.media_client import HttpMediaClient
 from conversation_brain.adapters.clients.orders_client import HttpOrdersClient
 from conversation_brain.adapters.db.uow import SqlAlchemyBrainUnitOfWork
@@ -30,6 +32,7 @@ from conversation_brain.application.hold_settlement_outbox_use_case import (
 from conversation_brain.application.process_turn_use_case import ProcessTurnUseCase
 from conversation_brain.application.receive_turn_use_case import ReceiveTurnUseCase
 from conversation_brain.ports.clients import (
+    AstrologyClient,
     LlmClient,
     MediaClient,
     MessagingGatewayClient,
@@ -50,6 +53,8 @@ class BrainContainer:
     gateway_client: MessagingGatewayClient
     orders_client: OrdersClient
     media_client: MediaClient
+    astrology_client: AstrologyClient
+    llm_client: LlmClient
     alert_sink: AlertSink
     config_store: RuntimeConfigStore
     receive_turn_use_case: ReceiveTurnUseCase
@@ -84,6 +89,7 @@ def build_container(
     gateway_client: MessagingGatewayClient | None = None,
     orders_client: OrdersClient | None = None,
     media_client: MediaClient | None = None,
+    astrology_client: AstrologyClient | None = None,
     llm_client: LlmClient | None = None,
     voice_client: VoiceSpeechClient | None = None,
     alert_sink: AlertSink | None = None,
@@ -162,6 +168,26 @@ def build_container(
         owned_http_clients.append(med_http)
         media_client = HttpMediaClient(med_http)
 
+    if astrology_client is None:
+        astro_http = SharedHttpClient(
+            caller_service="conversation-brain",
+            internal_api_key=resolved_settings.internal_api_key,
+            base_url=resolved_settings.astrology_kundli_url,
+            timeout_seconds=15.0,
+        )
+        owned_http_clients.append(astro_http)
+        astrology_client = HttpAstrologyClient(astro_http)
+
+    if llm_client is None:
+        llm_http = SharedHttpClient(
+            caller_service="conversation-brain",
+            internal_api_key=resolved_settings.internal_api_key,
+            base_url=resolved_settings.llm_service_url,
+            timeout_seconds=30.0,
+        )
+        owned_http_clients.append(llm_http)
+        llm_client = HttpLlmClient(llm_http)
+
     resolved_alerts = alert_sink or build_alert_sink(
         webhook_url=resolved_settings.alert_webhook_url
     )
@@ -179,6 +205,9 @@ def build_container(
         config_store=config_store,
         llm_client=llm_client,
         voice_client=voice_client,
+        astrology_client=astrology_client,
+        orders_client=orders_client,
+        media_client=media_client,
     )
     outbox_uc = HoldSettlementOutboxUseCase(
         uow_factory=uow_factory,
@@ -209,6 +238,8 @@ def build_container(
         gateway_client=gateway_client,
         orders_client=orders_client,
         media_client=media_client,
+        astrology_client=astrology_client,
+        llm_client=llm_client,
         alert_sink=resolved_alerts,
         config_store=config_store,
         receive_turn_use_case=receive_turn_uc,

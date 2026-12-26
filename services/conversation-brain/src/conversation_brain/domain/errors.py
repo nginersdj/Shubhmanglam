@@ -78,3 +78,64 @@ class InvalidConfigError(BrainError):
             code="INVALID_CONFIG",
             details=details,
         )
+
+
+class OrdersConflictError(BrainError):
+    """Raised on 409 from orders-payments (Insufficient Credits / Hold Active)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        domain_status: str = "Insufficient Credits",
+        code: str = "ORDERS_CONFLICT",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=409,
+            domain_status=domain_status,
+            message=message,
+            code=code,
+            details=details,
+        )
+
+
+class AstrologyLocationError(BrainError):
+    """Raised on 422 Needs Location / Boundary Review from astrology-kundli."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "not_found_in_india_gazetteer",
+        domain_status: str = "Needs Location / Boundary Review",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=422,
+            domain_status=domain_status,
+            message=message,
+            code=code,
+            details=details,
+        )
+
+
+class AstrologyError(BrainError):
+    """Raised on 429/502/503/5xx errors from astrology-kundli."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 503,
+        domain_status: str = "All Providers Failed",
+        code: str = "ASTROLOGY_ERROR",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=status_code,
+            domain_status=domain_status,
+            message=message,
+            code=code,
+            details=details,
+        )

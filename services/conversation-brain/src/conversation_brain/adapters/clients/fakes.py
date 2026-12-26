@@ -10,7 +10,9 @@ from shared.alerts import AlertPayload
 from shared.config_store import ConfigEntry
 
 from conversation_brain.domain.entities import (
+    BirthProfile,
     ChatMessage,
+    CompactedSummary,
     ConversationState,
     CrisisCheckInJob,
     DelayedFlowJob,
@@ -27,9 +29,17 @@ from conversation_brain.domain.state_machine import (
 )
 from conversation_brain.ports.clients import (
     BatchDeleteResult,
+    ChartImageResult,
+    EntitlementCheckResult,
     HoldSettlementResult,
+    KundliResult,
+    LocationCandidate,
+    LocationResolveResult,
+    MediaInfoResult,
     ReachabilityResult,
+    ReserveHoldResult,
     SendMessageResult,
+    SpendCreditsResult,
 )
 
 
@@ -133,8 +143,26 @@ class FakeOrdersClient:
 
     def __init__(self) -> None:
         self.calls: list[HoldSettlementCall] = []
+        self.entitlement_calls: list[dict[str, Any]] = []
+        self.spend_calls: list[dict[str, Any]] = []
+        self.reserve_hold_calls: list[dict[str, Any]] = []
         self.errors_by_hold: dict[str, list[Exception | None]] = {}
         self.default_error: Exception | None = None
+        self.entitlement_responses: list[EntitlementCheckResult] = []
+        self.default_entitlement = EntitlementCheckResult(
+            eligible=True,
+            credits_required=0,
+            available_credits=10,
+            held_credits=0,
+            shortfall_credits=0,
+            resolved_action_type="initial_overview",
+            is_free_allowance=True,
+            welcome_just_granted=False,
+            profile_already_unlocked=False,
+        )
+        self.spend_error: Exception | None = None
+        self.reserve_hold_error: Exception | None = None
+        self._hold_counter: int = 0
 
     def set_outcomes(self, hold_id: str, outcomes: list[Exception | None]) -> None:
         self.errors_by_hold[hold_id] = list(outcomes)
@@ -144,6 +172,86 @@ class FakeOrdersClient:
         if queue:
             return queue.pop(0)
         return self.default_error
+
+    async def check_entitlement(
+        self,
+        *,
+        user_id: str,
+        action_type: str,
+        profile_id: str | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> EntitlementCheckResult:
+        self.entitlement_calls.append(
+            {
+                "user_id": user_id,
+                "action_type": action_type,
+                "profile_id": profile_id,
+                "trace_id": trace_id,
+                "turn_id": turn_id,
+            }
+        )
+        if self.entitlement_responses:
+            return self.entitlement_responses.pop(0)
+        return self.default_entitlement
+
+    async def spend_credits(
+        self,
+        *,
+        user_id: str,
+        action_type: str,
+        idempotency_key: str,
+        profile_id: str | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> SpendCreditsResult:
+        self.spend_calls.append(
+            {
+                "user_id": user_id,
+                "action_type": action_type,
+                "idempotency_key": idempotency_key,
+                "profile_id": profile_id,
+                "trace_id": trace_id,
+                "turn_id": turn_id,
+            }
+        )
+        if self.spend_error is not None:
+            raise self.spend_error
+        return SpendCreditsResult(
+            status="Success",
+            credits_spent=1,
+            available_credits=9,
+            ledger_entry_id="led_fake_1",
+        )
+
+    async def reserve_hold(
+        self,
+        *,
+        user_id: str,
+        action_type: str,
+        idempotency_key: str,
+        profile_id: str | None = None,
+        turn_id: str | None = None,
+        trace_id: str | None = None,
+    ) -> ReserveHoldResult:
+        self.reserve_hold_calls.append(
+            {
+                "user_id": user_id,
+                "action_type": action_type,
+                "idempotency_key": idempotency_key,
+                "profile_id": profile_id,
+                "turn_id": turn_id,
+                "trace_id": trace_id,
+            }
+        )
+        if self.reserve_hold_error is not None:
+            raise self.reserve_hold_error
+        self._hold_counter += 1
+        return ReserveHoldResult(
+            status="Success",
+            hold_id=f"hld_fake_{self._hold_counter}",
+            credits_held=1,
+        )
 
     async def release_hold(
         self,
@@ -272,6 +380,26 @@ class FakeMediaClient:
     def __init__(self, *, fail_with: Exception | None = None) -> None:
         self.fail_with = fail_with
         self.batch_delete_calls: list[BatchDeleteCall] = []
+        self.info_calls: list[tuple[str, str | None]] = []
+        self.media_status_by_id: dict[str, str] = {}
+        self.info_error: Exception | None = None
+
+    async def check_media_info(
+        self,
+        media_id: str,
+        *,
+        trace_id: str | None = None,
+    ) -> MediaInfoResult:
+        self.info_calls.append((media_id, trace_id))
+        if self.info_error is not None:
+            raise self.info_error
+        status = self.media_status_by_id.get(media_id, "active")
+        return MediaInfoResult(
+            media_id=media_id,
+            status=status,
+            file_type="image/png" if status == "active" else None,
+            size_bytes=12345 if status == "active" else None,
+        )
 
     async def batch_delete(
         self,
@@ -292,6 +420,129 @@ class FakeMediaClient:
         return BatchDeleteResult(
             deleted_count=len(set(media_ids)),
             results={mid: "deleted" for mid in set(media_ids)},
+        )
+
+
+class FakeAstrologyClient:
+    """Deterministic fake AstrologyClient for unit and integration tests."""
+
+    def __init__(self) -> None:
+        self.resolve_calls: list[dict[str, Any]] = []
+        self.chart_calls: list[dict[str, Any]] = []
+        self.chart_image_calls: list[dict[str, Any]] = []
+        self.location_responses: dict[str, LocationResolveResult | Exception] = {}
+        self.default_location = LocationResolveResult(
+            match_type="exact",
+            resolved=LocationCandidate(
+                city="Jaipur",
+                district="Jaipur",
+                state="Rajasthan",
+                latitude=26.9124,
+                longitude=75.7873,
+                timezone="Asia/Kolkata",
+            ),
+            candidates=(
+                LocationCandidate(
+                    city="Jaipur",
+                    district="Jaipur",
+                    state="Rajasthan",
+                    latitude=26.9124,
+                    longitude=75.7873,
+                    timezone="Asia/Kolkata",
+                ),
+            ),
+        )
+        self.chart_error: Exception | None = None
+        self.chart_image_error: Exception | None = None
+        self.boundary_caution: bool = False
+        self._kundli_counter: int = 0
+        self._media_counter: int = 0
+
+    async def resolve_location(
+        self,
+        *,
+        query: str,
+        state_hint: str | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> LocationResolveResult:
+        self.resolve_calls.append(
+            {
+                "query": query,
+                "state_hint": state_hint,
+                "trace_id": trace_id,
+                "turn_id": turn_id,
+            }
+        )
+        key = query.strip().lower()
+        outcome = self.location_responses.get(key)
+        if isinstance(outcome, Exception):
+            raise outcome
+        if outcome is not None:
+            return outcome
+        return self.default_location
+
+    async def get_or_create_chart(
+        self,
+        *,
+        birth_date: str,
+        birth_time: str,
+        time_accuracy: str,
+        latitude: float,
+        longitude: float,
+        timezone: str = "Asia/Kolkata",
+        ayanamsa: str = "lahiri",
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> KundliResult:
+        self.chart_calls.append(
+            {
+                "birth_date": birth_date,
+                "birth_time": birth_time,
+                "time_accuracy": time_accuracy,
+                "latitude": latitude,
+                "longitude": longitude,
+                "timezone": timezone,
+                "ayanamsa": ayanamsa,
+                "trace_id": trace_id,
+                "turn_id": turn_id,
+            }
+        )
+        if self.chart_error is not None:
+            raise self.chart_error
+        self._kundli_counter += 1
+        return KundliResult(
+            kundli_id=f"knd_fake_{self._kundli_counter}",
+            cache_hit=False,
+            approximate_time=time_accuracy == "Approximate",
+            boundary_caution=self.boundary_caution,
+        )
+
+    async def generate_or_get_chart_image(
+        self,
+        *,
+        kundli_id: str,
+        display_birth_label: str | None = None,
+        force_regenerate: bool = False,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> ChartImageResult:
+        self.chart_image_calls.append(
+            {
+                "kundli_id": kundli_id,
+                "display_birth_label": display_birth_label,
+                "force_regenerate": force_regenerate,
+                "trace_id": trace_id,
+                "turn_id": turn_id,
+            }
+        )
+        if self.chart_image_error is not None:
+            raise self.chart_image_error
+        self._media_counter += 1
+        return ChartImageResult(
+            kundli_id=kundli_id,
+            media_id=f"med_chart_{self._media_counter}",
+            reused=not force_regenerate,
         )
 
 
@@ -356,10 +607,12 @@ class InMemoryBrainStore:
 
     def __init__(self) -> None:
         self.users: dict[str, UserAccount] = {}
+        self.profiles: dict[str, BirthProfile] = {}
         self.states: dict[str, ConversationState] = {}
         self.memories: dict[str, UserLongTermMemory] = {}
         self.turn_queue: dict[str, TurnQueueItem] = {}
         self.chat_messages: list[ChatMessage] = []
+        self.compacted_summaries: list[CompactedSummary] = []
         self.crisis_jobs: dict[str, CrisisCheckInJob] = {}
         self.delayed_jobs: dict[str, DelayedFlowJob] = {}
         self.hold_settlement_outbox: dict[str, HoldSettlementOutboxItem] = {}
@@ -447,6 +700,47 @@ class _InMemoryMemoryRepo:
         self._store.memories[memory.user_id] = memory
         return memory
 
+    async def save(self, memory: UserLongTermMemory) -> UserLongTermMemory:
+        self._store.memories[memory.user_id] = memory
+        return memory
+
+
+class _InMemoryBirthProfileRepo:
+    def __init__(self, store: InMemoryBrainStore) -> None:
+        self._store = store
+
+    async def get_by_id(self, profile_id: str) -> BirthProfile | None:
+        return self._store.profiles.get(profile_id)
+
+    async def list_for_user(self, user_id: str) -> list[BirthProfile]:
+        return [p for p in self._store.profiles.values() if p.user_id == user_id]
+
+    async def get_self_profile(self, user_id: str) -> BirthProfile | None:
+        for p in self._store.profiles.values():
+            if p.user_id == user_id and p.relationship == "self":
+                return p
+        return None
+
+    async def create(self, profile: BirthProfile) -> BirthProfile:
+        self._store.profiles[profile.profile_id] = profile
+        return profile
+
+    async def save(self, profile: BirthProfile) -> BirthProfile:
+        self._store.profiles[profile.profile_id] = profile
+        return profile
+
+
+class _InMemoryCompactedSummaryRepo:
+    def __init__(self, store: InMemoryBrainStore) -> None:
+        self._store = store
+
+    async def create(self, summary: CompactedSummary) -> CompactedSummary:
+        self._store.compacted_summaries.append(summary)
+        return summary
+
+    async def list_for_user(self, user_id: str) -> list[CompactedSummary]:
+        return [s for s in self._store.compacted_summaries if s.user_id == user_id]
+
 
 class _InMemoryTurnQueueRepo:
     def __init__(self, store: InMemoryBrainStore) -> None:
@@ -524,6 +818,22 @@ class _InMemoryChatMessageRepo:
 
     async def list_for_user(self, user_id: str) -> list[ChatMessage]:
         return [m for m in self._store.chat_messages if m.user_id == user_id]
+
+    async def list_uncompacted_for_user(self, user_id: str) -> list[ChatMessage]:
+        return [
+            m
+            for m in self._store.chat_messages
+            if m.user_id == user_id and not m.is_compacted
+        ]
+
+    async def mark_compacted(self, message_ids: list[str]) -> int:
+        id_set = set(message_ids)
+        count = 0
+        for msg in self._store.chat_messages:
+            if msg.id in id_set and not msg.is_compacted:
+                msg.is_compacted = True
+                count += 1
+        return count
 
     async def list_private_audio_media_ids(self, user_id: str) -> list[str]:
         seen: dict[str, None] = {}
@@ -643,10 +953,12 @@ class InMemoryBrainUnitOfWork:
     def __init__(self, store: InMemoryBrainStore) -> None:
         self.store = store
         self.users = _InMemoryUserRepo(store)
+        self.profiles = _InMemoryBirthProfileRepo(store)
         self.states = _InMemoryStateRepo(store)
         self.memories = _InMemoryMemoryRepo(store)
         self.turn_queue = _InMemoryTurnQueueRepo(store)
         self.chat_messages = _InMemoryChatMessageRepo(store)
+        self.compacted_summaries = _InMemoryCompactedSummaryRepo(store)
         self.crisis_jobs = _InMemoryCrisisJobRepo(store)
         self.delayed_jobs = _InMemoryDelayedJobRepo(store)
         self.hold_settlement_outbox = _InMemoryOutboxRepo(store)

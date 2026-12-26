@@ -5,7 +5,9 @@ from __future__ import annotations
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from conversation_brain.adapters.db.repositories import (
+    SqlAlchemyBirthProfileRepository,
     SqlAlchemyChatMessageRepository,
+    SqlAlchemyCompactedSummaryRepository,
     SqlAlchemyConversationStateRepository,
     SqlAlchemyCrisisCheckInJobRepository,
     SqlAlchemyDelayedFlowJobRepository,
@@ -15,7 +17,9 @@ from conversation_brain.adapters.db.repositories import (
     SqlAlchemyUserMemoryRepository,
 )
 from conversation_brain.ports.repositories import (
+    BirthProfileRepository,
     ChatMessageRepository,
+    CompactedSummaryRepository,
     ConversationStateRepository,
     CrisisCheckInJobRepository,
     DelayedFlowJobRepository,
@@ -33,10 +37,12 @@ class SqlAlchemyBrainUnitOfWork:
         self._session_factory = session_factory
         self._session: AsyncSession | None = None
         self._users: UserAccountRepository | None = None
+        self._profiles: BirthProfileRepository | None = None
         self._states: ConversationStateRepository | None = None
         self._memories: UserMemoryRepository | None = None
         self._turn_queue: TurnQueueRepository | None = None
         self._chat_messages: ChatMessageRepository | None = None
+        self._compacted_summaries: CompactedSummaryRepository | None = None
         self._crisis_jobs: CrisisCheckInJobRepository | None = None
         self._delayed_jobs: DelayedFlowJobRepository | None = None
         self._hold_settlement_outbox: HoldSettlementOutboxRepository | None = None
@@ -49,6 +55,10 @@ class SqlAlchemyBrainUnitOfWork:
     @property
     def users(self) -> UserAccountRepository:
         return self._require(self._users, "users")
+
+    @property
+    def profiles(self) -> BirthProfileRepository:
+        return self._require(self._profiles, "profiles")
 
     @property
     def states(self) -> ConversationStateRepository:
@@ -67,6 +77,10 @@ class SqlAlchemyBrainUnitOfWork:
         return self._require(self._chat_messages, "chat_messages")
 
     @property
+    def compacted_summaries(self) -> CompactedSummaryRepository:
+        return self._require(self._compacted_summaries, "compacted_summaries")
+
+    @property
     def crisis_jobs(self) -> CrisisCheckInJobRepository:
         return self._require(self._crisis_jobs, "crisis_jobs")
 
@@ -82,10 +96,12 @@ class SqlAlchemyBrainUnitOfWork:
         session = self._session_factory()
         self._session = session
         self._users = SqlAlchemyUserAccountRepository(session)
+        self._profiles = SqlAlchemyBirthProfileRepository(session)
         self._states = SqlAlchemyConversationStateRepository(session)
         self._memories = SqlAlchemyUserMemoryRepository(session)
         self._turn_queue = SqlAlchemyTurnQueueRepository(session)
         self._chat_messages = SqlAlchemyChatMessageRepository(session)
+        self._compacted_summaries = SqlAlchemyCompactedSummaryRepository(session)
         self._crisis_jobs = SqlAlchemyCrisisCheckInJobRepository(session)
         self._delayed_jobs = SqlAlchemyDelayedFlowJobRepository(session)
         self._hold_settlement_outbox = SqlAlchemyHoldSettlementOutboxRepository(session)
@@ -106,10 +122,12 @@ class SqlAlchemyBrainUnitOfWork:
             await self._session.close()
             self._session = None
             self._users = None
+            self._profiles = None
             self._states = None
             self._memories = None
             self._turn_queue = None
             self._chat_messages = None
+            self._compacted_summaries = None
             self._crisis_jobs = None
             self._delayed_jobs = None
             self._hold_settlement_outbox = None
