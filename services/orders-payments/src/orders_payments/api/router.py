@@ -1,0 +1,304 @@
+"""Internal /v1 REST routes for orders-payments (Task 1.5a)."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, Query, Request
+from pydantic import StringConstraints
+from shared.auth import verify_internal_api_key
+from shared.envelope import ApiResponse, Money
+from shared.errors import DomainError
+from shared.ids import generate_id
+from shared.logging import bind_log_context, get_logger
+
+from orders_payments.api.schemas import (
+    ActionOfferSchema,
+    BalanceHistoryData,
+    CatalogOffersData,
+    DirectSpendData,
+    DirectSpendRequest,
+    EntitlementCheckData,
+    EntitlementCheckRequest,
+    LedgerEntrySchema,
+    PackOfferSchema,
+    WalletSummarySchema,
+)
+from orders_payments.application.dto import (
+    CheckEntitlementCommand,
+    DirectSpendCommand,
+)
+from orders_payments.bootstrap import OrdersContainer
+from orders_payments.domain.entities import ActionType, OrdersStatus
+
+router = APIRouter(prefix="/v1", tags=["orders-payments"])
+
+
+def _get_container(request: Request) -> OrdersContainer:
+    container: OrdersContainer = request.app.state.container
+    return container
+
+
+ContainerDep = Annotated[OrdersContainer, Depends(_get_container)]
+CallerServiceDep = Annotated[str, Depends(verify_internal_api_key)]
+TraceIdHeader = Annotated[str | None, Header(alias="X-Trace-Id")]
+TurnIdHeader = Annotated[str | None, Header(alias="X-Turn-Id")]
+IdempotencyKeyHeader = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1),
+    Header(alias="X-Idempotency-Key"),
+]
+
+
+def _resolve_trace_id(x_trace_id: str | None) -> str:
+    if x_trace_id and x_trace_id.strip():
+        return x_trace_id.strip()
+    return generate_id("trc_")
+
+
+@contextmanager
+def _traced_request(
+    *,
+    endpoint: str,
+    x_trace_id: str | None,
+    x_turn_id: str | None,
+    user_id: str,
+) -> Iterator[str]:
+    trace_id = _resolve_trace_id(x_trace_id)
+    start = time.perf_counter()
+    status = OrdersStatus.SUCCESS.value
+    with bind_log_context(
+        trace_id=trace_id,
+        turn_id=x_turn_id,
+        user_id=user_id,
+    ):
+        try:
+            yield trace_id
+        except DomainError as exc:
+            status = exc.domain_status
+            raise
+        finally:
+            latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+            get_logger("orders_payments.api").info(
+                "orders_request_completed",
+                service="orders-payments",
+                endpoint=endpoint,
+                trace_id=trace_id,
+                turn_id=x_turn_id,
+                user_id=user_id,
+                latency_ms=latency_ms,
+                status=status,
+            )
+
+
+@router.post(
+    "/entitlements/check",
+    response_model=ApiResponse[EntitlementCheckData],
+)
+async def check_entitlement(
+    body: EntitlementCheckRequest,
+    container: ContainerDep,
+    caller_service: CallerServiceDep,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[EntitlementCheckData]:
+    with _traced_request(
+        endpoint="/v1/entitlements/check",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        user_id=body.user_id,
+    ) as trace_id:
+        result = await container.check_entitlement.execute(
+            CheckEntitlementCommand(
+                user_id=body.user_id,
+                action_type=body.action_type,
+                profile_id=body.profile_id,
+                caller_service=caller_service,
+            )
+        )
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=EntitlementCheckData(
+                eligible=result.eligible,
+                credits_required=result.credits_required,
+                available_credits=result.available_credits,
+                held_credits=result.held_credits,
+                shortfall_credits=result.shortfall_credits,
+                resolved_action_type=result.resolved_action_type,
+                is_free_allowance=result.is_free_allowance,
+                welcome_just_granted=result.welcome_just_granted,
+                profile_already_unlocked=result.profile_already_unlocked,
+            ),
+            trace_id=trace_id,
+        )
+
+
+@router.post(
+    "/credits/spend",
+    response_model=ApiResponse[DirectSpendData],
+)
+async def direct_spend_credits(
+    body: DirectSpendRequest,
+    container: ContainerDep,
+    caller_service: CallerServiceDep,
+    x_idempotency_key: IdempotencyKeyHeader,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[DirectSpendData]:
+    with _traced_request(
+        endpoint="/v1/credits/spend",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        user_id=body.user_id,
+    ) as trace_id:
+        result = await container.direct_spend.execute(
+            DirectSpendCommand(
+                user_id=body.user_id,
+                action_type=ActionType(body.action_type),
+                idempotency_key=x_idempotency_key,
+                profile_id=body.profile_id,
+                caller_service=caller_service,
+            )
+        )
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=DirectSpendData(
+                service_order_id=result.service_order_id,
+                credits_spent=result.credits_spent,
+                is_free_allowance=result.is_free_allowance,
+                available_credits=result.available_credits,
+                held_credits=result.held_credits,
+            ),
+            trace_id=trace_id,
+        )
+
+
+@router.get(
+    "/catalog/offers",
+    response_model=ApiResponse[CatalogOffersData],
+)
+async def get_catalog_offers(
+    user_id: Annotated[str, Query(min_length=1)],
+    container: ContainerDep,
+    _caller_service: CallerServiceDep,
+    promo_code: Annotated[str | None, Query()] = None,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[CatalogOffersData]:
+    with _traced_request(
+        endpoint="/v1/catalog/offers",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        user_id=user_id,
+    ) as trace_id:
+        result = await container.get_offers.execute(
+            user_id=user_id,
+            promo_code=promo_code,
+        )
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=CatalogOffersData(
+                packs=[
+                    PackOfferSchema(
+                        id=p.id,
+                        display_name=p.display_name,
+                        description=p.description,
+                        badge=p.badge,
+                        display_order=p.display_order,
+                        credits_amount=p.credits_amount,
+                        original_amount=Money(
+                            amount_minor=p.original_amount.amount_minor,
+                            currency=p.original_amount.currency,
+                        ),
+                        discount_amount=Money(
+                            amount_minor=p.discount_amount.amount_minor,
+                            currency=p.discount_amount.currency,
+                        ),
+                        final_amount=Money(
+                            amount_minor=p.final_amount.amount_minor,
+                            currency=p.final_amount.currency,
+                        ),
+                        applied_discounts=list(p.applied_discounts),
+                    )
+                    for p in result.packs
+                ],
+                actions=[
+                    ActionOfferSchema(
+                        id=a.id,
+                        display_name=a.display_name,
+                        description=a.description,
+                        display_order=a.display_order,
+                        original_credits=a.original_credits,
+                        discount_credits=a.discount_credits,
+                        final_credits=a.final_credits,
+                        discount_amount=Money(
+                            amount_minor=a.discount_amount.amount_minor,
+                            currency=a.discount_amount.currency,
+                        ),
+                        applied_discounts=list(a.applied_discounts),
+                    )
+                    for a in result.actions
+                ],
+            ),
+            trace_id=trace_id,
+        )
+
+
+@router.get(
+    "/users/{user_id}/balance-history",
+    response_model=ApiResponse[BalanceHistoryData],
+)
+async def get_balance_history(
+    user_id: str,
+    container: ContainerDep,
+    _caller_service: CallerServiceDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: Annotated[str | None, Query()] = None,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[BalanceHistoryData]:
+    with _traced_request(
+        endpoint="/v1/users/{user_id}/balance-history",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        user_id=user_id,
+    ) as trace_id:
+        result = await container.get_balance_history.execute(
+            user_id=user_id,
+            limit=limit,
+            cursor=cursor,
+        )
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=BalanceHistoryData(
+                wallet=WalletSummarySchema(
+                    user_id=result.wallet.user_id,
+                    available_credits=result.wallet.available_credits,
+                    held_credits=result.wallet.held_credits,
+                    welcome_granted=result.wallet.welcome_granted,
+                ),
+                items=[
+                    LedgerEntrySchema(
+                        id=item.id,
+                        entry_type=item.entry_type,
+                        credits_delta=item.credits_delta,
+                        held_delta=item.held_delta,
+                        balance_available_after=item.balance_available_after,
+                        balance_held_after=item.balance_held_after,
+                        hold_id=item.hold_id,
+                        payment_order_id=item.payment_order_id,
+                        service_order_id=item.service_order_id,
+                        actor=item.actor,
+                        reason=item.reason,
+                        created_at=item.created_at,
+                    )
+                    for item in result.items
+                ],
+                next_cursor=result.next_cursor,
+                has_more=result.has_more,
+            ),
+            trace_id=trace_id,
+        )

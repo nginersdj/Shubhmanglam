@@ -23,6 +23,11 @@ ALLOWED_PREFIXES: frozenset[str] = frozenset(
         "trc_",
         "pol_",
         "llg_",
+        "grt_",
+        "ldg_",
+        "obx_",
+        "dsc_",
+        "whj_",
     }
 )
 

@@ -7,6 +7,7 @@ members = [
     "eval-cli",
     "llm-service",
     "media-storage",
+    "orders-payments",
     "shared",
     "shubhmanglam",
 ]
@@ -606,6 +607,25 @@ wheels = [
 ]
 
 [[package]]
+name = "orders-payments"
+version = "0.1.0"
+source = { editable = "services/orders-payments" }
+dependencies = [
+    { name = "alembic" },
+    { name = "pydantic-settings" },
+    { name = "shared" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.14" },
+    { name = "pydantic-settings", specifier = ">=2.7" },
+    { name = "shared", editable = "libs/shared" },
+    { name = "uvicorn", specifier = ">=0.34" },
+]
+
+[[package]]
 name = "packaging"
 version = "26.4"
 source = { registry = "https://pypi.org/simple" }
@@ -898,6 +918,7 @@ dev = [
     { name = "llm-service" },
     { name = "media-storage" },
     { name = "mypy" },
+    { name = "orders-payments" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -917,6 +938,7 @@ dev = [
     { name = "llm-service", editable = "services/llm" },
     { name = "media-storage", editable = "services/media-storage" },
     { name = "mypy", specifier = ">=1.14" },
+    { name = "orders-payments", editable = "services/orders-payments" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.25" },
     { name = "pytest-cov", specifier = ">=6.0" },

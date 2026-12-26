@@ -12,6 +12,7 @@ dev = [
     "llm-service",
     "media-storage",
     "mypy>=1.14",
+    "orders-payments",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
     "pytest-cov>=6.0",
@@ -26,6 +27,7 @@ dev = [
 eval-cli = { workspace = true }
 llm-service = { workspace = true }
 media-storage = { workspace = true }
+orders-payments = { workspace = true }
 shared = { workspace = true }
 
 [tool.uv.workspace]
@@ -63,15 +65,18 @@ mypy_path = [
     "libs/shared/src",
     "services/media-storage/src",
     "services/llm/src",
+    "services/orders-payments/src",
     "tools/eval-cli/src",
 ]
 exclude = [
     "^\\.agents/",
     "^\\.venv/",
+    "^services/[^/]+/alembic/",
+    "(^|/)conftest\\.py$",
 ]
 
 [tool.importlinter]
-root_packages = ["media_storage", "llm_service"]
+root_packages = ["media_storage", "llm_service", "orders_payments"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -125,6 +130,34 @@ source_modules = [
 ]
 forbidden_modules = [
     "llm_service.adapters",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "orders_payments domain layer must remain pure"
+type = "forbidden"
+source_modules = [
+    "orders_payments.domain",
+]
+forbidden_modules = [
+    "orders_payments.api",
+    "orders_payments.adapters",
+    "orders_payments.worker",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "orders_payments application layer must not depend on adapters or web/db/http frameworks"
+type = "forbidden"
+source_modules = [
+    "orders_payments.application",
+]
+forbidden_modules = [
+    "orders_payments.adapters",
     "fastapi",
     "sqlalchemy",
     "httpx",

@@ -1,0 +1,122 @@
+"""Pydantic v2 HTTP request/response schemas for orders-payments."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+from shared.envelope import Money
+
+from orders_payments.domain.entities import ActionType
+
+
+class EntitlementCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str = Field(min_length=1)
+    action_type: ActionType
+    profile_id: str | None = None
+
+
+class EntitlementCheckData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    eligible: bool
+    credits_required: int
+    available_credits: int
+    held_credits: int
+    shortfall_credits: int
+    resolved_action_type: ActionType
+    is_free_allowance: bool
+    welcome_just_granted: bool
+    profile_already_unlocked: bool
+
+
+class DirectSpendRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str = Field(min_length=1)
+    action_type: Literal["post_confirm_edit", "profile_unlock"]
+    profile_id: str | None = None
+
+
+class DirectSpendData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    service_order_id: str
+    credits_spent: int
+    is_free_allowance: bool
+    available_credits: int
+    held_credits: int
+
+
+class PackOfferSchema(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    display_name: str
+    description: str | None = None
+    badge: str | None = None
+    display_order: int
+    credits_amount: int
+    original_amount: Money
+    discount_amount: Money
+    final_amount: Money
+    applied_discounts: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ActionOfferSchema(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    display_name: str
+    description: str | None = None
+    display_order: int
+    original_credits: int
+    discount_credits: int
+    final_credits: int
+    discount_amount: Money
+    applied_discounts: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CatalogOffersData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    packs: list[PackOfferSchema]
+    actions: list[ActionOfferSchema]
+
+
+class WalletSummarySchema(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str
+    available_credits: int
+    held_credits: int
+    welcome_granted: bool
+
+
+class LedgerEntrySchema(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    entry_type: str
+    credits_delta: int
+    held_delta: int
+    balance_available_after: int
+    balance_held_after: int
+    hold_id: str | None = None
+    payment_order_id: str | None = None
+    service_order_id: str | None = None
+    actor: str
+    reason: str
+    created_at: datetime
+
+
+class BalanceHistoryData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    wallet: WalletSummarySchema
+    items: list[LedgerEntrySchema]
+    next_cursor: str | None = None
+    has_more: bool

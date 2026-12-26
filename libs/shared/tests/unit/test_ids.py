@@ -22,11 +22,16 @@ EXPECTED_PREFIXES = (
     "trc_",
     "pol_",
     "llg_",
+    "grt_",
+    "ldg_",
+    "obx_",
+    "dsc_",
+    "whj_",
 )
 
 
 def test_shared_1_all_12_prefixes_produce_valid_uuidv7() -> None:
-    """shared#1, 1.2-fix1#1 & D-036: All 14 prefixes generate valid UUIDv7."""
+    """shared#1, 1.2-fix1#1, D-036 & D-039: All 19 prefixes generate valid UUIDv7."""
     assert set(EXPECTED_PREFIXES) == ALLOWED_PREFIXES
 
     for prefix in EXPECTED_PREFIXES:
