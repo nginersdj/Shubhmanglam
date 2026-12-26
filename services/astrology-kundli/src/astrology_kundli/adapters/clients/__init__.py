@@ -1,0 +1,1 @@
+"""External HTTP client adapters."""

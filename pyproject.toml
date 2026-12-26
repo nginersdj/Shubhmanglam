@@ -7,6 +7,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "astrology-kundli",
     "eval-cli",
     "import-linter>=2.1",
     "llm-service",
@@ -24,6 +25,7 @@ dev = [
 ]
 
 [tool.uv.sources]
+astrology-kundli = { workspace = true }
 eval-cli = { workspace = true }
 llm-service = { workspace = true }
 media-storage = { workspace = true }
@@ -66,6 +68,7 @@ mypy_path = [
     "services/media-storage/src",
     "services/llm/src",
     "services/orders-payments/src",
+    "services/astrology-kundli/src",
     "tools/eval-cli/src",
 ]
 exclude = [
@@ -76,7 +79,7 @@ exclude = [
 ]
 
 [tool.importlinter]
-root_packages = ["media_storage", "llm_service", "orders_payments"]
+root_packages = ["media_storage", "llm_service", "orders_payments", "astrology_kundli"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -158,6 +161,34 @@ source_modules = [
 ]
 forbidden_modules = [
     "orders_payments.adapters",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "astrology_kundli domain layer must remain pure"
+type = "forbidden"
+source_modules = [
+    "astrology_kundli.domain",
+]
+forbidden_modules = [
+    "astrology_kundli.api",
+    "astrology_kundli.adapters",
+    "astrology_kundli.worker",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "astrology_kundli application layer must not depend on adapters or web/db/http frameworks"
+type = "forbidden"
+source_modules = [
+    "astrology_kundli.application",
+]
+forbidden_modules = [
+    "astrology_kundli.adapters",
     "fastapi",
     "sqlalchemy",
     "httpx",

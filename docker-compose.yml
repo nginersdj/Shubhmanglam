@@ -118,6 +118,42 @@ services:
     networks:
       - shubhmanglam_net
 
+  astrology-kundli:
+    build:
+      context: .
+      dockerfile: services/astrology-kundli/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ASTROLOGY_KUNDLI_PORT:-8005}:8005"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/db_astrology
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-change-me-internal-api-key}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-change-me-admin-api-key}
+      MEDIA_STORAGE_BASE_URL: ${MEDIA_STORAGE_BASE_URL:-http://media-storage:8007}
+      PROKERALA_MODE: ${PROKERALA_MODE:-real}
+      PROKERALA_CLIENT_ID: ${PROKERALA_CLIENT_ID:-}
+      PROKERALA_CLIENT_SECRET: ${PROKERALA_CLIENT_SECRET:-}
+      PROKERALA_BASE_URL: ${PROKERALA_BASE_URL:-https://api.prokerala.com}
+      SWISSEPH_EPHE_PATH: /app/services/astrology-kundli/data/ephe
+      GAZETTEER_PATH: /app/services/astrology-kundli/data/indian_gazetteer.json
+      FONTS_DIR: /app/services/astrology-kundli/data/fonts
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PORT: "8005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      media-storage:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - shubhmanglam_net
+
 volumes:
   pg_data:
   media_data:

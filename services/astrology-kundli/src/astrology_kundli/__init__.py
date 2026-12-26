@@ -1,0 +1,1 @@
+"""Astrology & Kundli service package."""
