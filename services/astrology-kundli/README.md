@@ -4,20 +4,26 @@ User-agnostic, provider-agnostic Vedic astrology and Kundli microservice (`:8005
 
 ## Scope
 
-### Implemented (`2.1a` — Phase P4)
+### Implemented (`2.1a` & `2.1b` — Phase P4)
 - **Alembic schema (`db_astrology`, `0001_initial_astrology_schema.py`):** creates all 4 tables upfront (`kundli_snapshots`, `daily_transit_cache`, `api_quota_counters`, `service_config`) with India-bounds, `birth_date >= 1900-01-01`, and `time_accuracy` `CHECK` constraints, unique `birth_fingerprint`, and zero PII columns.
 - **Bundled data assets (`data/`):**
   - `data/indian_gazetteer.json` (125 Indian cities/districts, historical aliases, ambiguous names such as `Aurangabad`).
   - `data/ephe/sepl_18.se1` & `data/ephe/semo_18.se1` (official Swiss Ephemeris files per `D-042`).
-- **Pure domain layer (`domain/`):** 9-status `AstrologyStatus` vocabulary and typed `DomainError` subclasses, canonical `HH:MM:SS` normalization & SHA-256 `birth_fingerprint`, India-bounds & IST future-date validation, cusp/stationary boundary-caution detection, and baseline schema-valid D1/D9/Dasha payload assembly (`chart_assembly.py`).
-- **Adapters (`adapters/`):** `JsonGazetteer` (in-memory normalization, state-only detection, aliases, `state_hint`, population/district ranking, bounded fuzzy match `>= 0.82`), `ProkeralaEngine` (OAuth2 client-credentials token cached until `expires_in - 60s`, `/v2/astrology/planet-position`, 0 long retries), `SwissEphEngine` (`pyswisseph`, Lahiri, Mean Node, Whole-Sign, bundled `data/ephe/`), `FakeAstrologyEngine`, and async SQLAlchemy repositories/`UnitOfWork`.
-- **Use cases (`application/`):** `ResolveLocationUseCase`, `GetOrCreateKundliUseCase` (cache dedup, daily/monthly quota checks, deduplicated 75%/90% `prokerala_quota_threshold` alerts, `quota_fallback_on_cap` per `D-024`, primary-to-`SwissEphEngine` fallback with ops alerts, `pass-with-caution` vs `strict` boundary mode, `ON CONFLICT (birth_fingerprint) DO NOTHING` idempotent insert), and `GetKundliUseCase` (zero external calls, `reference_date >= birth_date`).
+- **Pure domain layer (`domain/`):**
+  - 9-status `AstrologyStatus` vocabulary and typed `DomainError` subclasses (`errors.py`).
+  - Canonical `HH:MM:SS` normalization & SHA-256 `birth_fingerprint` (`fingerprint.py`), India-bounds & IST future-date validation, and cusp/stationary boundary-caution detection (`validation.py`).
+  - Full Vedic D1 & Navamsa (D9) rules: whole-sign houses, 27 Nakshatras & padas, retrograde/stationary flags, classical dignities (nodes Neutral), Vedic aspects, combustion orbs with 0°/360° wrap-around, Darakaraka (7 classical planets), Parashara D9 element start signs, and Vargottama flags (`vedic_rules.py`).
+  - 120-year Vimshottari Dasha (`365.2425` days/year): birth balance, active Mahadasha/Antardasha, and next 8 contiguous Antardashas across Mahadasha boundaries (`dasha.py`).
+  - All 24 classical Yogas & Doshas: 22 static natal rules (persisted in `chart_data_json`) + 2 dynamic Saturn-transit rules (Sade Sati rising/peak/setting and Shani Dhaiya) evaluated per `reference_date` (`yogas.py`, `chart_assembly.py`).
+- **Adapters (`adapters/`):** `JsonGazetteer` (in-memory normalization, state-only detection, aliases, `state_hint`, population/district ranking, bounded fuzzy match `>= 0.82`), `ProkeralaEngine` (OAuth2 client-credentials token cached until `expires_in - 60s`, `/v2/astrology/planet-position`, 0 long retries), `SwissEphEngine` (`pyswisseph`, Lahiri, Mean Node, Whole-Sign, bundled `data/ephe/`, parity `<= 0.01°` longitude and `<= 1 day` Dasha), `FakeAstrologyEngine`, and async SQLAlchemy repositories/`UnitOfWork`.
+- **Use cases (`application/`):** `ResolveLocationUseCase`, `GetOrCreateKundliUseCase` (cache dedup, daily/monthly quota checks, deduplicated 75%/90% `prokerala_quota_threshold` alerts, `quota_fallback_on_cap` per `D-024`, primary-to-`SwissEphEngine` fallback with ops alerts, `pass-with-caution` vs `strict` boundary mode, `ON CONFLICT (birth_fingerprint) DO NOTHING` idempotent insert, persists 22 static yogas and returns full 24), `GetKundliUseCase` (zero external calls, `reference_date >= birth_date`, recomputes active Dasha + next 8 Antardashas + Sade Sati/Shani Dhaiya using `daily_transit_cache` for today IST or local `SwissEphEngine` otherwise), and shared `saturn_transit.py` helper.
 - **API & probes (`api/`):** `POST /v1/locations/resolve`, `POST /v1/kundlis`, `GET /v1/kundlis/{kundli_id}`, `GET /healthz`, `GET /readyz`.
 - **Layer enforcement:** `import-linter` contracts keep `astrology_kundli.domain` pure and isolate `astrology_kundli.application` from adapters/FastAPI/SQLAlchemy/`httpx`.
 
-### Not Yet Implemented (Deferred to `2.1b` & `2.2`)
-- Full Vedic D1 dignities, aspects, combustion, Darakaraka, Navamsa D9, Vimshottari Dasha (`365.2425 d/y`), all 24 Yogas/Doshas, and Prokerala-vs-SwissEph parity fixtures (**Task `2.1b`**).
-- `GET /v1/kundlis/{kundli_id}/transits`, `POST /v1/kundlis/{kundli_id}/chart-image` (`Pillow` renderer + Noto fonts + `media-storage` client), `/v1/admin/config`, `/v1/admin/metrics`, `00:05 IST` daily transit worker, `Dockerfile`, and `docker-compose.yml` service wiring (**Task `2.2`**).
+### Not Yet Implemented (Deferred to `2.2`)
+- `GET /v1/kundlis/{kundli_id}/transits` (daily cache, 30-month Jupiter/Saturn windows, 48-month marriage windows).
+- `POST /v1/kundlis/{kundli_id}/chart-image` (`Pillow` `1080×1350` parchment renderer + bundled Noto fonts + `media-storage` client).
+- `/v1/admin/config`, `/v1/admin/metrics`, `00:05 IST` daily transit worker, `Dockerfile`, and `docker-compose.yml` service wiring.
 
 ## Endpoints
 
@@ -26,8 +32,8 @@ Internal `/v1/...` routes require `X-Internal-Api-Key` (`401` on missing/invalid
 | Method & Path | Auth | Input / Notes |
 | :--- | :--- | :--- |
 | `POST /v1/locations/resolve` | Internal | JSON: `{ "query": str, "state_hint": str \| null }`. Resolves via in-memory gazetteer (zero DB writes, zero external calls). Returns `200 Success` (`match_type`: `"exact"` \| `"ambiguous"`), `400 Invalid Input` (blank query), `422 Needs Location / Boundary Review` (`state_only` \| `not_found_in_india_gazetteer`), or `503 Service Disabled`. |
-| `POST /v1/kundlis` | Internal | JSON: `{ "birth_date", "birth_time", "time_accuracy": "Exact" \| "Approximate", "latitude", "longitude", "timezone": "Asia/Kolkata", "ayanamsa": "lahiri" }`. Returns `200 Success` (`KundliData` with `cache_hit`), `400 Invalid Input`, `422 Needs Location / Boundary Review` (`unsupported_timezone`, `out_of_india_bounds`, or `boundary_cusp_strict` without persisting), `429 Quota / Budget Exceeded`, or `503` (`Service Disabled` / `All Providers Failed`). |
-| `GET /v1/kundlis/{kundli_id}` | Internal | Optional query `reference_date` (`YYYY-MM-DD`, default today IST; `400` if `< birth_date`). Zero external API calls. Returns `200 Success` (`KundliData`), `400 Invalid Input`, `404 Not Found`, or `503 Service Disabled`. |
+| `POST /v1/kundlis` | Internal | JSON: `{ "birth_date", "birth_time", "time_accuracy": "Exact" \| "Approximate", "latitude", "longitude", "timezone": "Asia/Kolkata", "ayanamsa": "lahiri" }`. Persists `raw_positions_json` and 22 static yogas/doshas in `chart_data_json`; returns `200 Success` (`KundliData` with `cache_hit`, full D1, D9, Vimshottari Dasha, and 24 `yogas_and_doshas`), `400 Invalid Input`, `422 Needs Location / Boundary Review` (`unsupported_timezone`, `out_of_india_bounds`, or `boundary_cusp_strict` without persisting), `429 Quota / Budget Exceeded`, or `503` (`Service Disabled` / `All Providers Failed`). |
+| `GET /v1/kundlis/{kundli_id}` | Internal | Optional query `reference_date` (`YYYY-MM-DD`, default today IST; `400` if `< birth_date`). Zero external API calls; recomputes active Mahadasha/Antardasha, next 8 Antardashas, and Sade Sati / Shani Dhaiya for `reference_date` (reading `daily_transit_cache` for today IST or local `SwissEphEngine` otherwise). Returns `200 Success` (`KundliData` with all 24 `yogas_and_doshas`), `400 Invalid Input`, `404 Not Found`, or `503 Service Disabled`. |
 | `GET /healthz` | None | Liveness probe (`200 {"status": "ok"}`). |
 | `GET /readyz` | None | Readiness probe executing `SELECT 1` on `db_astrology` (`200 {"status": "ok"}` or `503 {"status": "unavailable"}`). |
 
@@ -90,7 +96,7 @@ To use the live Prokerala API instead of the fake adapter, set `PROKERALA_MODE=r
 Run from the monorepo root:
 
 ```bash
-# DB-free unit tests and coverage gate (>=80% on domain/ and application/)
+# DB-free unit tests (incl. D1/D9, Dasha, 24 Yogas/Doshas & SwissEph parity) and >=80% coverage gate
 uv run pytest services/astrology-kundli/tests/unit -v \
   --cov=astrology_kundli.domain --cov=astrology_kundli.application --cov-fail-under=80
 

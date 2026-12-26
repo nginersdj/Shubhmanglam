@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 
 from shared.alerts import AlertPayload, AlertSink
 from shared.config_store import RuntimeConfigStore
@@ -14,9 +14,15 @@ from astrology_kundli.application.dto import (
     KundliResult,
     build_kundli_result,
 )
+from astrology_kundli.application.saturn_transit import (
+    ist_to_utc,
+    resolve_saturn_transit_sign,
+)
 from astrology_kundli.domain.chart_assembly import (
-    assemble_baseline_chart_data,
+    assemble_chart_data,
+    assemble_static_chart_data,
     deserialize_raw_positions,
+    merge_dynamic_chart_data,
     serialize_raw_positions,
 )
 from astrology_kundli.domain.entities import (
@@ -154,8 +160,18 @@ class GetOrCreateKundliUseCase:
             )
             await uow.commit()
         raw_snap = deserialize_raw_positions(existing.raw_positions_json)
-        chart_data = assemble_baseline_chart_data(
-            raw_snap, existing.birth_date, today_ist
+        saturn_sign = await resolve_saturn_transit_sign(
+            target_date=today_ist,
+            uow_factory=self._uow_factory,
+            local_engine=self._backup_engine,
+            ayanamsa=existing.ayanamsa,
+            check_daily_cache=True,
+        )
+        chart_data = assemble_chart_data(
+            raw_snap,
+            existing.birth_date,
+            today_ist,
+            saturn_transit_sign_number=saturn_sign,
         )
         return build_kundli_result(existing, chart_data, cache_hit=True)
 
@@ -257,15 +273,7 @@ class GetOrCreateKundliUseCase:
         )
 
         hh, mm, ss = parse_hms(birth_input.birth_time)
-        birth_utc = datetime(
-            birth_input.birth_date.year,
-            birth_input.birth_date.month,
-            birth_input.birth_date.day,
-            hh,
-            mm,
-            ss,
-            tzinfo=IST,
-        ).astimezone(UTC)
+        birth_utc = ist_to_utc(birth_input.birth_date, hh, mm, ss)
 
         if quota_exceeded:
             if not quota_fallback_on_cap or not backup_engine_enabled:
@@ -358,8 +366,15 @@ class GetOrCreateKundliUseCase:
         caution_reasons: list[str],
         today_ist: date,
     ) -> KundliResult:
-        chart_data = assemble_baseline_chart_data(
-            raw_snapshot, birth_input.birth_date, today_ist
+        saturn_sign = await resolve_saturn_transit_sign(
+            target_date=today_ist,
+            uow_factory=self._uow_factory,
+            local_engine=self._backup_engine,
+            ayanamsa=birth_input.ayanamsa,
+            check_daily_cache=True,
+        )
+        static_chart_data = assemble_static_chart_data(
+            raw_snapshot, birth_input.birth_date
         )
         record = KundliSnapshotRecord(
             kundli_id=generate_id("knd_"),
@@ -375,22 +390,28 @@ class GetOrCreateKundliUseCase:
             boundary_caution=len(caution_reasons) > 0,
             boundary_caution_reasons=caution_reasons,
             raw_positions_json=serialize_raw_positions(raw_snapshot),
-            chart_data_json=chart_data,
+            chart_data_json=static_chart_data,
         )
 
         async with self._uow_factory() as uow:
             saved, created = await uow.kundlis.insert_if_absent(record)
             await uow.commit()
 
-        final_chart = (
-            chart_data
-            if created
-            else assemble_baseline_chart_data(
+        if created:
+            final_chart = merge_dynamic_chart_data(
+                static_chart_data,
+                raw_snapshot.planets["Moon"].longitude,
+                saved.birth_date,
+                today_ist,
+                saturn_transit_sign_number=saturn_sign,
+            )
+        else:
+            final_chart = assemble_chart_data(
                 deserialize_raw_positions(saved.raw_positions_json),
                 saved.birth_date,
                 today_ist,
+                saturn_transit_sign_number=saturn_sign,
             )
-        )
         return build_kundli_result(saved, final_chart, cache_hit=not created)
 
     async def execute(self, cmd: GetOrCreateKundliCommand) -> KundliResult:
