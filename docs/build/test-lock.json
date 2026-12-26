@@ -63,6 +63,12 @@
   "services/orders-payments/tests/unit/test_hold_lifecycle_and_outbox_use_cases.py": "b35d350025051e0c98876040b9511a1ddd9a0b25aa6022a5b1167e003afb69b3",
   "services/orders-payments/tests/unit/test_manual_claims_admin_expiry_and_anonymize_use_cases.py": "bbe8720035009cc0fcaf36ad49d3c56d12d6525e2375321f8a476c71fc8d4cc4",
   "services/orders-payments/tests/unit/test_payments_and_webhooks_use_cases.py": "3039d45d234c4f91665d18d3c2b5ed588736dfa9dc4bb85cb6d59879c4598a43",
+  "services/voice-speech/tests/contract/test_stt_contract.py": "cbe9db7de03e5c8cd1ceeb272e3c02220f585781e074dbb8463a4c9c98d99eb6",
+  "services/voice-speech/tests/integration/test_audio_probe_integration.py": "36de4917150a26b36eeecefa7e47c743466c9758ffc4f98cd6af0aff5db4bf07",
+  "services/voice-speech/tests/integration/test_media_storage_stt_integration.py": "22054d4caf61da9a6eb45526159950c238aa40b16ce87545499a87c1a1363f32",
+  "services/voice-speech/tests/integration/test_postgres_stt_integration.py": "4f868f3129aed5134fb2c593da8e138229259185f902ef147dbcaaf51eaa7d95",
+  "services/voice-speech/tests/unit/test_registry_and_media_client.py": "6800190e08e874f9f390380def380c07d10b68a32461983ad5a0108f8338c3fc",
+  "services/voice-speech/tests/unit/test_stt_core.py": "dee224fec05d27f6d47905dd18d69cbd40864703d73d28774689b03a5b57f9d9",
   "tools/eval-cli/tests/contract/test_eval_cli_contract.py": "f00a808caf5829ca3787d0d71369b681a29000a7552e1c051fe54ae4c0625e12",
   "tools/eval-cli/tests/integration/test_eval_cli_llm_integration.py": "186c4cf8d416cc5e283454faa99739f06c3d7e4751857aea946ca323d57def14",
   "tools/eval-cli/tests/unit/test_eval_cli.py": "e3c22028259574f6f54c4dfca6a047c6516b335cbb27a97fe9f581e5bc9a7aef"
