@@ -85,7 +85,7 @@
   - **Deliverables:** Alembic migrations (all 14 tables), `crisis_gate.py` (pure deterministic 0-LLM pre-queue check per `D-013`), `priority_gates.py` (2-strike abuse, opt-out, reply-mode, hard refusals), `POST /v1/turns`, per-user Postgres turn queue worker (`1s` poll), `hold_settlement_outbox` worker (`5s` poll), 30m crisis check-in worker (`30s` poll), `/v1/admin/*`.
   - **Acceptance Tests:** `conversation-brain.md` §13 Tests #1–#6.
 
-- [ ] **Task 3.2 — `conversation-brain` Birth Collection, Probing, Reading & Hold Orchestrator**
+- [x] **Task 3.2 — `conversation-brain` Birth Collection, Probing, Reading & Hold Orchestrator**
   - **Read:** `docs/tech/services/conversation-brain.md` (§3b, §6.2–6.4), `docs/tech/02-orchestration.md`
   - **Deliverables:** `birth_rules.py`, `language_rules.py`, `script_splitter.py` (`<=4,000` chars self-contained segments), `compaction_rules.py` (60% threshold), `paywall_rules.py`, `ReadingOrchestrator` (durable probing with 0 hold, precautionary notice on new paid genres, 60s hold heartbeat w/ 15m ceiling, commit on Part 1 `Accepted`/`Uncertain`, release on failure, TTS-to-text fallback per `D-014`), `ScriptureKnowledgePort` (`LlmScriptureAdapter`), all `/v1/callbacks/*` handlers + `delayed_flow_jobs` worker (`90s` post-payment settle, `120s` paid probe).
   - **Acceptance Tests:** `conversation-brain.md` §13 Tests #7–#14, #16, #18.
