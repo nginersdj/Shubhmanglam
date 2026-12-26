@@ -12,10 +12,13 @@ from zoneinfo import ZoneInfo
 from shared.alerts import AlertPayload
 from shared.config_store import ConfigEntry, RuntimeConfigStore
 
+from voice_speech.adapters.clients.fake_llm import FakeLlmClient
 from voice_speech.adapters.providers.fake_stt import FakeSttProvider
+from voice_speech.adapters.providers.fake_tts import FakeTtsProvider
 from voice_speech.adapters.providers.registry import ProviderRegistry
 from voice_speech.bootstrap import VoiceSpeechContainer
 from voice_speech.domain.entities import (
+    DEFAULT_PANDIT_JI_PERSONA,
     DEFAULT_VOICE_CONFIG,
     DailyVoiceCounter,
     PersonaProfile,
@@ -23,7 +26,12 @@ from voice_speech.domain.entities import (
     VoiceProviderHealth,
     VoiceUsageLog,
 )
-from voice_speech.ports.clients import MediaStorageError, TempLinkInfo
+from voice_speech.ports.clients import (
+    MediaStorageError,
+    MediaUploadResult,
+    TempLinkInfo,
+)
+from voice_speech.ports.providers import ConcatAudioResult
 from voice_speech.settings import VoiceSpeechSettings
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -98,6 +106,7 @@ class FakeAudioProcessor:
     def __init__(self, duration_sec: float | None = 8.0) -> None:
         self.duration_sec = duration_sec
         self.calls: list[tuple[int, str]] = []
+        self.concat_calls: list[list[tuple[int, float]]] = []
 
     def probe_duration_sec(
         self,
@@ -107,13 +116,39 @@ class FakeAudioProcessor:
         self.calls.append((len(audio_bytes), mime_type))
         return self.duration_sec
 
+    def concat_with_pauses(
+        self,
+        segments: list[tuple[bytes, float]],
+    ) -> ConcatAudioResult:
+        self.concat_calls.append([(len(b), p) for b, p in segments])
+        total_pause = sum(p for _, p in segments)
+        dur = round(max(0.5, len(segments) * 1.0 + total_pause), 2)
+        return ConcatAudioResult(
+            audio_bytes=b"OggS" + b"\x00" * 256,
+            mime_type="audio/ogg; codecs=opus",
+            audio_duration_sec=dur,
+        )
+
+
+@dataclass(frozen=True)
+class RecordedMediaUpload:
+    data: bytes
+    category: str
+    file_type: str
+    filename: str
+    idempotency_key: str
+    trace_id: str
+
 
 class FakeMediaStorageClient:
     def __init__(self) -> None:
         self.blobs: dict[str, tuple[bytes, str, str]] = {}
         self.errors: dict[str, Exception] = {}
+        self.upload_queue: list[MediaUploadResult | Exception] = []
         self.temp_link_calls: list[str] = []
         self.download_calls: list[str] = []
+        self.upload_calls: list[RecordedMediaUpload] = []
+        self._upload_seq: int = 0
 
     def put(
         self,
@@ -128,6 +163,9 @@ class FakeMediaStorageClient:
 
     def fail_media(self, media_id: str, exc: Exception) -> None:
         self.errors[media_id] = exc
+
+    def enqueue_upload(self, item: MediaUploadResult | Exception) -> None:
+        self.upload_queue.append(item)
 
     async def get_temp_link(
         self,
@@ -155,6 +193,40 @@ class FakeMediaStorageClient:
             if url == temp_url:
                 return data
         raise MediaStorageError("Not Found", f"Temp URL {temp_url} not found")
+
+    async def store_media(
+        self,
+        data: bytes,
+        *,
+        category: str,
+        file_type: str,
+        filename: str,
+        idempotency_key: str,
+        trace_id: str,
+    ) -> MediaUploadResult:
+        self.upload_calls.append(
+            RecordedMediaUpload(
+                data=data,
+                category=category,
+                file_type=file_type,
+                filename=filename,
+                idempotency_key=idempotency_key,
+                trace_id=trace_id,
+            )
+        )
+        if self.upload_queue:
+            item = self.upload_queue.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+        self._upload_seq += 1
+        media_id = f"med_tts_{self._upload_seq:04d}"
+        self.put(media_id, data, file_type=file_type)
+        return MediaUploadResult(
+            media_id=media_id,
+            file_type=file_type,
+            size_bytes=len(data),
+        )
 
 
 @dataclass
@@ -256,6 +328,27 @@ class _InMemoryBudgetCounterRepo:
         counter.estimated_cost_usd_micros += cost_usd_micros
         return counter
 
+    async def record_tts_usage(
+        self,
+        ist_date: date,
+        *,
+        chars_billed: int,
+        priority: str,
+        cost_usd_micros: int,
+    ) -> DailyVoiceCounter:
+        counter = self._store.counters.get(ist_date)
+        if counter is None:
+            counter = DailyVoiceCounter(ist_date=ist_date)
+            self._store.counters[ist_date] = counter
+        counter.tts_chars_used_total += chars_billed
+        if priority == "paid":
+            counter.tts_chars_used_paid += chars_billed
+        else:
+            counter.tts_chars_used_free += chars_billed
+        counter.tts_requests_count += 1
+        counter.estimated_cost_usd_micros += cost_usd_micros
+        return counter
+
 
 class _InMemoryUsageLogRepo:
     def __init__(self, store: InMemoryVoiceStore) -> None:
@@ -312,8 +405,10 @@ class VoiceTestHarness:
     store: InMemoryVoiceStore
     config_store: RuntimeConfigStore
     media_client: FakeMediaStorageClient
+    llm_client: FakeLlmClient
     audio_processor: FakeAudioProcessor
     stt_provider: FakeSttProvider
+    tts_provider: FakeTtsProvider
     alert_sink: RecordingAlertSink
     clock: FakeClock
 
@@ -324,14 +419,20 @@ def build_voice_test_harness(
     duration_sec: float | None = 8.0,
 ) -> VoiceTestHarness:
     store = InMemoryVoiceStore()
+    store.personas[DEFAULT_PANDIT_JI_PERSONA.persona_id] = DEFAULT_PANDIT_JI_PERSONA
     clock = FakeClock()
     merged_config = {**DEFAULT_VOICE_CONFIG, **(config_overrides or {})}
     config_repo = InMemoryConfigRepo(merged_config)
     config_store = RuntimeConfigStore(config_repo, DEFAULT_VOICE_CONFIG)
     media_client = FakeMediaStorageClient()
+    llm_client = FakeLlmClient()
     audio_processor = FakeAudioProcessor(duration_sec=duration_sec)
     stt_provider = FakeSttProvider("navana_stt")
-    registry = ProviderRegistry(stt_providers={"navana_stt": stt_provider})
+    tts_provider = FakeTtsProvider("navana_tts")
+    registry = ProviderRegistry(
+        stt_providers={"navana_stt": stt_provider},
+        tts_providers={"navana_tts": tts_provider},
+    )
     alert_sink = RecordingAlertSink()
     settings = VoiceSpeechSettings(
         internal_api_key="test-internal-key",
@@ -349,6 +450,7 @@ def build_voice_test_harness(
         uow_factory=lambda: FakeVoiceUnitOfWork(store),
         config_store=config_store,
         media_client=media_client,
+        llm_client=llm_client,
         audio_processor=audio_processor,
         provider_registry=registry,
         alert_sink=alert_sink,
@@ -360,8 +462,10 @@ def build_voice_test_harness(
         store=store,
         config_store=config_store,
         media_client=media_client,
+        llm_client=llm_client,
         audio_processor=audio_processor,
         stt_provider=stt_provider,
+        tts_provider=tts_provider,
         alert_sink=alert_sink,
         clock=clock,
     )

@@ -61,6 +61,15 @@ class BudgetCounterRepo(Protocol):
         cost_usd_micros: int,
     ) -> DailyVoiceCounter: ...
 
+    async def record_tts_usage(
+        self,
+        ist_date: date,
+        *,
+        chars_billed: int,
+        priority: str,
+        cost_usd_micros: int,
+    ) -> DailyVoiceCounter: ...
+
 
 class UsageLogRepo(Protocol):
     async def insert(self, entry: VoiceUsageLog) -> None: ...

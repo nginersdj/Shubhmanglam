@@ -11,6 +11,7 @@ from shared.alerts import AlertSink, build_alert_sink
 from shared.config_store import PostgresConfigRepository, RuntimeConfigStore
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from voice_speech.adapters.clients.llm_client import HttpLlmClient
 from voice_speech.adapters.clients.media_storage_client import HttpMediaStorageClient
 from voice_speech.adapters.clock import SystemClock
 from voice_speech.adapters.db.uow import (
@@ -20,9 +21,10 @@ from voice_speech.adapters.db.uow import (
 )
 from voice_speech.adapters.providers.audio_processor import FfmpegAudioProcessor
 from voice_speech.adapters.providers.registry import ProviderRegistry
+from voice_speech.application.generate_voice_use_case import GenerateVoiceUseCase
 from voice_speech.application.transcribe_voice_use_case import TranscribeVoiceUseCase
 from voice_speech.domain.entities import DEFAULT_PANDIT_JI_PERSONA, DEFAULT_VOICE_CONFIG
-from voice_speech.ports.clients import MediaStorageClient
+from voice_speech.ports.clients import LlmClient, MediaStorageClient
 from voice_speech.ports.clock import Clock
 from voice_speech.ports.providers import AudioProcessor
 from voice_speech.ports.repositories import VoiceUnitOfWork
@@ -42,6 +44,7 @@ class VoiceSpeechContainer:
     alert_sink: AlertSink
     clock: Clock
     db_health_check: Callable[[], Awaitable[bool]]
+    llm_client: LlmClient | None = None
     close_callback: Callable[[], Awaitable[None]] | None = None
     extra: dict[str, Any] | None = None
 
@@ -51,12 +54,14 @@ class VoiceUseCases:
     """Bundle of wired voice-speech application use cases."""
 
     transcribe_voice: TranscribeVoiceUseCase
+    generate_voice: GenerateVoiceUseCase
 
 
 def build_container(
     settings: VoiceSpeechSettings | None = None,
     *,
     media_client: MediaStorageClient | None = None,
+    llm_client: LlmClient | None = None,
     audio_processor: AudioProcessor | None = None,
     provider_registry: ProviderRegistry | None = None,
     alert_sink: AlertSink | None = None,
@@ -89,6 +94,19 @@ def build_container(
             client=owned_media_http_client,
         )
 
+    owned_llm_http_client: httpx.AsyncClient | None = None
+    resolved_llm_client: LlmClient
+    if llm_client is not None:
+        resolved_llm_client = llm_client
+    else:
+        owned_llm_http_client = httpx.AsyncClient()
+        resolved_llm_client = HttpLlmClient(
+            base_url=resolved.llm_base_url,
+            internal_api_key=resolved.internal_api_key,
+            caller_service=resolved.service_name,
+            client=owned_llm_http_client,
+        )
+
     resolved_audio_processor: AudioProcessor = (
         audio_processor if audio_processor is not None else FfmpegAudioProcessor()
     )
@@ -113,6 +131,8 @@ def build_container(
     async def _close() -> None:
         if owned_provider_http_client is not None:
             await owned_provider_http_client.aclose()
+        if owned_llm_http_client is not None:
+            await owned_llm_http_client.aclose()
         if owned_media_http_client is not None:
             await owned_media_http_client.aclose()
         await engine.dispose()
@@ -122,6 +142,7 @@ def build_container(
         uow_factory=lambda: SqlAlchemyVoiceUnitOfWork(session_factory),
         config_store=config_store,
         media_client=resolved_media_client,
+        llm_client=resolved_llm_client,
         audio_processor=resolved_audio_processor,
         provider_registry=resolved_registry,
         alert_sink=resolved_alert_sink,
@@ -138,6 +159,16 @@ def build_use_cases(container: VoiceSpeechContainer) -> VoiceUseCases:
             uow_factory=container.uow_factory,
             config_store=container.config_store,
             media_client=container.media_client,
+            audio_processor=container.audio_processor,
+            provider_registry=container.provider_registry,
+            alert_sink=container.alert_sink,
+            clock=container.clock,
+        ),
+        generate_voice=GenerateVoiceUseCase(
+            uow_factory=container.uow_factory,
+            config_store=container.config_store,
+            media_client=container.media_client,
+            llm_client=container.llm_client,
             audio_processor=container.audio_processor,
             provider_registry=container.provider_registry,
             alert_sink=container.alert_sink,

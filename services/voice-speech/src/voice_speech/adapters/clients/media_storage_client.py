@@ -1,4 +1,4 @@
-"""HTTP adapter for media-storage temp-link & streaming byte download."""
+"""HTTP adapter for media-storage temp-link, streaming download & upload."""
 
 from __future__ import annotations
 
@@ -8,7 +8,11 @@ from urllib.parse import quote
 import httpx
 from shared.logging import get_turn_id
 
-from voice_speech.ports.clients import MediaStorageError, TempLinkInfo
+from voice_speech.ports.clients import (
+    MediaStorageError,
+    MediaUploadResult,
+    TempLinkInfo,
+)
 
 
 def _extract_media_error(response: httpx.Response) -> MediaStorageError:
@@ -50,7 +54,7 @@ def _is_retryable_response(response: httpx.Response) -> bool:
 
 
 class HttpMediaStorageClient:
-    """Async httpx client for media-storage temp-link & download."""
+    """Async httpx client for media-storage temp-link, download & upload."""
 
     def __init__(
         self,
@@ -76,6 +80,80 @@ class HttpMediaStorageClient:
             headers["X-Turn-Id"] = turn_id
         return headers
 
+    async def _post_envelope(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        timeout: float,
+        max_attempts: int,
+        error_context: str,
+        data: dict[str, str] | None = None,
+        files: dict[str, tuple[str, bytes, str]] | None = None,
+    ) -> dict[str, Any]:
+        """POST to media-storage, handle retries, and return validated data object."""
+        response: httpx.Response | None = None
+        last_exc: httpx.HTTPError | None = None
+
+        for attempt in range(max_attempts):
+            try:
+                if self._client is not None:
+                    response = await self._client.post(
+                        url,
+                        headers=headers,
+                        data=data,
+                        files=files,
+                        timeout=timeout,
+                    )
+                else:
+                    async with httpx.AsyncClient(timeout=timeout) as client:
+                        response = await client.post(
+                            url,
+                            headers=headers,
+                            data=data,
+                            files=files,
+                        )
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                if attempt + 1 < max_attempts:
+                    continue
+                raise MediaStorageError(
+                    "Storage Unavailable",
+                    f"media-storage {error_context} network error: "
+                    f"{type(exc).__name__}",
+                ) from exc
+
+            if response.status_code == 200:
+                break
+            if attempt + 1 < max_attempts and _is_retryable_response(response):
+                continue
+            raise _extract_media_error(response)
+
+        if response is None:
+            raise MediaStorageError(
+                "Storage Unavailable",
+                f"media-storage {error_context} failed: {last_exc}",
+            )
+
+        try:
+            payload: dict[str, Any] = response.json()
+        except ValueError as exc:
+            raise MediaStorageError(
+                "Storage Unavailable",
+                f"Invalid JSON response from media-storage {error_context}",
+            ) from exc
+
+        if payload.get("status") != "Success":
+            raise _extract_media_error(response)
+
+        resp_data = payload.get("data")
+        if not isinstance(resp_data, dict):
+            raise MediaStorageError(
+                "Storage Unavailable",
+                f"Missing data object in media-storage {error_context} response",
+            )
+        return resp_data
+
     async def get_temp_link(
         self,
         media_id: str,
@@ -84,59 +162,13 @@ class HttpMediaStorageClient:
     ) -> TempLinkInfo:
         encoded_id = quote(media_id, safe="")
         url = f"{self._base_url}/v1/media/{encoded_id}/temp-link"
-        headers = self._headers(trace_id)
-
-        response: httpx.Response | None = None
-        last_exc: httpx.HTTPError | None = None
-
-        for attempt in range(2):
-            try:
-                if self._client is not None:
-                    response = await self._client.post(
-                        url, headers=headers, timeout=10.0
-                    )
-                else:
-                    async with httpx.AsyncClient(timeout=10.0) as client:
-                        response = await client.post(url, headers=headers)
-            except httpx.HTTPError as exc:
-                last_exc = exc
-                if attempt == 0:
-                    continue
-                raise MediaStorageError(
-                    "Storage Unavailable",
-                    f"media-storage network error: {type(exc).__name__}",
-                ) from exc
-
-            if response.status_code == 200:
-                break
-            if attempt == 0 and _is_retryable_response(response):
-                continue
-            raise _extract_media_error(response)
-
-        if response is None:
-            raise MediaStorageError(
-                "Storage Unavailable",
-                f"media-storage request failed: {last_exc}",
-            )
-
-        try:
-            payload: dict[str, Any] = response.json()
-        except ValueError as exc:
-            raise MediaStorageError(
-                "Storage Unavailable",
-                "Invalid JSON response from media-storage",
-            ) from exc
-
-        status = payload.get("status")
-        if status != "Success":
-            raise _extract_media_error(response)
-
-        data = payload.get("data")
-        if not isinstance(data, dict):
-            raise MediaStorageError(
-                "Storage Unavailable",
-                "Missing data object in media-storage temp-link response",
-            )
+        data = await self._post_envelope(
+            url,
+            headers=self._headers(trace_id),
+            timeout=10.0,
+            max_attempts=2,
+            error_context="temp-link",
+        )
 
         temp_url = data.get("download_url") or data.get("temp_url")
         if not isinstance(temp_url, str) or not temp_url:
@@ -221,6 +253,49 @@ class HttpMediaStorageClient:
                 if len(buffer) >= cap:
                     break
             return bytes(buffer)
+
+    async def store_media(
+        self,
+        data: bytes,
+        *,
+        category: str,
+        file_type: str,
+        filename: str,
+        idempotency_key: str,
+        trace_id: str,
+    ) -> MediaUploadResult:
+        """Upload generated media bytes via POST /v1/media (caller owns retry)."""
+        url = f"{self._base_url}/v1/media"
+        headers = self._headers(trace_id)
+        headers["X-Idempotency-Key"] = idempotency_key
+        resp_data = await self._post_envelope(
+            url,
+            headers=headers,
+            timeout=30.0,
+            max_attempts=1,
+            error_context="upload",
+            data={"category": category, "file_type": file_type},
+            files={"file": (filename, data, file_type)},
+        )
+
+        media_id = resp_data.get("media_id")
+        if not isinstance(media_id, str) or not media_id:
+            raise MediaStorageError(
+                "Storage Unavailable",
+                "Missing media_id in media-storage upload response",
+            )
+
+        raw_type = resp_data.get("file_type")
+        stored_type = (
+            raw_type if isinstance(raw_type, str) and raw_type.strip() else file_type
+        )
+        raw_size = resp_data.get("size_bytes")
+        size_bytes = int(raw_size) if isinstance(raw_size, int) else len(data)
+        return MediaUploadResult(
+            media_id=media_id,
+            file_type=stored_type,
+            size_bytes=size_bytes,
+        )
 
 
 class _RetryableDownloadError(Exception):

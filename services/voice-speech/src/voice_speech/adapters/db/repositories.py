@@ -271,6 +271,48 @@ class SqlAlchemyBudgetCounterRepo:
         row = (await self._session.execute(stmt)).scalar_one()
         return _to_counter(row)
 
+    async def record_tts_usage(
+        self,
+        ist_date: date,
+        *,
+        chars_billed: int,
+        priority: str,
+        cost_usd_micros: int,
+    ) -> DailyVoiceCounter:
+        now = datetime.now(UTC)
+        paid_inc = chars_billed if priority == "paid" else 0
+        free_inc = chars_billed if priority != "paid" else 0
+        insert_stmt = pg_insert(DailyVoiceCounterModel).values(
+            ist_date=ist_date,
+            tts_chars_used_total=chars_billed,
+            tts_chars_used_paid=paid_inc,
+            tts_chars_used_free=free_inc,
+            tts_requests_count=1,
+            estimated_cost_usd_micros=cost_usd_micros,
+            updated_at=now,
+        )
+        stmt = insert_stmt.on_conflict_do_update(
+            index_elements=["ist_date"],
+            set_={
+                "tts_chars_used_total": (
+                    DailyVoiceCounterModel.tts_chars_used_total + chars_billed
+                ),
+                "tts_chars_used_paid": (
+                    DailyVoiceCounterModel.tts_chars_used_paid + paid_inc
+                ),
+                "tts_chars_used_free": (
+                    DailyVoiceCounterModel.tts_chars_used_free + free_inc
+                ),
+                "tts_requests_count": (DailyVoiceCounterModel.tts_requests_count + 1),
+                "estimated_cost_usd_micros": (
+                    DailyVoiceCounterModel.estimated_cost_usd_micros + cost_usd_micros
+                ),
+                "updated_at": now,
+            },
+        ).returning(DailyVoiceCounterModel)
+        row = (await self._session.execute(stmt)).scalar_one()
+        return _to_counter(row)
+
 
 class SqlAlchemyUsageLogRepo:
     """Postgres repository for voice_usage_logs."""

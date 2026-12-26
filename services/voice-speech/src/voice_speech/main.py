@@ -58,6 +58,7 @@ def create_app(
 
     app.state.container = resolved_container
     app.state.transcribe_voice_use_case = use_cases.transcribe_voice
+    app.state.generate_voice_use_case = use_cases.generate_voice
 
     app.include_router(health_router)
     app.include_router(router)
