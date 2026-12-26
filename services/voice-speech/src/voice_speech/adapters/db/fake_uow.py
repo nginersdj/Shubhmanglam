@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import TracebackType
@@ -17,6 +17,7 @@ from voice_speech.adapters.providers.fake_stt import FakeSttProvider
 from voice_speech.adapters.providers.fake_tts import FakeTtsProvider
 from voice_speech.adapters.providers.registry import ProviderRegistry
 from voice_speech.bootstrap import VoiceSpeechContainer
+from voice_speech.domain.budget_rules import can_reserve_tts
 from voice_speech.domain.entities import (
     DEFAULT_PANDIT_JI_PERSONA,
     DEFAULT_VOICE_CONFIG,
@@ -256,6 +257,10 @@ class _InMemoryPersonaRepo:
         return list(self._store.personas.values())
 
     async def upsert(self, profile: PersonaProfile) -> PersonaProfile:
+        if profile.is_default:
+            for pid, existing in list(self._store.personas.items()):
+                if pid != profile.persona_id and existing.is_default:
+                    self._store.personas[pid] = replace(existing, is_default=False)
         self._store.personas[profile.persona_id] = profile
         return profile
 
@@ -312,6 +317,77 @@ class _InMemoryBudgetCounterRepo:
     async def get_for_date(self, ist_date: date) -> DailyVoiceCounter | None:
         return self._store.counters.get(ist_date)
 
+    def _get_or_create(self, ist_date: date) -> DailyVoiceCounter:
+        counter = self._store.counters.get(ist_date)
+        if counter is None:
+            counter = DailyVoiceCounter(ist_date=ist_date)
+            self._store.counters[ist_date] = counter
+        return counter
+
+    async def reserve_tts_chars(
+        self,
+        ist_date: date,
+        *,
+        reserved_chars: int,
+        priority: str,
+        daily_cap: int,
+        paid_reserve_pct: int,
+    ) -> bool:
+        counter = self._get_or_create(ist_date)
+        if not can_reserve_tts(
+            priority=priority,
+            used_total=counter.tts_chars_used_total,
+            reserved_chars=reserved_chars,
+            daily_cap=daily_cap,
+            paid_reserve_pct=paid_reserve_pct,
+        ):
+            return False
+        chars = max(0, reserved_chars)
+        counter.tts_chars_used_total += chars
+        if priority == "paid":
+            counter.tts_chars_used_paid += chars
+        else:
+            counter.tts_chars_used_free += chars
+        return True
+
+    async def refund_tts_chars(
+        self,
+        ist_date: date,
+        *,
+        reserved_chars: int,
+        priority: str,
+        cost_usd_micros: int = 0,
+    ) -> DailyVoiceCounter:
+        counter = self._get_or_create(ist_date)
+        chars = max(0, reserved_chars)
+        counter.tts_chars_used_total = max(0, counter.tts_chars_used_total - chars)
+        if priority == "paid":
+            counter.tts_chars_used_paid = max(0, counter.tts_chars_used_paid - chars)
+        else:
+            counter.tts_chars_used_free = max(0, counter.tts_chars_used_free - chars)
+        counter.estimated_cost_usd_micros += max(0, cost_usd_micros)
+        return counter
+
+    async def reconcile_tts_commit(
+        self,
+        ist_date: date,
+        *,
+        reserved_chars: int,
+        final_chars: int,
+        priority: str,
+        cost_usd_micros: int,
+    ) -> DailyVoiceCounter:
+        counter = self._get_or_create(ist_date)
+        delta = max(0, final_chars) - max(0, reserved_chars)
+        counter.tts_chars_used_total = max(0, counter.tts_chars_used_total + delta)
+        if priority == "paid":
+            counter.tts_chars_used_paid = max(0, counter.tts_chars_used_paid + delta)
+        else:
+            counter.tts_chars_used_free = max(0, counter.tts_chars_used_free + delta)
+        counter.tts_requests_count += 1
+        counter.estimated_cost_usd_micros += max(0, cost_usd_micros)
+        return counter
+
     async def record_stt_usage(
         self,
         ist_date: date,
@@ -328,25 +404,14 @@ class _InMemoryBudgetCounterRepo:
         counter.estimated_cost_usd_micros += cost_usd_micros
         return counter
 
-    async def record_tts_usage(
+    async def record_failed_cost(
         self,
         ist_date: date,
         *,
-        chars_billed: int,
-        priority: str,
         cost_usd_micros: int,
     ) -> DailyVoiceCounter:
-        counter = self._store.counters.get(ist_date)
-        if counter is None:
-            counter = DailyVoiceCounter(ist_date=ist_date)
-            self._store.counters[ist_date] = counter
-        counter.tts_chars_used_total += chars_billed
-        if priority == "paid":
-            counter.tts_chars_used_paid += chars_billed
-        else:
-            counter.tts_chars_used_free += chars_billed
-        counter.tts_requests_count += 1
-        counter.estimated_cost_usd_micros += cost_usd_micros
+        counter = self._get_or_create(ist_date)
+        counter.estimated_cost_usd_micros += max(0, cost_usd_micros)
         return counter
 
 
@@ -357,15 +422,36 @@ class _InMemoryUsageLogRepo:
     async def insert(self, entry: VoiceUsageLog) -> None:
         self._store.usage_logs.append(entry)
 
+    async def get_stt_cache_hit_rate(
+        self,
+        *,
+        start_utc: datetime,
+        end_utc: datetime,
+    ) -> float:
+        stt_logs = [
+            log
+            for log in self._store.usage_logs
+            if log.operation == "stt" and start_utc <= log.created_at < end_utc
+        ]
+        if not stt_logs:
+            return 0.0
+        hits = sum(1 for log in stt_logs if log.from_cache)
+        return float(hits) / float(len(stt_logs))
+
 
 class _InMemoryProviderHealthRepo:
     def __init__(self, store: InMemoryVoiceStore) -> None:
         self._store = store
 
-    async def get_all(self, operation: str) -> list[VoiceProviderHealth]:
+    async def get_all(self, operation: str | None = None) -> list[VoiceProviderHealth]:
+        if operation is None:
+            return list(self._store.provider_health.values())
         return [
             h for h in self._store.provider_health.values() if h.operation == operation
         ]
+
+    async def get(self, provider_id: str) -> VoiceProviderHealth | None:
+        return self._store.provider_health.get(provider_id)
 
     async def upsert(self, health: VoiceProviderHealth) -> None:
         self._store.provider_health[health.provider_id] = health

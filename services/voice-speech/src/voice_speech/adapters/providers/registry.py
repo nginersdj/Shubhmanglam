@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import httpx
 
 from voice_speech.adapters.providers.bolna_stt import BolnaSttProvider
@@ -22,8 +24,8 @@ class ProviderRegistry:
 
     def __init__(
         self,
-        stt_providers: dict[str, SttProvider] | None = None,
-        tts_providers: dict[str, TtsProvider] | None = None,
+        stt_providers: Mapping[str, SttProvider] | None = None,
+        tts_providers: Mapping[str, TtsProvider] | None = None,
     ) -> None:
         self._stt_providers: dict[str, SttProvider] = dict(stt_providers or {})
         self._tts_providers: dict[str, TtsProvider] = dict(tts_providers or {})

@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from shared.errors import make_validation_error_handler, register_exception_handlers
 from shared.logging import configure_logging
 
+from voice_speech.api.admin_router import admin_router
 from voice_speech.api.health_router import health_router
 from voice_speech.api.router import router
 from voice_speech.bootstrap import (
@@ -38,6 +39,8 @@ def create_app(
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         configure_logging(resolved_container.settings.service_name)
         await seed_startup_defaults(resolved_container)
+        if owns_container and resolved_container.cleanup_runner is not None:
+            resolved_container.cleanup_runner.start()
         try:
             yield
         finally:
@@ -59,7 +62,11 @@ def create_app(
     app.state.container = resolved_container
     app.state.transcribe_voice_use_case = use_cases.transcribe_voice
     app.state.generate_voice_use_case = use_cases.generate_voice
+    app.state.manage_config_use_case = use_cases.manage_config
+    app.state.manage_personas_use_case = use_cases.manage_personas
+    app.state.get_metrics_use_case = use_cases.get_metrics
 
     app.include_router(health_router)
     app.include_router(router)
+    app.include_router(admin_router)
     return app

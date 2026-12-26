@@ -22,6 +22,9 @@ from voice_speech.adapters.db.uow import (
 from voice_speech.adapters.providers.audio_processor import FfmpegAudioProcessor
 from voice_speech.adapters.providers.registry import ProviderRegistry
 from voice_speech.application.generate_voice_use_case import GenerateVoiceUseCase
+from voice_speech.application.get_metrics_use_case import GetMetricsUseCase
+from voice_speech.application.manage_config_use_case import ManageConfigUseCase
+from voice_speech.application.manage_personas_use_case import ManagePersonasUseCase
 from voice_speech.application.transcribe_voice_use_case import TranscribeVoiceUseCase
 from voice_speech.domain.entities import DEFAULT_PANDIT_JI_PERSONA, DEFAULT_VOICE_CONFIG
 from voice_speech.ports.clients import LlmClient, MediaStorageClient
@@ -29,6 +32,7 @@ from voice_speech.ports.clock import Clock
 from voice_speech.ports.providers import AudioProcessor
 from voice_speech.ports.repositories import VoiceUnitOfWork
 from voice_speech.settings import VoiceSpeechSettings
+from voice_speech.worker.runner import DailyCleanupRunner
 
 
 @dataclass
@@ -45,6 +49,7 @@ class VoiceSpeechContainer:
     clock: Clock
     db_health_check: Callable[[], Awaitable[bool]]
     llm_client: LlmClient | None = None
+    cleanup_runner: DailyCleanupRunner | None = None
     close_callback: Callable[[], Awaitable[None]] | None = None
     extra: dict[str, Any] | None = None
 
@@ -55,6 +60,9 @@ class VoiceUseCases:
 
     transcribe_voice: TranscribeVoiceUseCase
     generate_voice: GenerateVoiceUseCase
+    manage_config: ManageConfigUseCase
+    manage_personas: ManagePersonasUseCase
+    get_metrics: GetMetricsUseCase
 
 
 def build_container(
@@ -124,11 +132,13 @@ def build_container(
         else build_alert_sink(resolved.alert_webhook_url)
     )
     resolved_clock: Clock = clock if clock is not None else SystemClock()
+    cleanup_runner = DailyCleanupRunner(engine)
 
     async def _db_health() -> bool:
         return await check_db_ready(engine)
 
     async def _close() -> None:
+        await cleanup_runner.stop()
         if owned_provider_http_client is not None:
             await owned_provider_http_client.aclose()
         if owned_llm_http_client is not None:
@@ -148,6 +158,7 @@ def build_container(
         alert_sink=resolved_alert_sink,
         clock=resolved_clock,
         db_health_check=_db_health,
+        cleanup_runner=cleanup_runner,
         close_callback=_close,
     )
 
@@ -172,6 +183,18 @@ def build_use_cases(container: VoiceSpeechContainer) -> VoiceUseCases:
             audio_processor=container.audio_processor,
             provider_registry=container.provider_registry,
             alert_sink=container.alert_sink,
+            clock=container.clock,
+        ),
+        manage_config=ManageConfigUseCase(
+            config_store=container.config_store,
+            uow_factory=container.uow_factory,
+        ),
+        manage_personas=ManagePersonasUseCase(
+            uow_factory=container.uow_factory,
+        ),
+        get_metrics=GetMetricsUseCase(
+            uow_factory=container.uow_factory,
+            config_store=container.config_store,
             clock=container.clock,
         ),
     )

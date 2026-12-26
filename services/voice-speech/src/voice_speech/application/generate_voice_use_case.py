@@ -7,17 +7,30 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any, NoReturn
 
-from shared.alerts import AlertPayload, AlertSink
+from shared.alerts import AlertSink
 from shared.config_store import RuntimeConfigStore
 from shared.ids import generate_id
 from shared.logging import bind_log_context, get_logger
 
+from voice_speech.application._failover import (
+    compute_backoff_sleep,
+    emit_alert_safely,
+    persist_provider_failure,
+    persist_provider_success,
+    resolve_non_bypassed_order,
+    select_eligible_candidates,
+)
 from voice_speech.application.dto import GenerateVoiceCommand, GenerateVoiceResult
 from voice_speech.domain import meaning_guard, script_prep
-from voice_speech.domain.entities import PersonaProfile, VoiceUsageLog
+from voice_speech.domain.budget_rules import calculate_provider_cost_usd_micros
+from voice_speech.domain.entities import (
+    PersonaProfile,
+    VoiceProviderHealth,
+    VoiceUsageLog,
+)
 from voice_speech.domain.errors import (
     InvalidVoiceInputError,
-    UnknownProviderError,
+    VoiceBudgetExceededError,
     VoiceProviderFailedError,
     VoiceServiceDisabledError,
 )
@@ -38,6 +51,19 @@ from voice_speech.ports.providers import (
 from voice_speech.ports.repositories import VoiceUnitOfWork
 
 _LOG = get_logger("voice_speech.application.generate_voice")
+
+
+class _TtsFailoverExhaustedError(VoiceProviderFailedError):
+    """Internal error carrying accumulated failed-attempt cost and attempts."""
+
+    def __init__(self, *, attempts: int, cost_usd_micros: int) -> None:
+        super().__init__(
+            "All TTS providers failed within retry window",
+            code="TTS_PROVIDER_FAILED",
+        )
+        self.attempts = attempts
+        self.cost_usd_micros = cost_usd_micros
+
 
 _REWRITE_BASE_INSTRUCTIONS = (
     "Rewrite the following Hinglish text into natural, warm, elder-mentor spoken "
@@ -149,159 +175,203 @@ class GenerateVoiceUseCase:
         retry_window_sec = float(config.get("tts_retry_window_sec", 180))
         deadline = start_mono + retry_window_sec
 
-        # 4. Script prep step 5a: deterministic non-spoken cleanup
-        cleaned = script_prep.clean_script(raw_text)
-
-        # 5. Step 5b: Hinglish -> Devanagari LLM rewrite (BEFORE verbalization)
-        if script_prep.needs_script_rewrite(cleaned, language):
-            rewritten = await self._rewrite_with_meaning_guard(
-                cleaned=cleaned,
-                protected_terms=cmd.protected_terms,
-                deadline=deadline,
-                persona=persona,
-                priority=priority,
-                language=language,
-                start_mono=start_mono,
-                cmd=cmd,
-            )
-        else:
-            rewritten = cleaned
-
-        # 6. Script prep step 5c & 5d: verbalization, pronunciation & pause segmentation
-        verbalized = script_prep.verbalize_script(rewritten, language=language)
-        final_spoken_script = script_prep.apply_pronunciation(
-            verbalized, persona.pronunciation_dict_json
-        )
-        segments = script_prep.segment_with_pauses(final_spoken_script, persona)
-        if not segments:
-            segments = [(final_spoken_script, 0.0)]
-
-        # 7. Select primary healthy TTS provider (failover/circuit breaker in 2.3c)
-        provider = self._select_tts_provider(config)
-        voice_id = persona.provider_voice_map_json.get(provider.provider_id)
-        speaking_pace = float(persona.speaking_pace)
-
-        audio_segments: list[tuple[bytes, float]] = []
-        total_cost_usd_micros = 0
-        attempts_count = 0
-
-        try:
-            for seg_text, trailing_pause in segments:
-                remaining = max(1.0, deadline - self._clock.monotonic())
-                seg_timeout = min(30.0, remaining)
-                attempts_count += 1
-                try:
-                    out = await provider.synthesize(
-                        seg_text,
-                        language=language,
-                        voice_id=voice_id,
-                        speaking_pace=speaking_pace,
-                        timeout_sec=seg_timeout,
-                    )
-                except (TtsProviderError, OSError, TimeoutError) as exc:
-                    await self._emit_alert(
-                        category="voice_provider_retry_exhausted",
-                        severity="error",
-                        message=(
-                            f"TTS provider {provider.provider_id} failed: "
-                            f"{type(exc).__name__}"
-                        ),
-                        trace_id=cmd.trace_id,
-                        context={
-                            "provider_id": provider.provider_id,
-                            "operation": "tts",
-                        },
-                    )
-                    await self._record_usage_only(
-                        status=VoiceStatus.PROVIDER_FAILED,
-                        provider_id=provider.provider_id,
-                        priority=priority,
-                        language=language,
-                        persona_id=persona.persona_id,
-                        chars_billed=0,
-                        duration_sec=None,
-                        cost_usd_micros=total_cost_usd_micros,
-                        attempts_count=attempts_count,
-                        start_mono=start_mono,
-                        cmd=cmd,
-                    )
-                    raise VoiceProviderFailedError(
-                        "TTS synthesis failed", code="TTS_PROVIDER_FAILED"
-                    ) from exc
-
-                audio_segments.append((out.audio_bytes, trailing_pause))
-                total_cost_usd_micros += out.estimated_cost_usd_micros
-
-            concat_result = await asyncio.to_thread(
-                self._audio_processor.concat_with_pauses, audio_segments
-            )
-        finally:
-            audio_segments.clear()
-
-        final_audio_bytes = concat_result.audio_bytes
-        final_duration_sec = concat_result.audio_duration_sec
-        del concat_result
-
-        # 8. Upload to media-storage with single idempotency key & 1 transient retry
-        upload_idempotency_key = (
-            f"tts-upload:{generate_id('trc_').removeprefix('trc_')}"
-        )
-        try:
-            upload_res = await self._upload_with_retry(
-                audio_bytes=final_audio_bytes,
-                idempotency_key=upload_idempotency_key,
-                provider_id=provider.provider_id,
-                persona_id=persona.persona_id,
-                priority=priority,
-                language=language,
-                cost_usd_micros=total_cost_usd_micros,
-                attempts_count=attempts_count,
-                start_mono=start_mono,
-                cmd=cmd,
-            )
-        finally:
-            # Drop reference to raw audio bytes immediately after upload attempt.
-            final_audio_bytes = b""
-
-        chars_billed = len(final_spoken_script)
-        latency_ms = max(0, int((self._clock.monotonic() - start_mono) * 1000))
-
-        # 9. Persist daily counter + privacy-safe usage log
+        # 3b. Upfront TTS char budget reservation (pinned ist_date, FOR UPDATE)
+        reserved_chars = len(raw_text)
+        daily_cap = int(config.get("tts_daily_char_cap", 120000))
+        paid_reserve_pct = int(config.get("tts_paid_reserve_pct", 30))
         async with self._uow_factory() as uow:
-            await uow.budget_counters.record_tts_usage(
+            reserved_ok = await uow.budget_counters.reserve_tts_chars(
                 ist_date,
-                chars_billed=chars_billed,
+                reserved_chars=reserved_chars,
                 priority=priority,
-                cost_usd_micros=total_cost_usd_micros,
+                daily_cap=daily_cap,
+                paid_reserve_pct=paid_reserve_pct,
             )
-            await uow.usage_logs.insert(
-                VoiceUsageLog(
-                    log_id=generate_id("vlg_"),
-                    operation="tts",
-                    status=VoiceStatus.SUCCESS,
-                    provider_id=provider.provider_id,
+            await uow.commit()
+        if not reserved_ok:
+            await self._emit_alert(
+                category="voice_budget_exceeded",
+                severity="warning",
+                message="Daily TTS budget exceeded",
+                trace_id=cmd.trace_id,
+                context={
+                    "operation": "tts",
+                    "priority": priority,
+                    "reserved_chars": reserved_chars,
+                    "ist_date": ist_date.isoformat(),
+                    "tts_daily_char_cap": daily_cap,
+                    "tts_paid_reserve_pct": paid_reserve_pct,
+                },
+            )
+            await self._record_usage_only(
+                status=VoiceStatus.BUDGET_EXCEEDED,
+                provider_id=None,
+                priority=priority,
+                language=language,
+                persona_id=persona.persona_id,
+                chars_billed=0,
+                duration_sec=None,
+                cost_usd_micros=0,
+                attempts_count=0,
+                start_mono=start_mono,
+                cmd=cmd,
+            )
+            raise VoiceBudgetExceededError("Daily TTS budget exceeded")
+
+        total_cost_usd_micros = 0
+        committed_budget = False
+        try:
+            # 4. Script prep step 5a: deterministic non-spoken cleanup
+            cleaned = script_prep.clean_script(raw_text)
+
+            # 5. Step 5b: Hinglish -> Devanagari LLM rewrite (BEFORE verbalization)
+            if script_prep.needs_script_rewrite(cleaned, language):
+                rewritten = await self._rewrite_with_meaning_guard(
+                    cleaned=cleaned,
+                    protected_terms=cmd.protected_terms,
+                    deadline=deadline,
+                    persona=persona,
+                    priority=priority,
+                    language=language,
+                    start_mono=start_mono,
+                    cmd=cmd,
+                )
+            else:
+                rewritten = cleaned
+
+            # 6. Script prep 5c & 5d: verbalization, pronunciation & pause segments
+            verbalized = script_prep.verbalize_script(rewritten, language=language)
+            final_spoken_script = script_prep.apply_pronunciation(
+                verbalized, persona.pronunciation_dict_json
+            )
+            segments = script_prep.segment_with_pauses(final_spoken_script, persona)
+            if not segments:
+                segments = [(final_spoken_script, 0.0)]
+
+            # 7. Synthesize segments with 180s failover & circuit breaker
+            audio_segments: list[tuple[bytes, float]] = []
+            winning_provider_id = ""
+            attempts_count = 0
+            try:
+                for seg_text, trailing_pause in segments:
+                    (
+                        seg_audio,
+                        seg_provider_id,
+                        seg_attempts,
+                        seg_cost,
+                    ) = await self._synthesize_segment_with_failover(
+                        seg_text=seg_text,
+                        language=language,
+                        persona=persona,
+                        config=config,
+                        deadline=deadline,
+                        trace_id=cmd.trace_id,
+                    )
+                    audio_segments.append((seg_audio, trailing_pause))
+                    winning_provider_id = seg_provider_id
+                    attempts_count += seg_attempts
+                    total_cost_usd_micros += seg_cost
+
+                concat_result = await asyncio.to_thread(
+                    self._audio_processor.concat_with_pauses, audio_segments
+                )
+            except VoiceProviderFailedError as exc:
+                if isinstance(exc, _TtsFailoverExhaustedError):
+                    attempts_count += exc.attempts
+                    total_cost_usd_micros += exc.cost_usd_micros
+                await self._record_usage_only(
+                    status=VoiceStatus.PROVIDER_FAILED,
+                    provider_id=winning_provider_id or None,
                     priority=priority,
                     language=language,
                     persona_id=persona.persona_id,
-                    chars_billed=chars_billed,
-                    audio_duration_sec=Decimal(f"{final_duration_sec:.2f}"),
-                    estimated_cost_usd_micros=total_cost_usd_micros,
-                    latency_ms=latency_ms,
+                    chars_billed=0,
+                    duration_sec=None,
+                    cost_usd_micros=total_cost_usd_micros,
                     attempts_count=attempts_count,
-                    from_cache=False,
-                    trace_id=cmd.trace_id,
-                    turn_id=cmd.turn_id,
-                    part_index=cmd.part_index,
-                    created_at=self._clock.now_utc(),
+                    start_mono=start_mono,
+                    cmd=cmd,
                 )
+                raise
+            finally:
+                audio_segments.clear()
+
+            final_audio_bytes = concat_result.audio_bytes
+            final_duration_sec = concat_result.audio_duration_sec
+            del concat_result
+
+            # 8. Upload to media-storage with single idempotency key & 1 transient retry
+            upload_idempotency_key = (
+                f"tts-upload:{generate_id('trc_').removeprefix('trc_')}"
             )
-            await uow.commit()
+            try:
+                upload_res = await self._upload_with_retry(
+                    audio_bytes=final_audio_bytes,
+                    idempotency_key=upload_idempotency_key,
+                    provider_id=winning_provider_id,
+                    persona_id=persona.persona_id,
+                    priority=priority,
+                    language=language,
+                    cost_usd_micros=total_cost_usd_micros,
+                    attempts_count=attempts_count,
+                    start_mono=start_mono,
+                    cmd=cmd,
+                )
+            finally:
+                # Drop reference to raw audio bytes immediately after upload attempt.
+                final_audio_bytes = b""
+
+            chars_billed = len(final_spoken_script)
+            latency_ms = max(0, int((self._clock.monotonic() - start_mono) * 1000))
+
+            # 9. Reconcile daily counter (delta = final - reserved) + privacy-safe log
+            async with self._uow_factory() as uow:
+                await uow.budget_counters.reconcile_tts_commit(
+                    ist_date,
+                    reserved_chars=reserved_chars,
+                    final_chars=chars_billed,
+                    priority=priority,
+                    cost_usd_micros=total_cost_usd_micros,
+                )
+                await uow.usage_logs.insert(
+                    VoiceUsageLog(
+                        log_id=generate_id("vlg_"),
+                        operation="tts",
+                        status=VoiceStatus.SUCCESS,
+                        provider_id=winning_provider_id,
+                        priority=priority,
+                        language=language,
+                        persona_id=persona.persona_id,
+                        chars_billed=chars_billed,
+                        audio_duration_sec=Decimal(f"{final_duration_sec:.2f}"),
+                        estimated_cost_usd_micros=total_cost_usd_micros,
+                        latency_ms=latency_ms,
+                        attempts_count=attempts_count,
+                        from_cache=False,
+                        trace_id=cmd.trace_id,
+                        turn_id=cmd.turn_id,
+                        part_index=cmd.part_index,
+                        created_at=self._clock.now_utc(),
+                    )
+                )
+                await uow.commit()
+            committed_budget = True
+        finally:
+            if not committed_budget:
+                async with self._uow_factory() as uow:
+                    await uow.budget_counters.refund_tts_chars(
+                        ist_date,
+                        reserved_chars=reserved_chars,
+                        priority=priority,
+                        cost_usd_micros=total_cost_usd_micros,
+                    )
+                    await uow.commit()
 
         _LOG.info(
             "tts_completed",
             operation="tts",
             status=VoiceStatus.SUCCESS.value,
-            provider_id=provider.provider_id,
+            provider_id=winning_provider_id,
             persona_id=persona.persona_id,
             priority=priority,
             language=language,
@@ -330,21 +400,129 @@ class GenerateVoiceUseCase:
                 return await uow.personas.get_default()
             return await uow.personas.get_by_id(persona_profile_id.strip())
 
-    def _select_tts_provider(self, config: dict[str, Any]) -> TtsProvider:
-        bypassed = {str(p) for p in config.get("bypassed_providers", [])}
-        order = [str(p) for p in config.get("tts_provider_order", ["navana_tts"])]
-        for pid in order:
-            if pid in bypassed:
-                continue
-            try:
-                return self._provider_registry.get_tts(pid)
-            except UnknownProviderError:
-                continue
-        for pid in self._provider_registry.list_tts_ids():
-            if pid not in bypassed:
-                return self._provider_registry.get_tts(pid)
-        raise VoiceProviderFailedError(
-            "No healthy TTS provider registered", code="NO_TTS_PROVIDER"
+    async def _synthesize_segment_with_failover(
+        self,
+        *,
+        seg_text: str,
+        language: str,
+        persona: PersonaProfile,
+        config: dict[str, Any],
+        deadline: float,
+        trace_id: str,
+    ) -> tuple[bytes, str, int, int]:
+        configured_order = [
+            str(pid)
+            for pid in config.get("tts_provider_order", ["navana_tts", "bolna_tts"])
+        ]
+        bypassed_cfg = {str(pid) for pid in config.get("bypassed_providers", [])}
+        failure_threshold = int(config.get("provider_failure_threshold", 3))
+        cooldown_sec = int(config.get("provider_cooldown_sec", 60))
+        pricing = config.get("provider_pricing_usd_micros", {})
+        speaking_pace = float(persona.speaking_pace)
+
+        async with self._uow_factory() as uow:
+            existing_health = await uow.provider_health.get_all("tts")
+        health_map: dict[str, VoiceProviderHealth] = {
+            h.provider_id: h for h in existing_health
+        }
+
+        non_bypassed_order = resolve_non_bypassed_order(
+            registered_ids=self._provider_registry.list_tts_ids(),
+            configured_order=configured_order,
+            bypassed_cfg=bypassed_cfg,
+            health_map=health_map,
+        )
+        if not non_bypassed_order:
+            raise VoiceProviderFailedError(
+                "No non-bypassed TTS provider registered", code="NO_TTS_PROVIDER"
+            )
+
+        attempts = 0
+        total_cost = 0
+        while True:
+            remaining = deadline - self._clock.monotonic()
+            if remaining <= 0 and attempts > 0:
+                break
+            candidates = select_eligible_candidates(
+                non_bypassed_order,
+                health_map,
+                now=self._clock.now_utc(),
+            )
+            for pid in candidates:
+                remaining_now = deadline - self._clock.monotonic()
+                if remaining_now <= 0 and attempts > 0:
+                    break
+                provider: TtsProvider = self._provider_registry.get_tts(pid)
+                voice_id = persona.provider_voice_map_json.get(pid)
+                attempts += 1
+                timeout_sec = max(
+                    1.0, min(30.0, remaining_now if remaining_now > 0 else 1.0)
+                )
+                try:
+                    out = await provider.synthesize(
+                        seg_text,
+                        language=language,
+                        voice_id=voice_id,
+                        speaking_pace=speaking_pace,
+                        timeout_sec=timeout_sec,
+                    )
+                    await persist_provider_success(
+                        self._uow_factory,
+                        health_map,
+                        provider_id=pid,
+                        operation="tts",
+                    )
+                    seg_cost = out.estimated_cost_usd_micros
+                    if seg_cost <= 0:
+                        seg_cost, is_priced = calculate_provider_cost_usd_micros(
+                            pricing,
+                            provider_id=pid,
+                            operation="tts",
+                            chars=len(seg_text),
+                        )
+                        if not is_priced:
+                            _LOG.warning(
+                                "unpriced_provider",
+                                operation="tts",
+                                provider_id=pid,
+                                message=(
+                                    "Provider missing from provider_pricing_usd_micros"
+                                ),
+                            )
+                    total_cost += max(0, seg_cost)
+                    return out.audio_bytes, pid, attempts, total_cost
+                except (TtsProviderError, OSError, TimeoutError) as exc:
+                    attempt_cost = int(
+                        getattr(exc, "estimated_cost_usd_micros", 0) or 0
+                    )
+                    total_cost += max(0, attempt_cost)
+                    err_code = getattr(exc, "code", type(exc).__name__)
+                    await persist_provider_failure(
+                        self._uow_factory,
+                        health_map,
+                        provider_id=pid,
+                        operation="tts",
+                        threshold=failure_threshold,
+                        cooldown_sec=cooldown_sec,
+                        now=self._clock.now_utc(),
+                        error_code=str(err_code),
+                    )
+
+            remaining_after = deadline - self._clock.monotonic()
+            if remaining_after <= 0:
+                break
+            await asyncio.sleep(compute_backoff_sleep(attempts, remaining_after))
+
+        await self._emit_alert(
+            category="voice_provider_retry_exhausted",
+            severity="error",
+            message="All TTS providers failed within retry window",
+            trace_id=trace_id,
+            context={"operation": "tts", "attempts_count": attempts},
+        )
+        raise _TtsFailoverExhaustedError(
+            attempts=attempts,
+            cost_usd_micros=total_cost,
         )
 
     async def _rewrite_with_meaning_guard(
@@ -676,18 +854,14 @@ class GenerateVoiceUseCase:
         trace_id: str,
         context: dict[str, Any],
     ) -> None:
-        from contextlib import suppress
-
-        with suppress(Exception):
-            await self._alert_sink.emit(
-                AlertPayload(
-                    category=category,
-                    severity=severity,
-                    service="voice-speech",
-                    message=message,
-                    context={**context, "trace_id": trace_id},
-                )
-            )
+        await emit_alert_safely(
+            self._alert_sink,
+            category=category,
+            severity=severity,
+            message=message,
+            trace_id=trace_id,
+            context=context,
+        )
 
     async def _record_usage_only(
         self,

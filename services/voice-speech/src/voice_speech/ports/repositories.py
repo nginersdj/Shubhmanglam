@@ -53,6 +53,35 @@ class SttCacheRepo(Protocol):
 class BudgetCounterRepo(Protocol):
     async def get_for_date(self, ist_date: date) -> DailyVoiceCounter | None: ...
 
+    async def reserve_tts_chars(
+        self,
+        ist_date: date,
+        *,
+        reserved_chars: int,
+        priority: str,
+        daily_cap: int,
+        paid_reserve_pct: int,
+    ) -> bool: ...
+
+    async def refund_tts_chars(
+        self,
+        ist_date: date,
+        *,
+        reserved_chars: int,
+        priority: str,
+        cost_usd_micros: int = 0,
+    ) -> DailyVoiceCounter: ...
+
+    async def reconcile_tts_commit(
+        self,
+        ist_date: date,
+        *,
+        reserved_chars: int,
+        final_chars: int,
+        priority: str,
+        cost_usd_micros: int,
+    ) -> DailyVoiceCounter: ...
+
     async def record_stt_usage(
         self,
         ist_date: date,
@@ -61,12 +90,10 @@ class BudgetCounterRepo(Protocol):
         cost_usd_micros: int,
     ) -> DailyVoiceCounter: ...
 
-    async def record_tts_usage(
+    async def record_failed_cost(
         self,
         ist_date: date,
         *,
-        chars_billed: int,
-        priority: str,
         cost_usd_micros: int,
     ) -> DailyVoiceCounter: ...
 
@@ -74,9 +101,19 @@ class BudgetCounterRepo(Protocol):
 class UsageLogRepo(Protocol):
     async def insert(self, entry: VoiceUsageLog) -> None: ...
 
+    async def get_stt_cache_hit_rate(
+        self,
+        *,
+        start_utc: datetime,
+        end_utc: datetime,
+    ) -> float: ...
+
 
 class ProviderHealthRepo(Protocol):
-    async def get_all(self, operation: str) -> list[VoiceProviderHealth]: ...
+    async def get_all(
+        self, operation: str | None = None
+    ) -> list[VoiceProviderHealth]: ...
+    async def get(self, provider_id: str) -> VoiceProviderHealth | None: ...
     async def upsert(self, health: VoiceProviderHealth) -> None: ...
 
 

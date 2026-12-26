@@ -8,15 +8,32 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, NoReturn
 
-from shared.alerts import AlertPayload, AlertSink
+from shared.alerts import AlertSink
 from shared.config_store import RuntimeConfigStore
 from shared.ids import generate_id
 from shared.logging import bind_log_context, get_logger
 
+from voice_speech.application._failover import (
+    compute_backoff_sleep,
+    emit_alert_safely,
+    persist_provider_failure,
+    persist_provider_success,
+    resolve_non_bypassed_order,
+    select_eligible_candidates,
+)
 from voice_speech.application.dto import TranscribeVoiceCommand, TranscribeVoiceResult
-from voice_speech.domain.entities import SttCacheEntry, VoiceUsageLog
+from voice_speech.domain.budget_rules import (
+    calculate_provider_cost_usd_micros,
+    can_run_stt,
+)
+from voice_speech.domain.entities import (
+    SttCacheEntry,
+    VoiceProviderHealth,
+    VoiceUsageLog,
+)
 from voice_speech.domain.errors import (
     InvalidVoiceInputError,
+    VoiceBudgetExceededError,
     VoiceProviderFailedError,
     VoiceServiceDisabledError,
 )
@@ -43,7 +60,6 @@ from voice_speech.ports.repositories import VoiceUnitOfWork
 _LOG = get_logger("voice_speech.application.transcribe_voice")
 
 _DEFAULT_LEASE_POLL_INTERVAL_SEC = 0.5
-_PROVIDER_BACKOFF_CAP_SEC = 8.0
 
 
 class TranscribeVoiceUseCase:
@@ -237,6 +253,40 @@ class TranscribeVoiceUseCase:
         max_duration_sec = float(config.get("stt_max_duration_sec", 180))
         max_transcript_chars = int(config.get("stt_max_transcript_chars", 3000))
         retry_window_sec = float(config.get("stt_retry_window_sec", 180))
+        daily_cap_minutes = int(config.get("stt_daily_cap_minutes", 1000))
+
+        # 4b. Pre-check daily STT budget (cache hits already bypassed this)
+        async with self._uow_factory() as uow:
+            counter = await uow.budget_counters.get_for_date(ist_date)
+        used_seconds = float(counter.stt_seconds_used) if counter is not None else 0.0
+        if not can_run_stt(
+            seconds_used=used_seconds, daily_cap_minutes=daily_cap_minutes
+        ):
+            await emit_alert_safely(
+                self._alert_sink,
+                severity="warning",
+                category="voice_budget_exceeded",
+                message="Daily STT budget exceeded",
+                trace_id=cmd.trace_id,
+                context={
+                    "operation": "stt",
+                    "ist_date": ist_date.isoformat(),
+                    "stt_seconds_used": used_seconds,
+                    "stt_daily_cap_minutes": daily_cap_minutes,
+                },
+            )
+            await self._record_usage_only(
+                status=VoiceStatus.BUDGET_EXCEEDED,
+                provider_id=None,
+                language=cmd.language_hint,
+                duration_sec=None,
+                cost_usd_micros=0,
+                attempts_count=0,
+                from_cache=False,
+                start_mono=start_mono,
+                cmd=cmd,
+            )
+            raise VoiceBudgetExceededError("Daily STT budget exceeded")
 
         # 5. Fetch audio via media-storage
         temp_link = await self._fetch_temp_link(media_id, trace_id=cmd.trace_id)
@@ -306,13 +356,16 @@ class TranscribeVoiceUseCase:
                 output,
                 winning_provider_id,
                 attempts_count,
+                failed_cost_micros,
             ) = await self._call_stt_providers(
                 audio_bytes=audio_bytes,
                 mime_type=temp_link.file_type,
                 language_hint=cmd.language_hint,
                 config=config,
                 deadline=start_mono + retry_window_sec,
-                trace_id=cmd.trace_id,
+                ist_date=ist_date,
+                start_mono=start_mono,
+                cmd=cmd,
             )
         finally:
             audio_bytes = b""
@@ -324,12 +377,13 @@ class TranscribeVoiceUseCase:
             else probed_duration
         )
         duration_decimal = Decimal(str(round(duration_sec, 2)))
-        cost_micros = self._estimate_cost_micros(
+        winning_cost_micros = self._estimate_cost_micros(
             output=output,
             provider_id=winning_provider_id,
             duration_sec=duration_sec,
             config=config,
         )
+        cost_micros = failed_cost_micros + winning_cost_micros
 
         normalized = normalize_transcript(output.transcript)
         if is_needs_clarification(normalized):
@@ -438,14 +492,14 @@ class TranscribeVoiceUseCase:
             raise VoiceProviderFailedError("Media storage unavailable") from exc
 
     async def _emit_media_alert(self, *, message: str, context: dict[str, Any]) -> None:
-        await self._alert_sink.emit(
-            AlertPayload(
-                service="voice-speech",
-                severity="error",
-                category="media_storage_unavailable",
-                message=message,
-                context=context,
-            )
+        trace_id = str(context.get("trace_id", ""))
+        await emit_alert_safely(
+            self._alert_sink,
+            severity="error",
+            category="media_storage_unavailable",
+            message=message,
+            trace_id=trace_id,
+            context=context,
         )
 
     async def _handle_media_error(
@@ -479,63 +533,118 @@ class TranscribeVoiceUseCase:
         language_hint: str | None,
         config: dict[str, Any],
         deadline: float,
-        trace_id: str,
-    ) -> tuple[ProviderSttOutput, str, int]:
-        registered_ids = self._provider_registry.list_stt_ids()
-        registered_set = set(registered_ids)
+        ist_date: date,
+        start_mono: float,
+        cmd: TranscribeVoiceCommand,
+    ) -> tuple[ProviderSttOutput, str, int, int]:
         configured_order = [
             str(pid)
             for pid in config.get("stt_provider_order", ["navana_stt", "bolna_stt"])
-            if str(pid) in registered_set
         ]
-        if not configured_order:
-            configured_order = registered_ids
-        providers: list[SttProvider] = [
-            self._provider_registry.get_stt(pid) for pid in configured_order
-        ]
-        if not providers:
-            raise VoiceProviderFailedError("No STT providers configured")
+        bypassed_cfg = {str(pid) for pid in config.get("bypassed_providers", [])}
+        failure_threshold = int(config.get("provider_failure_threshold", 3))
+        cooldown_sec = int(config.get("provider_cooldown_sec", 60))
+
+        async with self._uow_factory() as uow:
+            existing_health = await uow.provider_health.get_all("stt")
+        health_map: dict[str, VoiceProviderHealth] = {
+            h.provider_id: h for h in existing_health
+        }
+
+        non_bypassed_order = resolve_non_bypassed_order(
+            registered_ids=self._provider_registry.list_stt_ids(),
+            configured_order=configured_order,
+            bypassed_cfg=bypassed_cfg,
+            health_map=health_map,
+        )
+        if not non_bypassed_order:
+            raise VoiceProviderFailedError("No non-bypassed STT providers configured")
 
         attempts = 0
-        idx = 0
+        failed_cost_micros = 0
         while True:
             remaining = deadline - self._clock.monotonic()
             if remaining <= 0 and attempts > 0:
                 break
-            provider = providers[idx % len(providers)]
-            idx += 1
-            attempts += 1
-            timeout_sec = max(1.0, min(30.0, remaining if remaining > 0 else 1.0))
-            try:
-                output = await provider.transcribe(
-                    audio_bytes,
-                    mime_type,
-                    language_hint,
-                    True,
-                    timeout_sec,
-                )
-                return output, provider.provider_id, attempts
-            except SttProviderError:
-                remaining_after = deadline - self._clock.monotonic()
-                if remaining_after <= 0:
-                    break
-                backoff_sec = min(
-                    _PROVIDER_BACKOFF_CAP_SEC,
-                    float(1 << min(attempts - 1, 3)),
-                )
-                if backoff_sec >= remaining_after:
-                    break
-                await asyncio.sleep(backoff_sec)
-
-        await self._alert_sink.emit(
-            AlertPayload(
-                service="voice-speech",
-                severity="error",
-                category="voice_provider_retry_exhausted",
-                message="All STT providers failed within retry window",
-                context={"trace_id": trace_id, "attempts_count": attempts},
+            candidates = select_eligible_candidates(
+                non_bypassed_order,
+                health_map,
+                now=self._clock.now_utc(),
             )
+            for pid in candidates:
+                remaining_now = deadline - self._clock.monotonic()
+                if remaining_now <= 0 and attempts > 0:
+                    break
+                provider: SttProvider = self._provider_registry.get_stt(pid)
+                attempts += 1
+                timeout_sec = max(
+                    1.0, min(30.0, remaining_now if remaining_now > 0 else 1.0)
+                )
+                try:
+                    output = await provider.transcribe(
+                        audio_bytes,
+                        mime_type,
+                        language_hint,
+                        True,
+                        timeout_sec,
+                    )
+                    await persist_provider_success(
+                        self._uow_factory,
+                        health_map,
+                        provider_id=pid,
+                        operation="stt",
+                    )
+                    return output, provider.provider_id, attempts, failed_cost_micros
+                except (SttProviderError, OSError, TimeoutError) as exc:
+                    attempt_cost = int(
+                        getattr(exc, "estimated_cost_usd_micros", 0) or 0
+                    )
+                    failed_cost_micros += max(0, attempt_cost)
+                    err_code = getattr(exc, "code", type(exc).__name__)
+                    await persist_provider_failure(
+                        self._uow_factory,
+                        health_map,
+                        provider_id=pid,
+                        operation="stt",
+                        threshold=failure_threshold,
+                        cooldown_sec=cooldown_sec,
+                        now=self._clock.now_utc(),
+                        error_code=str(err_code),
+                    )
+
+            remaining_after = deadline - self._clock.monotonic()
+            if remaining_after <= 0:
+                break
+            await asyncio.sleep(compute_backoff_sleep(attempts, remaining_after))
+
+        await emit_alert_safely(
+            self._alert_sink,
+            severity="error",
+            category="voice_provider_retry_exhausted",
+            message="All STT providers failed within retry window",
+            trace_id=cmd.trace_id,
+            context={"operation": "stt", "attempts_count": attempts},
         )
+        usage = self._build_usage_log(
+            status=VoiceStatus.PROVIDER_FAILED,
+            provider_id=None,
+            language=cmd.language_hint,
+            duration_sec=None,
+            cost_usd_micros=failed_cost_micros,
+            latency_ms=self._elapsed_ms(start_mono),
+            attempts_count=attempts,
+            from_cache=False,
+            cmd=cmd,
+            created_at=self._clock.now_utc(),
+        )
+        async with self._uow_factory() as uow:
+            await uow.usage_logs.insert(usage)
+            if failed_cost_micros > 0:
+                await uow.budget_counters.record_failed_cost(
+                    ist_date,
+                    cost_usd_micros=failed_cost_micros,
+                )
+            await uow.commit()
         raise VoiceProviderFailedError("All STT providers failed within retry window")
 
     def _estimate_cost_micros(
@@ -549,11 +658,20 @@ class TranscribeVoiceUseCase:
         if output.estimated_cost_usd_micros > 0:
             return output.estimated_cost_usd_micros
         pricing = config.get("provider_pricing_usd_micros", {})
-        if isinstance(pricing, dict):
-            per_min = pricing.get(f"{provider_id}_per_min", 0)
-            if isinstance(per_min, int) and per_min > 0:
-                return round((duration_sec / 60.0) * per_min)
-        return 0
+        cost, is_priced = calculate_provider_cost_usd_micros(
+            pricing,
+            provider_id=provider_id,
+            operation="stt",
+            duration_sec=duration_sec,
+        )
+        if not is_priced:
+            _LOG.warning(
+                "unpriced_provider",
+                operation="stt",
+                provider_id=provider_id,
+                message="Provider missing from provider_pricing_usd_micros",
+            )
+        return cost
 
     def _elapsed_ms(self, start_mono: float) -> int:
         return max(0, int((self._clock.monotonic() - start_mono) * 1000))

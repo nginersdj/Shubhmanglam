@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from voice_speech.adapters.db.models import (
     VoiceProviderHealthModel,
     VoiceUsageLogModel,
 )
+from voice_speech.domain.budget_rules import can_reserve_tts
 from voice_speech.domain.entities import (
     DailyVoiceCounter,
     PersonaProfile,
@@ -108,6 +109,15 @@ class SqlAlchemyPersonaRepo:
 
     async def upsert(self, profile: PersonaProfile) -> PersonaProfile:
         now = datetime.now(UTC)
+        if profile.is_default:
+            await self._session.execute(
+                update(PersonaProfileModel)
+                .where(
+                    PersonaProfileModel.is_default.is_(True),
+                    PersonaProfileModel.persona_id != profile.persona_id,
+                )
+                .values(is_default=False, updated_at=now)
+            )
         insert_stmt = pg_insert(PersonaProfileModel).values(
             persona_id=profile.persona_id,
             display_name=profile.display_name,
@@ -240,6 +250,94 @@ class SqlAlchemyBudgetCounterRepo:
         row = await self._session.get(DailyVoiceCounterModel, ist_date)
         return _to_counter(row) if row is not None else None
 
+    async def _lock_or_create_row(self, ist_date: date) -> DailyVoiceCounterModel:
+        ensure_stmt = (
+            pg_insert(DailyVoiceCounterModel)
+            .values(ist_date=ist_date, updated_at=datetime.now(UTC))
+            .on_conflict_do_nothing(index_elements=["ist_date"])
+        )
+        await self._session.execute(ensure_stmt)
+        lock_stmt = (
+            select(DailyVoiceCounterModel)
+            .where(DailyVoiceCounterModel.ist_date == ist_date)
+            .with_for_update()
+        )
+        return (await self._session.execute(lock_stmt)).scalar_one()
+
+    async def reserve_tts_chars(
+        self,
+        ist_date: date,
+        *,
+        reserved_chars: int,
+        priority: str,
+        daily_cap: int,
+        paid_reserve_pct: int,
+    ) -> bool:
+        row = await self._lock_or_create_row(ist_date)
+        if not can_reserve_tts(
+            priority=priority,
+            used_total=int(row.tts_chars_used_total),
+            reserved_chars=reserved_chars,
+            daily_cap=daily_cap,
+            paid_reserve_pct=paid_reserve_pct,
+        ):
+            return False
+        chars = max(0, reserved_chars)
+        row.tts_chars_used_total = int(row.tts_chars_used_total) + chars
+        if priority == "paid":
+            row.tts_chars_used_paid = int(row.tts_chars_used_paid) + chars
+        else:
+            row.tts_chars_used_free = int(row.tts_chars_used_free) + chars
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return True
+
+    async def refund_tts_chars(
+        self,
+        ist_date: date,
+        *,
+        reserved_chars: int,
+        priority: str,
+        cost_usd_micros: int = 0,
+    ) -> DailyVoiceCounter:
+        row = await self._lock_or_create_row(ist_date)
+        chars = max(0, reserved_chars)
+        row.tts_chars_used_total = max(0, int(row.tts_chars_used_total) - chars)
+        if priority == "paid":
+            row.tts_chars_used_paid = max(0, int(row.tts_chars_used_paid) - chars)
+        else:
+            row.tts_chars_used_free = max(0, int(row.tts_chars_used_free) - chars)
+        row.estimated_cost_usd_micros = int(row.estimated_cost_usd_micros) + max(
+            0, cost_usd_micros
+        )
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return _to_counter(row)
+
+    async def reconcile_tts_commit(
+        self,
+        ist_date: date,
+        *,
+        reserved_chars: int,
+        final_chars: int,
+        priority: str,
+        cost_usd_micros: int,
+    ) -> DailyVoiceCounter:
+        row = await self._lock_or_create_row(ist_date)
+        delta = max(0, final_chars) - max(0, reserved_chars)
+        row.tts_chars_used_total = max(0, int(row.tts_chars_used_total) + delta)
+        if priority == "paid":
+            row.tts_chars_used_paid = max(0, int(row.tts_chars_used_paid) + delta)
+        else:
+            row.tts_chars_used_free = max(0, int(row.tts_chars_used_free) + delta)
+        row.tts_requests_count = int(row.tts_requests_count) + 1
+        row.estimated_cost_usd_micros = int(row.estimated_cost_usd_micros) + max(
+            0, cost_usd_micros
+        )
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return _to_counter(row)
+
     async def record_stt_usage(
         self,
         ist_date: date,
@@ -271,41 +369,24 @@ class SqlAlchemyBudgetCounterRepo:
         row = (await self._session.execute(stmt)).scalar_one()
         return _to_counter(row)
 
-    async def record_tts_usage(
+    async def record_failed_cost(
         self,
         ist_date: date,
         *,
-        chars_billed: int,
-        priority: str,
         cost_usd_micros: int,
     ) -> DailyVoiceCounter:
         now = datetime.now(UTC)
-        paid_inc = chars_billed if priority == "paid" else 0
-        free_inc = chars_billed if priority != "paid" else 0
+        cost = max(0, cost_usd_micros)
         insert_stmt = pg_insert(DailyVoiceCounterModel).values(
             ist_date=ist_date,
-            tts_chars_used_total=chars_billed,
-            tts_chars_used_paid=paid_inc,
-            tts_chars_used_free=free_inc,
-            tts_requests_count=1,
-            estimated_cost_usd_micros=cost_usd_micros,
+            estimated_cost_usd_micros=cost,
             updated_at=now,
         )
         stmt = insert_stmt.on_conflict_do_update(
             index_elements=["ist_date"],
             set_={
-                "tts_chars_used_total": (
-                    DailyVoiceCounterModel.tts_chars_used_total + chars_billed
-                ),
-                "tts_chars_used_paid": (
-                    DailyVoiceCounterModel.tts_chars_used_paid + paid_inc
-                ),
-                "tts_chars_used_free": (
-                    DailyVoiceCounterModel.tts_chars_used_free + free_inc
-                ),
-                "tts_requests_count": (DailyVoiceCounterModel.tts_requests_count + 1),
                 "estimated_cost_usd_micros": (
-                    DailyVoiceCounterModel.estimated_cost_usd_micros + cost_usd_micros
+                    DailyVoiceCounterModel.estimated_cost_usd_micros + cost
                 ),
                 "updated_at": now,
             },
@@ -342,6 +423,28 @@ class SqlAlchemyUsageLogRepo:
         )
         self._session.add(model)
 
+    async def get_stt_cache_hit_rate(
+        self,
+        *,
+        start_utc: datetime,
+        end_utc: datetime,
+    ) -> float:
+        stmt = select(
+            func.count().label("total"),
+            func.sum(case((VoiceUsageLogModel.from_cache.is_(True), 1), else_=0)).label(
+                "hits"
+            ),
+        ).where(
+            VoiceUsageLogModel.operation == "stt",
+            VoiceUsageLogModel.created_at >= start_utc,
+            VoiceUsageLogModel.created_at < end_utc,
+        )
+        row = (await self._session.execute(stmt)).one()
+        total = int(row.total or 0)
+        if total == 0:
+            return 0.0
+        return float(row.hits or 0) / float(total)
+
 
 class SqlAlchemyProviderHealthRepo:
     """Postgres repository for voice_provider_health."""
@@ -349,14 +452,17 @@ class SqlAlchemyProviderHealthRepo:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def get_all(self, operation: str) -> list[VoiceProviderHealth]:
-        stmt = (
-            select(VoiceProviderHealthModel)
-            .where(VoiceProviderHealthModel.operation == operation)
-            .order_by(VoiceProviderHealthModel.provider_id)
-        )
+    async def get_all(self, operation: str | None = None) -> list[VoiceProviderHealth]:
+        stmt = select(VoiceProviderHealthModel)
+        if operation is not None:
+            stmt = stmt.where(VoiceProviderHealthModel.operation == operation)
+        stmt = stmt.order_by(VoiceProviderHealthModel.provider_id)
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_provider_health(r) for r in rows]
+
+    async def get(self, provider_id: str) -> VoiceProviderHealth | None:
+        row = await self._session.get(VoiceProviderHealthModel, provider_id)
+        return _to_provider_health(row) if row is not None else None
 
     async def upsert(self, health: VoiceProviderHealth) -> None:
         now = datetime.now(UTC)
