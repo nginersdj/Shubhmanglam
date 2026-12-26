@@ -6,10 +6,20 @@ from shared.logging import get_logger
 
 from orders_payments.application.dto import (
     DispatchOutboxBatchResult,
+    ExpireCreditLotsResult,
+    ExpireStaleClaimsAndOrdersResult,
     ProcessWebhookJobResult,
+    PruneHousekeepingResult,
     ReleaseOrphanHoldsResult,
 )
+from orders_payments.application.expiry_use_case import (
+    ExpireCreditLotsUseCase,
+    PruneHousekeepingUseCase,
+)
 from orders_payments.application.hold_use_case import ReleaseOrphanHoldsUseCase
+from orders_payments.application.manual_claim_use_case import (
+    ExpireStaleClaimsAndOrdersUseCase,
+)
 from orders_payments.application.outbox_use_case import DispatchOutboxBatchUseCase
 from orders_payments.application.webhook_use_case import ProcessWebhookJobUseCase
 
@@ -56,5 +66,53 @@ async def run_webhook_retry_once(
             completed_count=result.completed_count,
             retried_count=result.retried_count,
             needs_review_count=result.needs_review_count,
+        )
+    return result
+
+
+async def run_stale_claims_and_orders_expiry_once(
+    use_case: ExpireStaleClaimsAndOrdersUseCase,
+) -> ExpireStaleClaimsAndOrdersResult:
+    result = await use_case.execute()
+    if result.expired_claims_count > 0 or result.expired_orders_count > 0:
+        get_logger("orders_payments.worker").info(
+            "stale_claims_and_orders_expired",
+            service="orders-payments",
+            expired_claims_count=result.expired_claims_count,
+            expired_orders_count=result.expired_orders_count,
+        )
+    return result
+
+
+async def run_credit_lot_expiry_once(
+    use_case: ExpireCreditLotsUseCase,
+) -> ExpireCreditLotsResult:
+    result = await use_case.execute()
+    if result.expired_lots_count > 0:
+        get_logger("orders_payments.worker").info(
+            "credit_lots_expired",
+            service="orders-payments",
+            expired_lots_count=result.expired_lots_count,
+            expired_credits_total=result.expired_credits_total,
+            affected_users_count=result.affected_users_count,
+        )
+    return result
+
+
+async def run_housekeeping_prune_once(
+    use_case: PruneHousekeepingUseCase,
+) -> PruneHousekeepingResult:
+    result = await use_case.execute()
+    if (
+        result.idempotency_pruned > 0
+        or result.webhook_jobs_pruned > 0
+        or result.outbox_pruned > 0
+    ):
+        get_logger("orders_payments.worker").info(
+            "housekeeping_pruned",
+            service="orders-payments",
+            idempotency_pruned=result.idempotency_pruned,
+            webhook_jobs_pruned=result.webhook_jobs_pruned,
+            outbox_pruned=result.outbox_pruned,
         )
     return result

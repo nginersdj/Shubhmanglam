@@ -143,3 +143,63 @@ class InvalidWebhookSignatureError(DomainError):
             details=details,
             code="INVALID_WEBHOOK_SIGNATURE",
         )
+
+
+class ResourceNotFoundError(DomainError):
+    def __init__(
+        self,
+        message: str = "Resource not found",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=404,
+            domain_status=OrdersStatus.INVALID_INPUT,
+            message=message,
+            details=details,
+            code="NOT_FOUND",
+        )
+
+
+class RefundIneligibleError(DomainError):
+    def __init__(
+        self,
+        message: str = "Refund or reversal is not eligible",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=409,
+            domain_status=OrdersStatus.INVALID_INPUT,
+            message=message,
+            details=details,
+            code="REFUND_INELIGIBLE",
+        )
+
+
+class InvalidApprovalTokenError(DomainError):
+    def __init__(
+        self,
+        message: str = "Invalid or expired approval token",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=401,
+            domain_status=OrdersStatus.INVALID_INPUT,
+            message=message,
+            details=details,
+            code="INVALID_APPROVAL_TOKEN",
+        )
+
+
+class AnonymizationBlockedError(DomainError):
+    def __init__(
+        self,
+        message: str = "User has active holds or pending manual claims",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            http_status=409,
+            domain_status=OrdersStatus.INVALID_INPUT,
+            message=message,
+            details=details,
+            code="ANONYMIZATION_BLOCKED",
+        )

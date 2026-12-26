@@ -12,19 +12,16 @@ from typing import Any
 from shared.alerts import AlertPayload, AlertSink
 from shared.ids import generate_id
 
-from orders_payments.application._helpers import lock_or_create_wallet, utc_now
+from orders_payments.application._helpers import (
+    grant_purchase_credits_for_order,
+    utc_now,
+)
 from orders_payments.application.dto import (
     IngestRazorpayWebhookCommand,
     IngestRazorpayWebhookResult,
     ProcessWebhookJobResult,
 )
 from orders_payments.domain.entities import (
-    CallbackOutboxEntry,
-    CreditLedgerEntry,
-    CreditLot,
-    GrantSourceType,
-    LedgerEntryType,
-    OutboxStatus,
     PaymentOrder,
     PaymentOrderStatus,
     WebhookJob,
@@ -35,7 +32,6 @@ from orders_payments.domain.errors import (
     InvalidWebhookSignatureError,
 )
 from orders_payments.domain.ledger_rules import compute_outbox_backoff_seconds
-from orders_payments.domain.state_machine import assert_payment_order_transition
 from orders_payments.ports.providers import PaymentGatewayAdapter
 from orders_payments.ports.repositories import OrdersUnitOfWork
 
@@ -287,79 +283,20 @@ class ProcessWebhookJobUseCase:
         trace_id: str,
         now: datetime,
     ) -> None:
-        wallet = await lock_or_create_wallet(uow, order.user_id, now)
-        lot = CreditLot(
-            id=generate_id("grt_"),
-            user_id=order.user_id,
-            source_type=GrantSourceType.PURCHASE,
-            source_ref_id=order.id,
-            initial_credits=order.credits_to_grant,
-            remaining_credits=order.credits_to_grant,
-            expires_at=None,
-            created_at=now,
-        )
-        await uow.wallets.add_lot(lot)
-
-        wallet.available_credits += order.credits_to_grant
-        wallet.paid_orders_count += 1
-        wallet.updated_at = now
-        await uow.wallets.save(wallet)
-
-        await uow.wallets.append_ledger(
-            CreditLedgerEntry(
-                id=generate_id("ldg_"),
-                user_id=order.user_id,
-                entry_type=LedgerEntryType.PURCHASE_GRANT,
-                credits_delta=order.credits_to_grant,
-                held_delta=0,
-                balance_available_after=wallet.available_credits,
-                balance_held_after=wallet.held_credits,
-                payment_order_id=order.id,
-                actor="razorpay_webhook",
-                reason=f"Razorpay payment confirmed for {order.pack_id}",
-                metadata_json={
-                    "provider_event_id": job.provider_event_id,
-                    "provider_payment_id": provider_payment_id,
-                },
-                created_at=now,
-            )
-        )
-
-        assert_payment_order_transition(order.status, PaymentOrderStatus.PAID)
-        order.status = PaymentOrderStatus.PAID
-        order.paid_at = now
-        order.provider_payment_id = provider_payment_id
-        order.verification_source = "automatic_gateway"
-        order.verified_by = "razorpay_webhook"
-        order.updated_at = now
-        await uow.payment_orders.save(order)
-
-        await uow.outbox.add(
-            CallbackOutboxEntry(
-                id=generate_id("obx_"),
-                event_id=generate_id("evt_"),
-                event_type="payment.confirmed",
-                target_endpoint="/v1/callbacks/payment-confirmed",
-                trace_id=trace_id,
-                turn_id=None,
-                payload_json={
-                    "order_id": order.id,
-                    "user_id": order.user_id,
-                    "pack_id": order.pack_id,
-                    "credits_granted": order.credits_to_grant,
-                    "new_available_balance": wallet.available_credits,
-                    "verification_source": "automatic_gateway",
-                    "amount": {
-                        "amount_minor": order.final_amount_minor,
-                        "currency": order.currency,
-                    },
-                },
-                status=OutboxStatus.PENDING,
-                attempts=0,
-                run_at=now,
-                created_at=now,
-                updated_at=now,
-            )
+        await grant_purchase_credits_for_order(
+            uow,
+            order=order,
+            actor="razorpay_webhook",
+            reason=f"Razorpay payment confirmed for {order.pack_id}",
+            metadata_json={
+                "provider_event_id": job.provider_event_id,
+                "provider_payment_id": provider_payment_id,
+            },
+            verification_source="automatic_gateway",
+            verified_by="razorpay_webhook",
+            provider_payment_id=provider_payment_id,
+            trace_id=trace_id,
+            now=now,
         )
 
         job.status = WebhookJobStatus.COMPLETED

@@ -304,3 +304,18 @@ class WebhookJob:
     updated_at: datetime
     locked_until: datetime | None = None
     last_error: str | None = None
+
+
+@dataclass(slots=True)
+class ManualPaymentClaim:
+    id: str
+    order_id: str
+    user_id: str
+    utr_normalized: str
+    status: ManualClaimStatus
+    expires_at: datetime
+    created_at: datetime
+    updated_at: datetime
+    operator_id: str | None = None
+    operator_note: str | None = None
+    decided_at: datetime | None = None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from types import TracebackType
 from typing import Any, Protocol
@@ -15,12 +16,25 @@ from orders_payments.domain.entities import (
     DiscountRule,
     IdempotencyRecord,
     ItemKind,
+    ManualPaymentClaim,
     PaymentOrder,
     ServiceOrder,
     UnlockedProfile,
     UserWallet,
     WebhookJob,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class OperationalMetricsSnapshot:
+    total_revenue_minor: int
+    currency: str
+    pending_claims_count: int
+    active_holds_count: int
+    credits_granted: int
+    credits_spent: int
+    credits_released: int
+    credits_refunded: int
 
 
 class WalletRepository(Protocol):
@@ -37,6 +51,19 @@ class WalletRepository(Protocol):
         user_id: str,
         *,
         now: datetime,
+    ) -> list[CreditLot]: ...
+
+    async def get_purchase_lot_for_update(
+        self,
+        user_id: str,
+        order_id: str,
+    ) -> CreditLot | None: ...
+
+    async def list_expired_lots_for_update(
+        self,
+        *,
+        now: datetime,
+        limit: int = 200,
     ) -> list[CreditLot]: ...
 
     async def add_lot(self, lot: CreditLot) -> None: ...
@@ -62,6 +89,14 @@ class WalletRepository(Protocol):
     ) -> UnlockedProfile | None: ...
 
     async def add_unlocked_profile(self, unlock: UnlockedProfile) -> None: ...
+
+    async def anonymize_user_records(
+        self,
+        user_id: str,
+        anon_id: str,
+        *,
+        now: datetime,
+    ) -> dict[str, int]: ...
 
 
 class CatalogRepository(Protocol):
@@ -137,6 +172,19 @@ class PaymentOrderRepository(Protocol):
         now: datetime,
     ) -> PaymentOrder | None: ...
 
+    async def find_latest_awaiting_manual_upi_for_update(
+        self,
+        user_id: str,
+    ) -> PaymentOrder | None: ...
+
+    async def list_expired_awaiting_payment_for_update(
+        self,
+        *,
+        now: datetime,
+        manual_upi_cutoff: datetime,
+        limit: int = 100,
+    ) -> list[PaymentOrder]: ...
+
     async def find_by_provider_link_id_for_update(
         self,
         provider_link_id: str,
@@ -148,6 +196,38 @@ class PaymentOrderRepository(Protocol):
     ) -> PaymentOrder | None: ...
 
     async def save(self, order: PaymentOrder) -> None: ...
+
+
+class ManualClaimRepository(Protocol):
+    async def add(self, claim: ManualPaymentClaim) -> None: ...
+
+    async def get(self, claim_id: str) -> ManualPaymentClaim | None: ...
+
+    async def get_for_update(self, claim_id: str) -> ManualPaymentClaim | None: ...
+
+    async def find_active_by_utr(
+        self,
+        utr_normalized: str,
+    ) -> ManualPaymentClaim | None: ...
+
+    async def find_active_by_order(
+        self,
+        order_id: str,
+    ) -> ManualPaymentClaim | None: ...
+
+    async def find_pending_for_user(
+        self,
+        user_id: str,
+    ) -> ManualPaymentClaim | None: ...
+
+    async def list_expired_pending_for_update(
+        self,
+        *,
+        now: datetime,
+        limit: int = 100,
+    ) -> list[ManualPaymentClaim]: ...
+
+    async def save(self, claim: ManualPaymentClaim) -> None: ...
 
 
 class WebhookJobRepository(Protocol):
@@ -184,6 +264,26 @@ class ConfigRepository(Protocol):
 
     async def get_value(self, key: str, default: Any = None) -> Any: ...
 
+    async def upsert_many(
+        self,
+        updates: dict[str, Any],
+        *,
+        updated_by: str,
+        now: datetime,
+    ) -> None: ...
+
+    def invalidate_cache(self) -> None: ...
+
+
+class MetricsRepository(Protocol):
+    async def get_operational_metrics(self) -> OperationalMetricsSnapshot: ...
+
+
+class HousekeepingRepository(Protocol):
+    async def prune_expired_idempotency(self, *, now: datetime) -> int: ...
+
+    async def prune_completed_jobs(self, *, cutoff: datetime) -> tuple[int, int]: ...
+
 
 class OrdersUnitOfWork(Protocol):
     @property
@@ -208,6 +308,9 @@ class OrdersUnitOfWork(Protocol):
     def payment_orders(self) -> PaymentOrderRepository: ...
 
     @property
+    def manual_claims(self) -> ManualClaimRepository: ...
+
+    @property
     def webhook_jobs(self) -> WebhookJobRepository: ...
 
     @property
@@ -215,6 +318,12 @@ class OrdersUnitOfWork(Protocol):
 
     @property
     def config(self) -> ConfigRepository: ...
+
+    @property
+    def metrics(self) -> MetricsRepository: ...
+
+    @property
+    def housekeeping(self) -> HousekeepingRepository: ...
 
     async def __aenter__(self) -> OrdersUnitOfWork: ...
 

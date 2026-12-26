@@ -20,8 +20,22 @@ from orders_payments.adapters.db.defaults import (
 from orders_payments.adapters.providers.fake_razorpay_adapter import (
     FakeRazorpayAdapter,
 )
+from orders_payments.application.admin_use_case import (
+    AdjustCreditsUseCase,
+    ConfigUseCase,
+    GetMetricsUseCase,
+    RefundPaymentOrderUseCase,
+    ReverseServiceOrderUseCase,
+)
+from orders_payments.application.anonymize_use_case import (
+    AnonymizeUserFinancialsUseCase,
+)
 from orders_payments.application.catalog_use_case import GetPersonalizedOffersUseCase
 from orders_payments.application.entitlement_use_case import CheckEntitlementUseCase
+from orders_payments.application.expiry_use_case import (
+    ExpireCreditLotsUseCase,
+    PruneHousekeepingUseCase,
+)
 from orders_payments.application.history_use_case import GetUserBalanceHistoryUseCase
 from orders_payments.application.hold_use_case import (
     CommitHoldUseCase,
@@ -29,6 +43,12 @@ from orders_payments.application.hold_use_case import (
     ReleaseHoldUseCase,
     ReleaseOrphanHoldsUseCase,
     ReserveHoldUseCase,
+)
+from orders_payments.application.manual_claim_use_case import (
+    ApproveManualClaimUseCase,
+    ExpireStaleClaimsAndOrdersUseCase,
+    RejectManualClaimUseCase,
+    SubmitManualClaimUseCase,
 )
 from orders_payments.application.payment_use_case import StartPaymentFlowUseCase
 from orders_payments.application.spend_use_case import DirectSpendCreditsUseCase
@@ -45,9 +65,14 @@ from orders_payments.domain.entities import (
     CreditLedgerEntry,
     CreditLot,
     DiscountRule,
+    GrantSourceType,
     IdempotencyRecord,
     ItemKind,
+    LedgerEntryType,
+    ManualClaimStatus,
+    ManualPaymentClaim,
     OutboxStatus,
+    PaymentMode,
     PaymentOrder,
     PaymentOrderStatus,
     ServiceOrder,
@@ -56,7 +81,13 @@ from orders_payments.domain.entities import (
     WebhookJob,
     WebhookJobStatus,
 )
-from orders_payments.domain.errors import HoldAlreadyActiveError
+from orders_payments.domain.errors import (
+    DuplicateClaimOrUtrError,
+    HoldAlreadyActiveError,
+    InvalidInputError,
+    ResourceNotFoundError,
+)
+from orders_payments.ports.repositories import OperationalMetricsSnapshot
 from orders_payments.settings import OrdersSettings
 
 __all__ = [
@@ -85,6 +116,7 @@ class FakeOrdersDatabase:
         self.holds: dict[str, CreditHold] = {}
         self.outbox: dict[str, CallbackOutboxEntry] = {}
         self.payment_orders: dict[str, PaymentOrder] = {}
+        self.manual_claims: dict[str, ManualPaymentClaim] = {}
         self.webhook_jobs: dict[str, WebhookJob] = {}
         self.idempotency: dict[tuple[str, str], IdempotencyRecord] = {}
         self.config: dict[str, Any] = default_service_config()
@@ -172,6 +204,90 @@ class FakeWalletRepository:
         self._db.unlocked_profiles[(unlock.user_id, unlock.profile_id)] = deepcopy(
             unlock
         )
+
+    async def get_purchase_lot_for_update(
+        self,
+        user_id: str,
+        order_id: str,
+    ) -> CreditLot | None:
+        for lot in self._db.lots.values():
+            if (
+                lot.user_id == user_id
+                and lot.source_type == GrantSourceType.PURCHASE
+                and lot.source_ref_id == order_id
+            ):
+                return deepcopy(lot)
+        return None
+
+    async def list_expired_lots_for_update(
+        self,
+        *,
+        now: datetime,
+        limit: int = 200,
+    ) -> list[CreditLot]:
+        lots = [
+            deepcopy(lot)
+            for lot in self._db.lots.values()
+            if lot.remaining_credits > 0
+            and lot.expires_at is not None
+            and lot.expires_at <= now
+        ]
+        lots.sort(key=lambda lot: (lot.expires_at or now, lot.created_at, lot.id))
+        return lots[:limit]
+
+    async def anonymize_user_records(
+        self,
+        user_id: str,
+        anon_id: str,
+        *,
+        now: datetime,
+    ) -> dict[str, int]:
+        wallet = self._db.wallets.get(user_id)
+        if wallet is None:
+            raise ResourceNotFoundError(f"User wallet not found for user_id={user_id}")
+        shadow = deepcopy(wallet)
+        shadow.user_id = anon_id
+        shadow.is_anonymized = True
+        shadow.updated_at = now
+        self._db.wallets[anon_id] = shadow
+
+        rows_updated: dict[str, int] = {"user_wallets": 1}
+
+        new_unlocks: dict[tuple[str, str], UnlockedProfile] = {}
+        unlock_cnt = 0
+        for (uid, pid), unlock in list(self._db.unlocked_profiles.items()):
+            if uid == user_id:
+                unlock.user_id = anon_id
+                new_unlocks[(anon_id, pid)] = unlock
+                unlock_cnt += 1
+            else:
+                new_unlocks[(uid, pid)] = unlock
+        self._db.unlocked_profiles = new_unlocks
+        rows_updated["unlocked_profiles"] = unlock_cnt
+
+        for table_name, collection in (
+            ("credit_grants", self._db.lots.values()),
+            ("credit_holds", self._db.holds.values()),
+            ("service_orders", self._db.service_orders.values()),
+            ("payment_orders", self._db.payment_orders.values()),
+            ("manual_payment_claims", self._db.manual_claims.values()),
+        ):
+            cnt = 0
+            for item in collection:
+                if item.user_id == user_id:
+                    item.user_id = anon_id
+                    cnt += 1
+            rows_updated[table_name] = cnt
+
+        ledger_cnt = 0
+        for entry in self._db.ledger:
+            if entry.user_id == user_id:
+                entry.user_id = anon_id
+                ledger_cnt += 1
+        rows_updated["credit_ledger_entries"] = ledger_cnt
+
+        del self._db.wallets[user_id]
+        return rows_updated
 
 
 class FakeCatalogRepository:
@@ -340,6 +456,48 @@ class FakePaymentOrderRepository:
         )
         return matches[0]
 
+    async def find_latest_awaiting_manual_upi_for_update(
+        self,
+        user_id: str,
+    ) -> PaymentOrder | None:
+        matches = [
+            deepcopy(o)
+            for o in self._db.payment_orders.values()
+            if o.user_id == user_id
+            and o.payment_mode == PaymentMode.MANUAL_UPI.value
+            and o.status == PaymentOrderStatus.AWAITING_PAYMENT
+        ]
+        if not matches:
+            return None
+        matches.sort(key=lambda o: (o.created_at, o.id), reverse=True)
+        return matches[0]
+
+    async def list_expired_awaiting_payment_for_update(
+        self,
+        *,
+        now: datetime,
+        manual_upi_cutoff: datetime,
+        limit: int = 100,
+    ) -> list[PaymentOrder]:
+        matches = [
+            deepcopy(o)
+            for o in self._db.payment_orders.values()
+            if o.status == PaymentOrderStatus.AWAITING_PAYMENT
+            and (
+                (
+                    o.payment_mode == PaymentMode.RAZORPAY.value
+                    and o.link_expires_at is not None
+                    and o.link_expires_at <= now
+                )
+                or (
+                    o.payment_mode == PaymentMode.MANUAL_UPI.value
+                    and o.created_at <= manual_upi_cutoff
+                )
+            )
+        ]
+        matches.sort(key=lambda o: (o.created_at, o.id))
+        return matches[:limit]
+
     async def find_by_provider_link_id_for_update(
         self,
         provider_link_id: str,
@@ -360,6 +518,85 @@ class FakePaymentOrderRepository:
 
     async def save(self, order: PaymentOrder) -> None:
         self._db.payment_orders[order.id] = deepcopy(order)
+
+
+class FakeManualClaimRepository:
+    def __init__(self, db: FakeOrdersDatabase) -> None:
+        self._db = db
+
+    async def add(self, claim: ManualPaymentClaim) -> None:
+        if claim.status in (
+            ManualClaimStatus.PENDING_VERIFICATION,
+            ManualClaimStatus.APPROVED,
+        ):
+            for existing in self._db.manual_claims.values():
+                if existing.status in (
+                    ManualClaimStatus.PENDING_VERIFICATION,
+                    ManualClaimStatus.APPROVED,
+                ):
+                    if existing.utr_normalized == claim.utr_normalized:
+                        raise DuplicateClaimOrUtrError(
+                            "UTR is already associated with an active manual claim"
+                        )
+                    if existing.order_id == claim.order_id:
+                        raise InvalidInputError(
+                            "An active manual claim already exists for this order"
+                        )
+        self._db.manual_claims[claim.id] = deepcopy(claim)
+
+    async def get(self, claim_id: str) -> ManualPaymentClaim | None:
+        claim = self._db.manual_claims.get(claim_id)
+        return deepcopy(claim) if claim is not None else None
+
+    async def get_for_update(self, claim_id: str) -> ManualPaymentClaim | None:
+        return await self.get(claim_id)
+
+    async def find_active_by_utr(
+        self, utr_normalized: str
+    ) -> ManualPaymentClaim | None:
+        for claim in self._db.manual_claims.values():
+            if claim.utr_normalized == utr_normalized and claim.status in (
+                ManualClaimStatus.PENDING_VERIFICATION,
+                ManualClaimStatus.APPROVED,
+            ):
+                return deepcopy(claim)
+        return None
+
+    async def find_active_by_order(self, order_id: str) -> ManualPaymentClaim | None:
+        for claim in self._db.manual_claims.values():
+            if claim.order_id == order_id and claim.status in (
+                ManualClaimStatus.PENDING_VERIFICATION,
+                ManualClaimStatus.APPROVED,
+            ):
+                return deepcopy(claim)
+        return None
+
+    async def find_pending_for_user(self, user_id: str) -> ManualPaymentClaim | None:
+        for claim in self._db.manual_claims.values():
+            if (
+                claim.user_id == user_id
+                and claim.status == ManualClaimStatus.PENDING_VERIFICATION
+            ):
+                return deepcopy(claim)
+        return None
+
+    async def list_expired_pending_for_update(
+        self,
+        *,
+        now: datetime,
+        limit: int = 100,
+    ) -> list[ManualPaymentClaim]:
+        matches = [
+            deepcopy(c)
+            for c in self._db.manual_claims.values()
+            if c.status == ManualClaimStatus.PENDING_VERIFICATION
+            and c.expires_at <= now
+        ]
+        matches.sort(key=lambda c: (c.expires_at, c.id))
+        return matches[:limit]
+
+    async def save(self, claim: ManualPaymentClaim) -> None:
+        self._db.manual_claims[claim.id] = deepcopy(claim)
 
 
 class FakeWebhookJobRepository:
@@ -452,6 +689,106 @@ class FakeConfigRepository:
     async def get_value(self, key: str, default: Any = None) -> Any:
         return deepcopy(self._db.config.get(key, default))
 
+    async def upsert_many(
+        self,
+        updates: dict[str, Any],
+        *,
+        updated_by: str,
+        now: datetime,
+    ) -> None:
+        _ = (updated_by, now)
+        for key, value in updates.items():
+            self._db.config[key] = deepcopy(value)
+
+    def invalidate_cache(self) -> None:
+        return None
+
+
+class FakeMetricsRepository:
+    def __init__(self, db: FakeOrdersDatabase) -> None:
+        self._db = db
+
+    async def get_operational_metrics(self) -> OperationalMetricsSnapshot:
+        total_revenue_minor = sum(
+            o.final_amount_minor
+            for o in self._db.payment_orders.values()
+            if o.status == PaymentOrderStatus.PAID
+        )
+        pending_claims_count = sum(
+            1
+            for c in self._db.manual_claims.values()
+            if c.status == ManualClaimStatus.PENDING_VERIFICATION
+        )
+        active_holds_count = sum(
+            1 for h in self._db.holds.values() if h.status == CreditHoldStatus.ACTIVE
+        )
+        credits_granted = sum(
+            e.credits_delta
+            for e in self._db.ledger
+            if e.entry_type
+            in (LedgerEntryType.WELCOME_GRANT, LedgerEntryType.PURCHASE_GRANT)
+            or (
+                e.entry_type == LedgerEntryType.ADMIN_ADJUSTMENT and e.credits_delta > 0
+            )
+        )
+        credits_spent = sum(
+            abs(e.credits_delta)
+            for e in self._db.ledger
+            if e.entry_type == LedgerEntryType.DIRECT_SPEND
+        ) + sum(
+            abs(e.held_delta)
+            for e in self._db.ledger
+            if e.entry_type == LedgerEntryType.COMMIT
+        )
+        credits_released = sum(
+            e.credits_delta
+            for e in self._db.ledger
+            if e.entry_type == LedgerEntryType.RELEASE
+        )
+        credits_refunded = sum(
+            abs(e.credits_delta)
+            for e in self._db.ledger
+            if e.entry_type == LedgerEntryType.REFUND_REVERSAL
+        )
+        return OperationalMetricsSnapshot(
+            total_revenue_minor=total_revenue_minor,
+            currency="INR",
+            pending_claims_count=pending_claims_count,
+            active_holds_count=active_holds_count,
+            credits_granted=credits_granted,
+            credits_spent=credits_spent,
+            credits_released=credits_released,
+            credits_refunded=credits_refunded,
+        )
+
+
+class FakeHousekeepingRepository:
+    def __init__(self, db: FakeOrdersDatabase) -> None:
+        self._db = db
+
+    async def prune_expired_idempotency(self, *, now: datetime) -> int:
+        keys = [k for k, v in self._db.idempotency.items() if v.expires_at <= now]
+        for k in keys:
+            del self._db.idempotency[k]
+        return len(keys)
+
+    async def prune_completed_jobs(self, *, cutoff: datetime) -> tuple[int, int]:
+        wh_keys = [
+            k
+            for k, v in self._db.webhook_jobs.items()
+            if v.status == WebhookJobStatus.COMPLETED and v.updated_at <= cutoff
+        ]
+        for k in wh_keys:
+            del self._db.webhook_jobs[k]
+        obx_keys = [
+            k
+            for k, v in self._db.outbox.items()
+            if v.status == OutboxStatus.DELIVERED and v.updated_at <= cutoff
+        ]
+        for k in obx_keys:
+            del self._db.outbox[k]
+        return len(wh_keys), len(obx_keys)
+
 
 class FakeOrdersUnitOfWork:
     """Transactional in-memory UnitOfWork with rollback semantics."""
@@ -467,9 +804,12 @@ class FakeOrdersUnitOfWork:
         self.holds = FakeCreditHoldRepository(db)
         self.outbox = FakeCallbackOutboxRepository(db)
         self.payment_orders = FakePaymentOrderRepository(db)
+        self.manual_claims = FakeManualClaimRepository(db)
         self.webhook_jobs = FakeWebhookJobRepository(db)
         self.idempotency = FakeIdempotencyRepository(db)
         self.config = FakeConfigRepository(db)
+        self.metrics = FakeMetricsRepository(db)
+        self.housekeeping = FakeHousekeepingRepository(db)
 
     async def __aenter__(self) -> FakeOrdersUnitOfWork:
         self._snapshot = deepcopy(self._db)
@@ -548,6 +888,32 @@ def build_test_harness(
             alert_sink=alert_sink,
         ),
         process_webhook_jobs=process_webhook_jobs,
+        submit_manual_claim=SubmitManualClaimUseCase(
+            uow_factory,
+            approval_token_secret=cfg.approval_token_secret,
+            public_admin_base_url=cfg.public_admin_base_url,
+            alert_sink=alert_sink,
+        ),
+        approve_manual_claim=ApproveManualClaimUseCase(
+            uow_factory,
+            alert_sink=alert_sink,
+        ),
+        reject_manual_claim=RejectManualClaimUseCase(uow_factory),
+        expire_stale_claims_and_orders=ExpireStaleClaimsAndOrdersUseCase(uow_factory),
+        expire_credit_lots=ExpireCreditLotsUseCase(uow_factory),
+        prune_housekeeping=PruneHousekeepingUseCase(uow_factory),
+        refund_payment_order=RefundPaymentOrderUseCase(uow_factory),
+        reverse_service_order=ReverseServiceOrderUseCase(uow_factory),
+        adjust_credits=AdjustCreditsUseCase(uow_factory),
+        config_use_case=ConfigUseCase(
+            uow_factory,
+            allowed_keys=frozenset(default_service_config()),
+        ),
+        get_metrics=GetMetricsUseCase(uow_factory),
+        anonymize_user=AnonymizeUserFinancialsUseCase(
+            uow_factory,
+            anonymization_salt=cfg.anonymization_salt,
+        ),
         alert_sink=alert_sink,
     )
     return OrdersTestHarness(db=db, container=container)

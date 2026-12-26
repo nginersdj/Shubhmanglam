@@ -2,25 +2,19 @@
 
 from __future__ import annotations
 
-import time
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query
-from pydantic import StringConstraints
+from fastapi import APIRouter, Depends, Query
 from shared.auth import verify_internal_api_key
 from shared.envelope import ApiResponse, Money
-from shared.errors import DomainError
-from shared.logging import bind_log_context, get_logger
 
 from orders_payments.api._deps import (
     ContainerDep,
+    IdempotencyKeyHeader,
     TraceIdHeader,
     TurnIdHeader,
-    resolve_trace_id,
 )
+from orders_payments.api._deps import traced_request as _traced_request
 from orders_payments.api.schemas import (
     ActionOfferSchema,
     BalanceHistoryData,
@@ -39,6 +33,8 @@ from orders_payments.api.schemas import (
     ReserveHoldRequest,
     StartPaymentData,
     StartPaymentRequest,
+    SubmitManualClaimData,
+    SubmitManualClaimRequest,
     WalletSummarySchema,
 )
 from orders_payments.application.dto import (
@@ -49,70 +45,13 @@ from orders_payments.application.dto import (
     ReleaseHoldCommand,
     ReserveHoldCommand,
     StartPaymentCommand,
+    SubmitManualClaimCommand,
 )
 from orders_payments.domain.entities import ActionType, OrdersStatus
 
 router = APIRouter(prefix="/v1", tags=["orders-payments"])
 
 CallerServiceDep = Annotated[str, Depends(verify_internal_api_key)]
-IdempotencyKeyHeader = Annotated[
-    str,
-    StringConstraints(strip_whitespace=True, min_length=1),
-    Header(alias="X-Idempotency-Key"),
-]
-
-
-@dataclass(slots=True)
-class _TraceContext:
-    trace_id: str
-    hold_id: str | None = None
-    order_id: str | None = None
-
-
-@contextmanager
-def _traced_request(
-    *,
-    endpoint: str,
-    x_trace_id: str | None,
-    x_turn_id: str | None,
-    user_id: str | None = None,
-    hold_id: str | None = None,
-    order_id: str | None = None,
-) -> Iterator[_TraceContext]:
-    trace_id = resolve_trace_id(x_trace_id)
-    ctx = _TraceContext(trace_id=trace_id, hold_id=hold_id, order_id=order_id)
-    start = time.perf_counter()
-    status = OrdersStatus.SUCCESS.value
-    with bind_log_context(
-        trace_id=trace_id,
-        turn_id=x_turn_id,
-        user_id=user_id,
-    ):
-        try:
-            yield ctx
-        except DomainError as exc:
-            status = exc.domain_status
-            raise
-        finally:
-            latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
-            log_fields: dict[str, object] = {
-                "service": "orders-payments",
-                "endpoint": endpoint,
-                "trace_id": trace_id,
-                "turn_id": x_turn_id,
-                "latency_ms": latency_ms,
-                "status": status,
-            }
-            if user_id is not None:
-                log_fields["user_id"] = user_id
-            if ctx.hold_id is not None:
-                log_fields["hold_id"] = ctx.hold_id
-            if ctx.order_id is not None:
-                log_fields["order_id"] = ctx.order_id
-            get_logger("orders_payments.api").info(
-                "orders_request_completed",
-                **log_fields,
-            )
 
 
 @router.post(
@@ -541,6 +480,50 @@ async def start_payment(
                 credits_to_grant=result.credits_to_grant,
                 reused_existing_link=result.reused_existing_link,
                 link_expires_at=result.link_expires_at,
+            ),
+            trace_id=ctx.trace_id,
+        )
+
+
+@router.post(
+    "/manual-claims",
+    response_model=ApiResponse[SubmitManualClaimData],
+)
+async def submit_manual_claim(
+    body: SubmitManualClaimRequest,
+    container: ContainerDep,
+    caller_service: CallerServiceDep,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[SubmitManualClaimData]:
+    with _traced_request(
+        endpoint="/v1/manual-claims",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        user_id=body.user_id,
+        order_id=body.order_id,
+    ) as ctx:
+        result = await container.submit_manual_claim.execute(
+            SubmitManualClaimCommand(
+                user_id=body.user_id,
+                utr=body.utr,
+                order_id=body.order_id,
+                caller_service=caller_service,
+                trace_id=ctx.trace_id,
+                turn_id=x_turn_id,
+            )
+        )
+        ctx.claim_id = result.claim_id
+        ctx.order_id = result.order_id
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=SubmitManualClaimData(
+                claim_id=result.claim_id,
+                order_id=result.order_id,
+                status=result.status,
+                utr_normalized=result.utr_normalized,
+                expires_at=result.expires_at,
+                idempotent_replay=result.idempotent_replay,
             ),
             trace_id=ctx.trace_id,
         )

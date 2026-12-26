@@ -84,6 +84,40 @@ services:
     networks:
       - shubhmanglam_net
 
+  orders-payments:
+    build:
+      context: .
+      dockerfile: services/orders-payments/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ORDERS_PAYMENTS_PORT:-8006}:8006"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/db_orders
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-change-me-internal-api-key}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-change-me-admin-api-key}
+      CONVERSATION_BRAIN_BASE_URL: ${CONVERSATION_BRAIN_BASE_URL:-http://conversation-brain:8004}
+      RAZORPAY_MODE: ${RAZORPAY_MODE:-real}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      APPROVAL_TOKEN_SECRET: ${APPROVAL_TOKEN_SECRET:-change-me-approval-token-secret}
+      ANONYMIZATION_SALT: ${ANONYMIZATION_SALT:-change-me-anonymization-salt}
+      PUBLIC_ADMIN_BASE_URL: ${PUBLIC_ADMIN_BASE_URL:-http://127.0.0.1:8006}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PORT: "8006"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8006/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - shubhmanglam_net
+
 volumes:
   pg_data:
   media_data:

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlencode
 
 from orders_payments.domain.errors import InvalidInputError
+
+_UTR_PATTERN = re.compile(r"^[A-Z0-9]{12,22}$")
 
 
 def format_paise_as_rupees(amount_minor: int) -> str:
@@ -56,3 +59,13 @@ def generate_reference_code(order_id: str) -> str:
     cleaned = order_id.removeprefix("ord_").replace("-", "").upper()
     token = f"{cleaned[:4]}{cleaned[-12:]}" if len(cleaned) >= 16 else cleaned
     return f"SM-{token}"[:24]
+
+
+def normalize_and_validate_utr(raw_utr: str) -> str:
+    """Strip spaces/hyphens, uppercase, and validate ^[A-Z0-9]{12,22}$."""
+    normalized = re.sub(r"[\s-]+", "", raw_utr).upper()
+    if not _UTR_PATTERN.fullmatch(normalized):
+        raise InvalidInputError(
+            "UTR must be 12-22 alphanumeric characters after stripping spaces/hyphens"
+        )
+    return normalized

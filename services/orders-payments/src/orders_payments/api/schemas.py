@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from shared.envelope import Money
 
 from orders_payments.domain.entities import ActionType
@@ -211,3 +211,132 @@ class WebhookAcceptedResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     accepted: bool = True
+
+
+class SubmitManualClaimRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str = Field(min_length=1)
+    utr: str = Field(min_length=1)
+    order_id: str | None = None
+
+
+class SubmitManualClaimData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    claim_id: str
+    order_id: str
+    status: str
+    utr_normalized: str
+    expires_at: datetime
+    idempotent_replay: bool
+
+
+class ManualClaimDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    note: str | None = None
+
+
+class ApproveManualClaimData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    claim_id: str
+    order_id: str
+    status: str
+    credits_granted: int
+    new_available_balance: int
+
+
+class RejectManualClaimData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    claim_id: str
+    order_id: str
+    status: str
+
+
+class AdminRefundOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    reason: str = Field(min_length=1)
+
+
+class AdminRefundOrderData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    order_id: str
+    status: str
+    credits_revoked: int
+    available_credits: int
+    ledger_entry_id: str
+
+
+class AdminReverseServiceOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    reason: str = Field(min_length=1)
+    emit_released_signal: bool = True
+
+
+class AdminReverseServiceOrderData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    service_order_id: str
+    status: str
+    credits_restored: int
+    available_credits: int
+    ledger_entry_id: str
+
+
+class AdminAdjustCreditsRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str = Field(min_length=1)
+    credits_delta: int
+    reason: str = Field(min_length=1)
+    reference_id: str | None = None
+    emit_released_signal: bool = False
+
+    @field_validator("credits_delta")
+    @classmethod
+    def _validate_non_zero(cls, value: int) -> int:
+        if value == 0:
+            raise ValueError("credits_delta must be non-zero")
+        return value
+
+
+class AdminAdjustCreditsData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    ledger_entry_id: str
+    available_credits: int
+    held_credits: int
+
+
+class AdminConfigPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    service_enabled: bool | None = None
+    active_payment_mode: Literal["razorpay", "manual_upi"] | None = None
+    razorpay_to_manual_fallback: bool | None = None
+    upi_vpa: str | None = None
+    upi_payee_name: str | None = None
+    payment_link_reuse_minutes: int | None = Field(default=None, ge=1)
+    manual_claim_expiry_hours: int | None = Field(default=None, ge=1)
+    hold_orphan_timeout_minutes: int | None = Field(default=None, ge=1)
+    hold_max_ceiling_minutes: int | None = Field(default=None, ge=1)
+    welcome_credits_amount: int | None = Field(default=None, ge=0)
+    free_post_confirm_edits_limit: int | None = Field(default=None, ge=0)
+
+
+class AdminMetricsData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    total_revenue: Money
+    pending_claims_count: int
+    active_holds_count: int
+    credits_granted: int
+    credits_spent: int
+    credits_released: int
+    credits_refunded: int

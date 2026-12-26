@@ -7,12 +7,16 @@ from types import TracebackType
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from orders_payments.adapters.db.repositories import (
+    ServiceConfigCache,
     SqlAlchemyCallbackOutboxRepository,
     SqlAlchemyCatalogRepository,
     SqlAlchemyConfigRepository,
     SqlAlchemyCreditHoldRepository,
     SqlAlchemyDiscountRepository,
+    SqlAlchemyHousekeepingRepository,
     SqlAlchemyIdempotencyRepository,
+    SqlAlchemyManualClaimRepository,
+    SqlAlchemyMetricsRepository,
     SqlAlchemyPaymentOrderRepository,
     SqlAlchemyServiceOrderRepository,
     SqlAlchemyWalletRepository,
@@ -23,8 +27,14 @@ from orders_payments.adapters.db.repositories import (
 class SqlAlchemyOrdersUnitOfWork:
     """Async UnitOfWork managing a single SQLAlchemy transaction for db_orders."""
 
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        config_cache: ServiceConfigCache | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self._config_cache = config_cache
         self._session: AsyncSession | None = None
         self._wallets: SqlAlchemyWalletRepository | None = None
         self._catalog: SqlAlchemyCatalogRepository | None = None
@@ -33,9 +43,12 @@ class SqlAlchemyOrdersUnitOfWork:
         self._holds: SqlAlchemyCreditHoldRepository | None = None
         self._outbox: SqlAlchemyCallbackOutboxRepository | None = None
         self._payment_orders: SqlAlchemyPaymentOrderRepository | None = None
+        self._manual_claims: SqlAlchemyManualClaimRepository | None = None
         self._webhook_jobs: SqlAlchemyWebhookJobRepository | None = None
         self._idempotency: SqlAlchemyIdempotencyRepository | None = None
         self._config: SqlAlchemyConfigRepository | None = None
+        self._metrics: SqlAlchemyMetricsRepository | None = None
+        self._housekeeping: SqlAlchemyHousekeepingRepository | None = None
 
     @property
     def wallets(self) -> SqlAlchemyWalletRepository:
@@ -80,6 +93,12 @@ class SqlAlchemyOrdersUnitOfWork:
         return self._payment_orders
 
     @property
+    def manual_claims(self) -> SqlAlchemyManualClaimRepository:
+        if self._manual_claims is None:
+            raise RuntimeError("UnitOfWork must be entered before accessing repos")
+        return self._manual_claims
+
+    @property
     def webhook_jobs(self) -> SqlAlchemyWebhookJobRepository:
         if self._webhook_jobs is None:
             raise RuntimeError("UnitOfWork must be entered before accessing repos")
@@ -97,6 +116,18 @@ class SqlAlchemyOrdersUnitOfWork:
             raise RuntimeError("UnitOfWork must be entered before accessing repos")
         return self._config
 
+    @property
+    def metrics(self) -> SqlAlchemyMetricsRepository:
+        if self._metrics is None:
+            raise RuntimeError("UnitOfWork must be entered before accessing repos")
+        return self._metrics
+
+    @property
+    def housekeeping(self) -> SqlAlchemyHousekeepingRepository:
+        if self._housekeeping is None:
+            raise RuntimeError("UnitOfWork must be entered before accessing repos")
+        return self._housekeeping
+
     async def __aenter__(self) -> SqlAlchemyOrdersUnitOfWork:
         self._session = self._session_factory()
         self._wallets = SqlAlchemyWalletRepository(self._session)
@@ -106,9 +137,14 @@ class SqlAlchemyOrdersUnitOfWork:
         self._holds = SqlAlchemyCreditHoldRepository(self._session)
         self._outbox = SqlAlchemyCallbackOutboxRepository(self._session)
         self._payment_orders = SqlAlchemyPaymentOrderRepository(self._session)
+        self._manual_claims = SqlAlchemyManualClaimRepository(self._session)
         self._webhook_jobs = SqlAlchemyWebhookJobRepository(self._session)
         self._idempotency = SqlAlchemyIdempotencyRepository(self._session)
-        self._config = SqlAlchemyConfigRepository(self._session)
+        self._config = SqlAlchemyConfigRepository(
+            self._session, cache=self._config_cache
+        )
+        self._metrics = SqlAlchemyMetricsRepository(self._session)
+        self._housekeeping = SqlAlchemyHousekeepingRepository(self._session)
         return self
 
     async def __aexit__(
@@ -132,9 +168,12 @@ class SqlAlchemyOrdersUnitOfWork:
             self._holds = None
             self._outbox = None
             self._payment_orders = None
+            self._manual_claims = None
             self._webhook_jobs = None
             self._idempotency = None
             self._config = None
+            self._metrics = None
+            self._housekeeping = None
 
     async def commit(self) -> None:
         if self._session is None:

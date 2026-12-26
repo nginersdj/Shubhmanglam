@@ -10,6 +10,7 @@ from shared.errors import register_exception_handlers
 from shared.logging import configure_logging
 
 from orders_payments.adapters.db.seed import seed_defaults
+from orders_payments.api.admin_router import admin_router
 from orders_payments.api.health_router import health_router
 from orders_payments.api.router import router as orders_router
 from orders_payments.api.webhook_router import webhook_router
@@ -23,7 +24,10 @@ def create_app(
     settings: OrdersSettings | None = None,
 ) -> FastAPI:
     configure_logging("orders-payments")
-    resolved_container = container or build_container(settings)
+    resolved_container = container or build_container(
+        settings,
+        enable_background_workers=True,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -48,4 +52,5 @@ def create_app(
     app.include_router(health_router)
     app.include_router(orders_router)
     app.include_router(webhook_router)
+    app.include_router(admin_router)
     return app

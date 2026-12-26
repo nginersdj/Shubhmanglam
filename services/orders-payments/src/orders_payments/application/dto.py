@@ -257,3 +257,161 @@ class ProcessWebhookJobResult:
     completed_count: int
     retried_count: int
     needs_review_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitManualClaimCommand:
+    user_id: str
+    utr: str
+    order_id: str | None = None
+    caller_service: str = "conversation-brain"
+    trace_id: str = ""
+    turn_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitManualClaimResult:
+    claim_id: str
+    order_id: str
+    status: str
+    utr_normalized: str
+    expires_at: datetime
+    idempotent_replay: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ApproveManualClaimCommand:
+    claim_id: str
+    operator_id: str
+    note: str | None = None
+    trace_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ApproveManualClaimResult:
+    claim_id: str
+    order_id: str
+    status: str
+    credits_granted: int
+    new_available_balance: int
+
+
+@dataclass(frozen=True, slots=True)
+class RejectManualClaimCommand:
+    claim_id: str
+    operator_id: str
+    note: str | None = None
+    trace_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class RejectManualClaimResult:
+    claim_id: str
+    order_id: str
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExpireStaleClaimsAndOrdersResult:
+    expired_claims_count: int
+    expired_orders_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ExpireCreditLotsResult:
+    expired_lots_count: int
+    expired_credits_total: int
+    affected_users_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class PruneHousekeepingResult:
+    idempotency_pruned: int
+    webhook_jobs_pruned: int
+    outbox_pruned: int
+
+
+@dataclass(frozen=True, slots=True)
+class RefundPaymentOrderCommand:
+    order_id: str
+    reason: str
+    operator_id: str
+    idempotency_key: str
+    trace_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class RefundPaymentOrderResult:
+    order_id: str
+    status: str
+    credits_revoked: int
+    available_credits: int
+    ledger_entry_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReverseServiceOrderCommand:
+    service_order_id: str
+    reason: str
+    operator_id: str
+    idempotency_key: str
+    emit_released_signal: bool = True
+    trace_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ReverseServiceOrderResult:
+    service_order_id: str
+    status: str
+    credits_restored: int
+    available_credits: int
+    ledger_entry_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class AdjustCreditsCommand:
+    user_id: str
+    credits_delta: int
+    reason: str
+    operator_id: str
+    idempotency_key: str
+    reference_id: str | None = None
+    emit_released_signal: bool = False
+    trace_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class AdjustCreditsResult:
+    ledger_entry_id: str
+    available_credits: int
+    held_credits: int
+
+
+@dataclass(frozen=True, slots=True)
+class PatchConfigCommand:
+    updates: dict[str, Any]
+    operator_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class AdminMetricsResult:
+    total_revenue: MoneyDTO
+    pending_claims_count: int
+    active_holds_count: int
+    credits_granted: int
+    credits_spent: int
+    credits_released: int
+    credits_refunded: int
+
+
+@dataclass(frozen=True, slots=True)
+class AnonymizeUserCommand:
+    user_id: str
+    force: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AnonymizeUserResult:
+    original_user_id: str
+    anonymized_user_id: str
+    rows_updated: dict[str, int]

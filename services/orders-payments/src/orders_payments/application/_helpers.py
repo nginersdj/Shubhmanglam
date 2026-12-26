@@ -6,13 +6,27 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from orders_payments.domain.entities import IdempotencyRecord, UserWallet
+from shared.ids import generate_id
+
+from orders_payments.domain.entities import (
+    CallbackOutboxEntry,
+    CreditLedgerEntry,
+    CreditLot,
+    GrantSourceType,
+    IdempotencyRecord,
+    LedgerEntryType,
+    OutboxStatus,
+    PaymentOrder,
+    PaymentOrderStatus,
+    UserWallet,
+)
 from orders_payments.domain.errors import (
     InsufficientCreditsError,
     InvalidInputError,
     ServiceDisabledError,
 )
 from orders_payments.domain.ledger_rules import LotAllocation, allocate_fifo_lots
+from orders_payments.domain.state_machine import assert_payment_order_transition
 from orders_payments.ports.repositories import OrdersUnitOfWork
 
 IDEMPOTENCY_TTL = timedelta(days=7)
@@ -136,3 +150,92 @@ async def allocate_and_debit_fifo_lots(
         await uow.wallets.update_lot(lot)
     wallet.available_credits -= credits_needed
     return allocations
+
+
+async def grant_purchase_credits_for_order(
+    uow: OrdersUnitOfWork,
+    *,
+    order: PaymentOrder,
+    actor: str,
+    reason: str,
+    metadata_json: dict[str, Any],
+    verification_source: str,
+    verified_by: str,
+    provider_payment_id: str | None,
+    trace_id: str,
+    now: datetime,
+) -> UserWallet:
+    """Grant purchase lot, update wallet/order, log ledger & enqueue outbox event."""
+    wallet = await lock_or_create_wallet(uow, order.user_id, now)
+    lot = CreditLot(
+        id=generate_id("grt_"),
+        user_id=order.user_id,
+        source_type=GrantSourceType.PURCHASE,
+        source_ref_id=order.id,
+        initial_credits=order.credits_to_grant,
+        remaining_credits=order.credits_to_grant,
+        expires_at=None,
+        created_at=now,
+    )
+    await uow.wallets.add_lot(lot)
+
+    wallet.available_credits += order.credits_to_grant
+    wallet.paid_orders_count += 1
+    wallet.updated_at = now
+    await uow.wallets.save(wallet)
+
+    await uow.wallets.append_ledger(
+        CreditLedgerEntry(
+            id=generate_id("ldg_"),
+            user_id=order.user_id,
+            entry_type=LedgerEntryType.PURCHASE_GRANT,
+            credits_delta=order.credits_to_grant,
+            held_delta=0,
+            balance_available_after=wallet.available_credits,
+            balance_held_after=wallet.held_credits,
+            payment_order_id=order.id,
+            actor=actor,
+            reason=reason,
+            metadata_json=dict(metadata_json),
+            created_at=now,
+        )
+    )
+
+    assert_payment_order_transition(order.status, PaymentOrderStatus.PAID)
+    order.status = PaymentOrderStatus.PAID
+    order.paid_at = now
+    if provider_payment_id is not None:
+        order.provider_payment_id = provider_payment_id
+    order.verification_source = verification_source
+    order.verified_by = verified_by
+    order.updated_at = now
+    await uow.payment_orders.save(order)
+
+    await uow.outbox.add(
+        CallbackOutboxEntry(
+            id=generate_id("obx_"),
+            event_id=generate_id("evt_"),
+            event_type="payment.confirmed",
+            target_endpoint="/v1/callbacks/payment-confirmed",
+            trace_id=trace_id,
+            turn_id=None,
+            payload_json={
+                "order_id": order.id,
+                "user_id": order.user_id,
+                "pack_id": order.pack_id,
+                "credits_granted": order.credits_to_grant,
+                "new_available_balance": wallet.available_credits,
+                "verification_source": verification_source,
+                "amount": {
+                    "amount_minor": order.final_amount_minor,
+                    "currency": order.currency,
+                },
+            },
+            status=OutboxStatus.PENDING,
+            attempts=0,
+            run_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    return wallet
