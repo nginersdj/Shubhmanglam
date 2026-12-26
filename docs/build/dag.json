@@ -581,7 +581,8 @@
       "depends_on": ["0.2"],
       "folders": [
         "services/astrology-kundli/",
-        "pyproject.toml"
+        "pyproject.toml",
+        "uv.lock"
       ],
       "read": [
         "docs/tech/00-baseline.md",
@@ -688,7 +689,8 @@
       "depends_on": ["0.2"],
       "folders": [
         "services/voice-speech/",
-        "pyproject.toml"
+        "pyproject.toml",
+        "uv.lock"
       ],
       "read": [
         "docs/tech/00-baseline.md",
@@ -802,7 +804,8 @@
       "depends_on": ["0.2"],
       "folders": [
         "services/conversation-brain/",
-        "pyproject.toml"
+        "pyproject.toml",
+        "uv.lock"
       ],
       "read": [
         "docs/tech/00-baseline.md",

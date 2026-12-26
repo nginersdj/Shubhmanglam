@@ -28,6 +28,13 @@ ALLOWED_PREFIXES: frozenset[str] = frozenset(
         "obx_",
         "dsc_",
         "whj_",
+        "vlg_",
+        "prf_",
+        "cmsg_",
+        "csum_",
+        "shd_",
+        "job_",
+        "djob_",
     }
 )
 
