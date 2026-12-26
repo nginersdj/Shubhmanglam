@@ -227,7 +227,7 @@ async def test_3_3_fix1_14_admin_metrics_includes_shadow_trial_logs(
     now = datetime.now(UTC)
     store.shadow_trial_logs.append(
         ShadowTrialLog(
-            id="stl_test_001",
+            id="shd_test_001",
             user_id="usr_m1",
             turn_id="trn_m1",
             trial_mode="shadow",

@@ -205,7 +205,7 @@ paths:
       summary: Get brain runtime config
       security: [{ AdminApiKey: [] }]
       parameters:
-        - $ref: "#/components/parameters/OperatorIdHeader"
+        - $ref: "#/components/parameters/OperatorIdHeaderRequired"
         - $ref: "#/components/parameters/TraceIdHeader"
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SimpleSuccessEnvelope" } } } }
@@ -228,7 +228,7 @@ paths:
       summary: Conversation & shadow trial metrics
       security: [{ AdminApiKey: [] }]
       parameters:
-        - $ref: "#/components/parameters/OperatorIdHeader"
+        - $ref: "#/components/parameters/OperatorIdHeaderRequired"
         - $ref: "#/components/parameters/TraceIdHeader"
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SimpleSuccessEnvelope" } } } }

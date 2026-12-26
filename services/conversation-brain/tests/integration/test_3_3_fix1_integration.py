@@ -191,7 +191,7 @@ async def test_3_3_fix1_05_conv_v2_persists_all_verified_birth_fields() -> None:
             assert prof.birth_time.hour == 8 and prof.birth_time.minute == 30
             assert prof.raw_birthplace == "Jaipur"
             assert prof.relationship == "self"
-            assert prof.time_accuracy == "exact"
+            assert prof.time_accuracy == "Exact"
     finally:
         await engine.dispose()
 
