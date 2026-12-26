@@ -9,12 +9,14 @@ from collections.abc import Awaitable, Callable
 from shared.logging import get_logger
 
 from conversation_brain.application.crisis_checkin_use_case import CrisisCheckInUseCase
+from conversation_brain.application.delayed_flow_use_case import DelayedFlowUseCase
 from conversation_brain.application.hold_settlement_outbox_use_case import (
     HoldSettlementOutboxUseCase,
 )
 from conversation_brain.application.process_turn_use_case import ProcessTurnUseCase
 from conversation_brain.worker.tasks import (
     run_crisis_checkin_tick,
+    run_delayed_flow_tick,
     run_outbox_tick,
     run_turn_queue_tick,
 )
@@ -31,16 +33,20 @@ class BrainWorkerRunner:
         process_turn_use_case: ProcessTurnUseCase,
         outbox_use_case: HoldSettlementOutboxUseCase,
         crisis_checkin_use_case: CrisisCheckInUseCase,
+        delayed_flow_use_case: DelayedFlowUseCase | None = None,
         turn_poll_interval_sec: float = 1.0,
         outbox_poll_interval_sec: float = 5.0,
         checkin_poll_interval_sec: float = 30.0,
+        delayed_flow_poll_interval_sec: float = 15.0,
     ) -> None:
         self._process_turn_use_case = process_turn_use_case
         self._outbox_use_case = outbox_use_case
         self._crisis_checkin_use_case = crisis_checkin_use_case
+        self._delayed_flow_use_case = delayed_flow_use_case
         self._turn_poll_interval_sec = turn_poll_interval_sec
         self._outbox_poll_interval_sec = outbox_poll_interval_sec
         self._checkin_poll_interval_sec = checkin_poll_interval_sec
+        self._delayed_flow_poll_interval_sec = delayed_flow_poll_interval_sec
         self._stop_event = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
 
@@ -74,6 +80,17 @@ class BrainWorkerRunner:
                 name="brain-crisis-checkin-worker",
             ),
         ]
+        if self._delayed_flow_use_case is not None:
+            self._tasks.append(
+                asyncio.create_task(
+                    self._loop(
+                        "delayed_flow",
+                        self._delayed_flow_poll_interval_sec,
+                        self._tick_delayed_flow,
+                    ),
+                    name="brain-delayed-flow-worker",
+                )
+            )
 
     async def stop(self) -> None:
         self._stop_event.set()
@@ -92,6 +109,10 @@ class BrainWorkerRunner:
 
     async def _tick_checkin(self) -> None:
         await run_crisis_checkin_tick(self._crisis_checkin_use_case)
+
+    async def _tick_delayed_flow(self) -> None:
+        if self._delayed_flow_use_case is not None:
+            await run_delayed_flow_tick(self._delayed_flow_use_case)
 
     async def _loop(
         self,

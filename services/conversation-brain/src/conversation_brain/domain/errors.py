@@ -19,11 +19,13 @@ class OrdersPermanentError(BrainError):
         message: str,
         *,
         status_code: int = 404,
+        http_status: int | None = None,
         domain_status: str = "Hold Expired / Not Found",
         details: dict[str, Any] | None = None,
     ) -> None:
+        resolved_status = http_status if http_status is not None else status_code
         super().__init__(
-            http_status=status_code,
+            http_status=resolved_status,
             domain_status=domain_status,
             message=message,
             details=details,

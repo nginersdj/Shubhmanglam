@@ -19,6 +19,7 @@ from conversation_brain.adapters.db.models import (
     DelayedFlowJobModel,
     HoldSettlementOutboxModel,
     NotifiedReleasedHoldModel,
+    ProcessedEventModel,
     TurnQueueItemModel,
     UserAccountModel,
     UserLongTermMemoryModel,
@@ -701,6 +702,31 @@ class SqlAlchemyChatMessageRepository:
         await self._session.flush()
         return _to_chat_message(model)
 
+    async def get_by_gateway_message_id(
+        self,
+        gateway_message_id: str,
+    ) -> ChatMessage | None:
+        stmt = (
+            select(ChatMessageModel)
+            .where(ChatMessageModel.gateway_message_id == gateway_message_id)
+            .order_by(ChatMessageModel.created_at.desc())
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_chat_message(row) if row is not None else None
+
+    async def save(self, message: ChatMessage) -> ChatMessage:
+        row = await self._session.get(ChatMessageModel, message.id)
+        if row is None:
+            return await self.create(message)
+        row.delivery_status = message.delivery_status
+        row.gateway_message_id = message.gateway_message_id
+        row.content_text = message.content_text
+        row.is_compacted = message.is_compacted
+        row.token_estimate = message.token_estimate
+        await self._session.flush()
+        return _to_chat_message(row)
+
     async def list_for_user(self, user_id: str) -> list[ChatMessage]:
         stmt = (
             select(ChatMessageModel)
@@ -859,6 +885,57 @@ class SqlAlchemyDelayedFlowJobRepository:
         await self._session.flush()
         return _to_delayed_job(model)
 
+    async def claim_due_jobs(
+        self,
+        *,
+        now: datetime,
+        lease_seconds: int,
+        limit: int = 20,
+    ) -> list[DelayedFlowJob]:
+        stmt = (
+            select(DelayedFlowJobModel)
+            .where(
+                or_(
+                    and_(
+                        DelayedFlowJobModel.status == DelayedJobStatus.PENDING.value,
+                        DelayedFlowJobModel.run_at <= now,
+                    ),
+                    and_(
+                        DelayedFlowJobModel.status == DelayedJobStatus.PROCESSING.value,
+                        or_(
+                            DelayedFlowJobModel.locked_until.is_(None),
+                            DelayedFlowJobModel.locked_until < now,
+                        ),
+                    ),
+                )
+            )
+            .order_by(DelayedFlowJobModel.run_at.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        lease_until = now + timedelta(seconds=lease_seconds)
+        claimed: list[DelayedFlowJob] = []
+        for row in rows:
+            row.status = DelayedJobStatus.PROCESSING.value
+            row.attempts = row.attempts + 1
+            row.locked_until = lease_until
+            claimed.append(_to_delayed_job(row))
+        await self._session.flush()
+        return claimed
+
+    async def save(self, job: DelayedFlowJob) -> DelayedFlowJob:
+        row = await self._session.get(DelayedFlowJobModel, job.job_id)
+        if row is None:
+            return await self.create(job)
+        row.status = job.status.value
+        row.attempts = job.attempts
+        row.locked_until = job.locked_until
+        row.payload_json = job.payload_json
+        row.run_at = job.run_at
+        await self._session.flush()
+        return _to_delayed_job(row)
+
     async def cancel_pending_for_user(self, user_id: str) -> int:
         stmt = (
             update(DelayedFlowJobModel)
@@ -981,3 +1058,27 @@ class SqlAlchemyNotifiedReleasedHoldRepository:
     async def exists(self, hold_id: str) -> bool:
         row = await self._session.get(NotifiedReleasedHoldModel, hold_id)
         return row is not None
+
+
+class SqlAlchemyProcessedEventRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def exists(self, event_id: str) -> bool:
+        row = await self._session.get(ProcessedEventModel, event_id)
+        return row is not None
+
+    async def record(self, event_id: str, event_type: str) -> bool:
+        stmt = (
+            pg_insert(ProcessedEventModel)
+            .values(
+                event_id=event_id,
+                event_type=event_type,
+                processed_at=datetime.now(UTC),
+            )
+            .on_conflict_do_nothing(index_elements=["event_id"])
+            .returning(ProcessedEventModel.event_id)
+        )
+        inserted = (await self._session.execute(stmt)).scalar_one_or_none()
+        await self._session.flush()
+        return inserted is not None

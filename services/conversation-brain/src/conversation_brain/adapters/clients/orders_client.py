@@ -1,4 +1,4 @@
-"""HTTP client adapter for orders-payments hold settlement APIs."""
+"""HTTP client adapter for orders-payments hold settlement & paywall APIs."""
 
 from __future__ import annotations
 
@@ -65,6 +65,42 @@ class HttpOrdersClient:
                 domain_status=domain_status,
             )
 
+    async def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        idempotency_key: str | None = None,
+        params: dict[str, str] | None = None,
+        json_body: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        headers = build_correlation_headers(trace_id=trace_id, turn_id=turn_id)
+        try:
+            if method == "GET":
+                response = await self._http_client.get(
+                    path,
+                    params=params,
+                    headers=headers,
+                )
+            else:
+                response = await self._http_client.post(
+                    path,
+                    idempotency_key=idempotency_key,
+                    headers=headers,
+                    json=json_body,
+                )
+        except httpx.HTTPError as exc:
+            raise OrdersTransientError(
+                f"orders-payments request failed: {type(exc).__name__}",
+                status_code=503,
+            ) from exc
+
+        payload, domain_status, err_msg = parse_envelope_error(response)
+        self._raise_for_status(response, payload, domain_status, err_msg)
+        return domain_status, payload
+
     async def check_entitlement(
         self,
         *,
@@ -78,21 +114,13 @@ class HttpOrdersClient:
         if profile_id is not None:
             body["profile_id"] = profile_id
 
-        try:
-            response = await self._http_client.post(
-                "/v1/entitlements/check",
-                headers=build_correlation_headers(trace_id=trace_id, turn_id=turn_id),
-                json=body,
-            )
-        except httpx.HTTPError as exc:
-            raise OrdersTransientError(
-                f"orders-payments request failed: {type(exc).__name__}",
-                status_code=503,
-            ) from exc
-
-        payload, domain_status, err_msg = parse_envelope_error(response)
-        self._raise_for_status(response, payload, domain_status, err_msg)
-
+        _, payload = await self._request_json(
+            "POST",
+            "/v1/entitlements/check",
+            json_body=body,
+            trace_id=trace_id,
+            turn_id=turn_id,
+        )
         data = payload.get("data")
         data_dict = data if isinstance(data, dict) else {}
         return EntitlementCheckResult(
@@ -125,22 +153,14 @@ class HttpOrdersClient:
         if profile_id is not None:
             body["profile_id"] = profile_id
 
-        try:
-            response = await self._http_client.post(
-                "/v1/credits/spend",
-                idempotency_key=idempotency_key,
-                headers=build_correlation_headers(trace_id=trace_id, turn_id=turn_id),
-                json=body,
-            )
-        except httpx.HTTPError as exc:
-            raise OrdersTransientError(
-                f"orders-payments request failed: {type(exc).__name__}",
-                status_code=503,
-            ) from exc
-
-        payload, domain_status, err_msg = parse_envelope_error(response)
-        self._raise_for_status(response, payload, domain_status, err_msg)
-
+        domain_status, payload = await self._request_json(
+            "POST",
+            "/v1/credits/spend",
+            idempotency_key=idempotency_key,
+            json_body=body,
+            trace_id=trace_id,
+            turn_id=turn_id,
+        )
         data = payload.get("data")
         data_dict = data if isinstance(data, dict) else {}
         ledger_id = data_dict.get("ledger_entry_id")
@@ -167,22 +187,14 @@ class HttpOrdersClient:
         if turn_id is not None:
             body["turn_id"] = turn_id
 
-        try:
-            response = await self._http_client.post(
-                "/v1/holds",
-                idempotency_key=idempotency_key,
-                headers=build_correlation_headers(trace_id=trace_id, turn_id=turn_id),
-                json=body,
-            )
-        except httpx.HTTPError as exc:
-            raise OrdersTransientError(
-                f"orders-payments request failed: {type(exc).__name__}",
-                status_code=503,
-            ) from exc
-
-        payload, domain_status, err_msg = parse_envelope_error(response)
-        self._raise_for_status(response, payload, domain_status, err_msg)
-
+        domain_status, payload = await self._request_json(
+            "POST",
+            "/v1/holds",
+            idempotency_key=idempotency_key,
+            json_body=body,
+            trace_id=trace_id,
+            turn_id=turn_id,
+        )
         data = payload.get("data")
         data_dict = data if isinstance(data, dict) else {}
         return ReserveHoldResult(
@@ -238,21 +250,13 @@ class HttpOrdersClient:
         trace_id: str | None = None,
         turn_id: str | None = None,
     ) -> HoldHeartbeatResult:
-        try:
-            response = await self._http_client.post(
-                f"/v1/holds/{hold_id}/heartbeat",
-                headers=build_correlation_headers(trace_id=trace_id, turn_id=turn_id),
-                json={},
-            )
-        except httpx.HTTPError as exc:
-            raise OrdersTransientError(
-                f"orders-payments request failed: {type(exc).__name__}",
-                status_code=503,
-            ) from exc
-
-        payload, domain_status, err_msg = parse_envelope_error(response)
-        self._raise_for_status(response, payload, domain_status, err_msg)
-
+        domain_status, payload = await self._request_json(
+            "POST",
+            f"/v1/holds/{hold_id}/heartbeat",
+            json_body={},
+            trace_id=trace_id,
+            turn_id=turn_id,
+        )
         data = payload.get("data")
         data_dict = data if isinstance(data, dict) else {}
         expires_at: datetime | None = None
@@ -279,22 +283,14 @@ class HttpOrdersClient:
         turn_id: str | None,
         credits_key: str,
     ) -> HoldSettlementResult:
-        try:
-            response = await self._http_client.post(
-                path,
-                idempotency_key=idempotency_key,
-                headers=build_correlation_headers(trace_id=trace_id, turn_id=turn_id),
-                json=json_body,
-            )
-        except httpx.HTTPError as exc:
-            raise OrdersTransientError(
-                f"orders-payments request failed: {type(exc).__name__}",
-                status_code=503,
-            ) from exc
-
-        payload, domain_status, err_msg = parse_envelope_error(response)
-        self._raise_for_status(response, payload, domain_status, err_msg)
-
+        domain_status, payload = await self._request_json(
+            "POST",
+            path,
+            idempotency_key=idempotency_key,
+            json_body=json_body,
+            trace_id=trace_id,
+            turn_id=turn_id,
+        )
         data = payload.get("data")
         data_dict = data if isinstance(data, dict) else {}
         return HoldSettlementResult(
@@ -302,3 +298,69 @@ class HttpOrdersClient:
             hold_id=str(data_dict.get("hold_id") or hold_id),
             credits_affected=int(data_dict.get(credits_key) or 0),
         )
+
+    async def get_catalog_offers(
+        self,
+        *,
+        user_id: str | None = None,
+        trace_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {}
+        if user_id is not None:
+            params["user_id"] = user_id
+        _, payload = await self._request_json(
+            "GET",
+            "/v1/catalog/offers",
+            params=params or None,
+            trace_id=trace_id,
+        )
+        data = payload.get("data")
+        if isinstance(data, dict):
+            # orders-payments returns {"packs": [...], "actions": [...]};
+            # also accept "offers" for contract flexibility.
+            packs = data.get("packs")
+            if isinstance(packs, list):
+                return [item for item in packs if isinstance(item, dict)]
+            offers = data.get("offers")
+            if isinstance(offers, list):
+                return [item for item in offers if isinstance(item, dict)]
+        if isinstance(data, list):
+            return [item for item in data if isinstance(item, dict)]
+        return []
+
+    async def start_payment(
+        self,
+        *,
+        user_id: str,
+        pack_id: str,
+        idempotency_key: str,
+        trace_id: str | None = None,
+    ) -> dict[str, Any]:
+        domain_status, payload = await self._request_json(
+            "POST",
+            "/v1/payments/start",
+            idempotency_key=idempotency_key,
+            json_body={"user_id": user_id, "pack_id": pack_id},
+            trace_id=trace_id,
+        )
+        data = payload.get("data")
+        data_dict = data if isinstance(data, dict) else {}
+        return {"status": domain_status, **data_dict}
+
+    async def submit_manual_claim(
+        self,
+        *,
+        order_id: str,
+        user_id: str,
+        utr: str,
+        trace_id: str | None = None,
+    ) -> dict[str, Any]:
+        domain_status, payload = await self._request_json(
+            "POST",
+            "/v1/manual-claims",
+            json_body={"order_id": order_id, "user_id": user_id, "utr": utr},
+            trace_id=trace_id,
+        )
+        data = payload.get("data")
+        data_dict = data if isinstance(data, dict) else {}
+        return {"status": domain_status, **data_dict}

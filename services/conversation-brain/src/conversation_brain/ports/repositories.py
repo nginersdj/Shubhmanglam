@@ -98,6 +98,13 @@ class TurnQueueRepository(Protocol):
 class ChatMessageRepository(Protocol):
     async def create(self, message: ChatMessage) -> ChatMessage: ...
 
+    async def get_by_gateway_message_id(
+        self,
+        gateway_message_id: str,
+    ) -> ChatMessage | None: ...
+
+    async def save(self, message: ChatMessage) -> ChatMessage: ...
+
     async def list_for_user(self, user_id: str) -> list[ChatMessage]: ...
 
     async def list_uncompacted_for_user(self, user_id: str) -> list[ChatMessage]: ...
@@ -127,6 +134,16 @@ class CrisisCheckInJobRepository(Protocol):
 
 class DelayedFlowJobRepository(Protocol):
     async def create(self, job: DelayedFlowJob) -> DelayedFlowJob: ...
+
+    async def claim_due_jobs(
+        self,
+        *,
+        now: datetime,
+        lease_seconds: int,
+        limit: int = 20,
+    ) -> list[DelayedFlowJob]: ...
+
+    async def save(self, job: DelayedFlowJob) -> DelayedFlowJob: ...
 
     async def cancel_pending_for_user(self, user_id: str) -> int: ...
 
@@ -159,6 +176,12 @@ class NotifiedReleasedHoldRepository(Protocol):
     async def record(self, hold_id: str) -> None: ...
 
     async def exists(self, hold_id: str) -> bool: ...
+
+
+class ProcessedEventRepository(Protocol):
+    async def exists(self, event_id: str) -> bool: ...
+
+    async def record(self, event_id: str, event_type: str) -> bool: ...
 
 
 class BrainUnitOfWork(Protocol):
@@ -194,6 +217,9 @@ class BrainUnitOfWork(Protocol):
 
     @property
     def notified_released_holds(self) -> NotifiedReleasedHoldRepository: ...
+
+    @property
+    def processed_events(self) -> ProcessedEventRepository: ...
 
     async def __aenter__(self) -> BrainUnitOfWork: ...
 

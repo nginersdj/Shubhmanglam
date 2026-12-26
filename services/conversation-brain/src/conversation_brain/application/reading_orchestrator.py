@@ -33,6 +33,7 @@ from conversation_brain.domain.errors import (
     OrdersPermanentError,
     OrdersTransientError,
 )
+from conversation_brain.domain.paywall_rules import evaluate_paywall_pitch
 from conversation_brain.domain.probing_rules import (
     detect_topic,
     evaluate_probing_turn,
@@ -50,6 +51,9 @@ from conversation_brain.domain.reading_rules import (
     detect_reading_overrides,
     split_reading_parts,
 )
+from conversation_brain.domain.script_splitter import (
+    split_voice_script,
+)
 from conversation_brain.domain.state_machine import (
     FlowStage,
     OutboxAction,
@@ -61,6 +65,7 @@ from conversation_brain.ports.clients import (
     LlmClient,
     MessagingGatewayClient,
     OrdersClient,
+    VoiceSpeechClient,
 )
 from conversation_brain.ports.providers import (
     ScriptureEnrichment,
@@ -115,6 +120,7 @@ class ReadingOrchestrator:
         compaction_service: CompactionService,
         alert_sink: AlertSink,
         config_store: RuntimeConfigStore,
+        voice_client: VoiceSpeechClient | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._uow_factory = uow_factory
@@ -126,6 +132,7 @@ class ReadingOrchestrator:
         self._compaction_service = compaction_service
         self._alert_sink = alert_sink
         self._config_store = config_store
+        self._voice_client = voice_client
         self._clock = clock
 
     async def handle_probing_turn(
@@ -282,14 +289,102 @@ class ReadingOrchestrator:
             )
 
         if not ent.eligible:
+            now = self._clock()
+            daily_cap = int(await self._config_store.get("paywall_daily_cap"))
+            min_gap_hours = int(await self._config_store.get("paywall_min_gap_hours"))
+            decision = evaluate_paywall_pitch(
+                text=text,
+                now=now,
+                paywall_pitches_today=state.paywall_pitches_today,
+                paywall_pitch_date_ist=state.paywall_pitch_date_ist,
+                last_paywall_pitch_at=state.last_paywall_pitch_at,
+                non_ack_turns_since_pitch=state.non_ack_turns_since_pitch,
+                paywall_daily_cap=daily_cap,
+                paywall_min_gap_hours=min_gap_hours,
+            )
+            state.paywall_pitches_today = decision.updated_pitches_today
+            state.paywall_pitch_date_ist = decision.updated_pitch_date_ist
+            state.non_ack_turns_since_pitch = decision.updated_non_ack_turns
+            state.pending_payment_question = text
+
+            if not decision.allow_pitch:
+                logger.info(
+                    "paid_reading_paywall_suppressed",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                    user_id=user.user_id,
+                    stage=state.stage.value,
+                    status=decision.reason,
+                )
+                return (
+                    TurnReply(
+                        text=(
+                            "Ji, main aapki baat samajh raha hoon. Jab aap "
+                            "taiyaar hon, toh is gehre prashna ki poori reading "
+                            "ke liye credits jodkar mujhse pooch sakte hain."
+                        )
+                    ),
+                    None,
+                )
+
+            state.last_paywall_pitch_at = now
+            offers: list[dict[str, Any]] = []
+            try:
+                offers = await self._orders_client.get_catalog_offers(
+                    user_id=user.user_id,
+                    trace_id=item.trace_id,
+                )
+            except (OrdersConflictError, OrdersTransientError, OrdersPermanentError):
+                offers = []
+
+            payment_url: str | None = None
+            if offers:
+                first_offer = offers[0]
+                pack_id = str(first_offer.get("pack_id") or first_offer.get("id") or "")
+                if pack_id:
+                    try:
+                        started = await self._orders_client.start_payment(
+                            user_id=user.user_id,
+                            pack_id=pack_id,
+                            idempotency_key=f"pay:{item.turn_id}",
+                            trace_id=item.trace_id,
+                        )
+                        raw_url = started.get("payment_url")
+                        if isinstance(raw_url, str) and raw_url.strip():
+                            payment_url = raw_url.strip()
+                        payment_mode = started.get("payment_mode") or started.get(
+                            "mode"
+                        )
+                        if payment_mode == "manual_upi":
+                            oid = started.get("order_id")
+                            if isinstance(oid, str) and oid.strip():
+                                state.pending_payment_order_id = oid.strip()
+                                state.pending_utr_claim = True
+                    except (
+                        OrdersConflictError,
+                        OrdersTransientError,
+                        OrdersPermanentError,
+                    ):
+                        payment_url = None
+
             logger.info(
-                "paid_reading_insufficient_credits",
+                "paid_reading_paywall_pitched",
                 trace_id=item.trace_id,
                 turn_id=item.turn_id,
                 user_id=user.user_id,
                 stage=state.stage.value,
                 status="insufficient_credits",
             )
+            if payment_url:
+                return (
+                    TurnReply(
+                        text=(
+                            "Is gehre prashna ki poori reading ke liye kripya "
+                            f"credits recharge karein: {payment_url}"
+                        )
+                    ),
+                    None,
+                )
             return (
                 TurnReply(
                     text=(
@@ -921,15 +1016,59 @@ class ReadingOrchestrator:
                     status=chart_res.status,
                 )
 
-        parts = split_reading_parts(reading_text, max_part_chars=max_part_chars)
-        part1_res = await self._gateway_client.send_message(
-            channel=req.item.channel,
-            channel_user_id=req.item.channel_user_id,
-            message_type="text",
-            idempotency_key=f"msg:{turn_id}:p1:a1",
-            text=parts[0],
-            turn_id=turn_id,
+        english_voice_enabled = await self._is_english_voice_enabled()
+        use_voice = self._should_use_voice(req, english_voice_enabled)
+        parts = (
+            split_voice_script(reading_text, max_chars=max_part_chars)
+            if use_voice
+            else split_reading_parts(reading_text, max_part_chars=4096)
         )
+        tts_media_by_part: dict[int, str | None] = {}
+        if use_voice and self._voice_client is not None:
+            tts_media_by_part = await self._synthesize_parts_parallel(
+                req=req,
+                parts=parts,
+            )
+            # Re-check suppress_delivery after potentially long (up to 185s) TTS
+            # so a Crisis bypass arriving during TTS prevents Part 1 dispatch (D-018).
+            async with self._uow_factory() as uow:
+                post_tts_state = await uow.states.get(req.user.user_id)
+                if post_tts_state is not None and post_tts_state.suppress_delivery:
+                    logger.info(
+                        "reading_delivery_suppressed_post_tts",
+                        trace_id=req.item.trace_id,
+                        turn_id=turn_id,
+                        user_id=req.user.user_id,
+                        stage=post_tts_state.stage.value,
+                        status="suppressed",
+                    )
+                    return
+
+        part1_media_id = tts_media_by_part.get(1)
+        if use_voice and part1_media_id:
+            part1_res = await self._gateway_client.send_message(
+                channel=req.item.channel,
+                channel_user_id=req.item.channel_user_id,
+                message_type="voice",
+                idempotency_key=f"msg:{turn_id}:p1:a1",
+                media_id=part1_media_id,
+                fallback_text=parts[0],
+                turn_id=turn_id,
+            )
+            if req.user.reply_mode == "both" and part1_res.status in (
+                "Accepted",
+                "Uncertain",
+            ):
+                await self._send_both_text_copy(req=req, part_label="p1", text=parts[0])
+        else:
+            part1_res = await self._gateway_client.send_message(
+                channel=req.item.channel,
+                channel_user_id=req.item.channel_user_id,
+                message_type="text",
+                idempotency_key=f"msg:{turn_id}:p1:a1",
+                text=parts[0],
+                turn_id=turn_id,
+            )
 
         if part1_res.status in ("Accepted", "Uncertain"):
             await self._settle_hold_with_outbox(
@@ -1010,12 +1149,16 @@ class ReadingOrchestrator:
                     req=req,
                     part_label=f"p{idx}",
                     text=part_text,
+                    media_id=tts_media_by_part.get(idx) if use_voice else None,
+                    use_voice=use_voice,
                 )
             if saar_text:
                 await self._deliver_followup_part(
                     req=req,
                     part_label="saar",
                     text=saar_text,
+                    media_id=None,
+                    use_voice=False,
                 )
             return
 
@@ -1056,29 +1199,189 @@ class ReadingOrchestrator:
             ),
         )
 
-    async def _deliver_followup_part(
+    async def _is_english_voice_enabled(self) -> bool:
+        try:
+            return bool(await self._config_store.get("english_voice_enabled"))
+        except KeyError:
+            return False
+
+    def _should_use_voice(
+        self,
+        req: ReadingExecutionRequest,
+        english_voice_enabled: bool,
+    ) -> bool:
+        if self._voice_client is None:
+            return False
+        if req.user.reply_mode not in ("voice", "both"):
+            return False
+        return not (
+            req.user.language.lower() == "english" and not english_voice_enabled
+        )
+
+    async def _synthesize_parts_parallel(
+        self,
+        *,
+        req: ReadingExecutionRequest,
+        parts: list[str],
+    ) -> dict[int, str | None]:
+        assert self._voice_client is not None
+        priority = "paid" if req.action_type != "initial_overview" else "free"
+        protected_terms = (
+            [req.profile.display_name] if req.profile.display_name else None
+        )
+
+        async def _call_one(idx: int, part_text: str) -> tuple[int, str | None]:
+            assert self._voice_client is not None
+            try:
+                resp = await self._voice_client.generate_tts(
+                    text=part_text,
+                    language=req.user.language,
+                    priority=priority,
+                    turn_id=req.item.turn_id,
+                    part_index=idx,
+                    protected_terms=protected_terms,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "tts_part_failed_fallback_to_text",
+                    trace_id=req.item.trace_id,
+                    turn_id=req.item.turn_id,
+                    user_id=req.user.user_id,
+                    part_index=idx,
+                    error_type=type(exc).__name__,
+                )
+                return idx, None
+
+            status = str(resp.get("status") or "Failed")
+            if status in ("Budget Exceeded", "Service Disabled"):
+                await self._alert_sink.emit(
+                    AlertPayload(
+                        service="conversation-brain",
+                        severity="warning",
+                        category="tts_unavailable",
+                        message=f"TTS returned {status}; falling back to text",
+                        context={
+                            "trace_id": req.item.trace_id,
+                            "turn_id": req.item.turn_id,
+                            "user_id": req.user.user_id,
+                            "part_index": idx,
+                            "status": status,
+                        },
+                    )
+                )
+                return idx, None
+
+            if status != "Success":
+                logger.warning(
+                    "tts_part_non_success_fallback_to_text",
+                    trace_id=req.item.trace_id,
+                    turn_id=req.item.turn_id,
+                    user_id=req.user.user_id,
+                    part_index=idx,
+                    status=status,
+                )
+                return idx, None
+
+            media_id = resp.get("audio_media_id") or resp.get("media_id")
+            if isinstance(media_id, str) and media_id.strip():
+                return idx, media_id.strip()
+            return idx, None
+
+        results = await asyncio.gather(
+            *[_call_one(idx, part_text) for idx, part_text in enumerate(parts, start=1)]
+        )
+        return dict(results)
+
+    async def start_post_payment_reading(
+        self,
+        *,
+        user_id: str,
+        question: str,
+        job_id: str,
+    ) -> None:
+        """Trigger a post-payment reading from a delayed_flow_jobs worker."""
+        async with self._uow_factory() as uow:
+            user = await uow.users.get_by_id(user_id)
+            if user is None:
+                return
+            profile = (
+                await uow.profiles.get_by_id(user.active_profile_id)
+                if user.active_profile_id
+                else await uow.profiles.get_self_profile(user_id)
+            )
+        if profile is None:
+            return
+        turn_id = generate_id("trn_")
+        item = TurnQueueItem(
+            turn_id=turn_id,
+            user_id=user_id,
+            channel=user.channel,
+            channel_user_id=user.channel_user_id,
+            payload_json={
+                "turn_id": turn_id,
+                "job_id": job_id,
+                "items": [{"item_index": 0, "text": question}],
+            },
+            trace_id=generate_id("trc_"),
+        )
+        await self.execute_reading(
+            ReadingExecutionRequest(
+                user=user,
+                profile=profile,
+                item=item,
+                action_type="deep_question",
+                question=question,
+                topic=detect_topic(question),
+            )
+        )
+
+    async def _send_both_text_copy(
         self,
         *,
         req: ReadingExecutionRequest,
         part_label: str,
         text: str,
     ) -> None:
+        await self._gateway_client.send_message(
+            channel=req.item.channel,
+            channel_user_id=req.item.channel_user_id,
+            message_type="text",
+            idempotency_key=f"msg:{req.item.turn_id}:{part_label}:text:a1",
+            text=text,
+            turn_id=req.item.turn_id,
+        )
+
+    async def _deliver_followup_part(
+        self,
+        *,
+        req: ReadingExecutionRequest,
+        part_label: str,
+        text: str,
+        media_id: str | None = None,
+        use_voice: bool = False,
+    ) -> None:
         turn_id = req.item.turn_id
-        preferred_type = "audio" if req.user.reply_mode == "voice" else "text"
+        send_voice = use_voice and media_id is not None
+        preferred_type = "voice" if send_voice else "text"
         for attempt in (1, 2):
             res = await self._gateway_client.send_message(
                 channel=req.item.channel,
                 channel_user_id=req.item.channel_user_id,
                 message_type=preferred_type,
                 idempotency_key=f"msg:{turn_id}:{part_label}:a{attempt}",
-                text=text,
+                text=None if send_voice else text,
+                media_id=media_id if send_voice else None,
                 fallback_text=text,
                 turn_id=turn_id,
             )
             if res.status in ("Accepted", "Uncertain"):
+                if send_voice and req.user.reply_mode == "both":
+                    await self._send_both_text_copy(
+                        req=req, part_label=part_label, text=text
+                    )
                 return
 
-        # Final text fallback after 2 failed attempts
+        # Final text fallback after 2 failed attempts (distinct key :a3)
         fallback_res = await self._gateway_client.send_message(
             channel=req.item.channel,
             channel_user_id=req.item.channel_user_id,

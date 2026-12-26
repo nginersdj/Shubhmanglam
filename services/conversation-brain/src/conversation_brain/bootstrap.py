@@ -23,14 +23,25 @@ from conversation_brain.adapters.clients.gateway_client import (
 from conversation_brain.adapters.clients.llm_client import HttpLlmClient
 from conversation_brain.adapters.clients.media_client import HttpMediaClient
 from conversation_brain.adapters.clients.orders_client import HttpOrdersClient
+from conversation_brain.adapters.clients.voice_client import HttpVoiceSpeechClient
 from conversation_brain.adapters.db.uow import SqlAlchemyBrainUnitOfWork
 from conversation_brain.adapters.providers.llm_scripture_adapter import (
     LlmScriptureAdapter,
 )
 from conversation_brain.application.admin_user_use_case import AdminUserUseCase
+from conversation_brain.application.credits_released_use_case import (
+    CreditsReleasedUseCase,
+)
 from conversation_brain.application.crisis_checkin_use_case import CrisisCheckInUseCase
+from conversation_brain.application.delayed_flow_use_case import DelayedFlowUseCase
+from conversation_brain.application.delivery_status_use_case import (
+    DeliveryStatusUseCase,
+)
 from conversation_brain.application.hold_settlement_outbox_use_case import (
     HoldSettlementOutboxUseCase,
+)
+from conversation_brain.application.payment_confirmed_use_case import (
+    PaymentConfirmedUseCase,
 )
 from conversation_brain.application.process_turn_use_case import ProcessTurnUseCase
 from conversation_brain.application.receive_turn_use_case import ReceiveTurnUseCase
@@ -66,6 +77,10 @@ class BrainContainer:
     outbox_use_case: HoldSettlementOutboxUseCase
     crisis_checkin_use_case: CrisisCheckInUseCase
     admin_user_use_case: AdminUserUseCase
+    delivery_status_use_case: DeliveryStatusUseCase
+    payment_confirmed_use_case: PaymentConfirmedUseCase
+    credits_released_use_case: CreditsReleasedUseCase
+    delayed_flow_use_case: DelayedFlowUseCase
     worker_runner: BrainWorkerRunner
     db_healthcheck: Callable[[], Awaitable[bool]]
     owned_engine: AsyncEngine | None = None
@@ -193,6 +208,16 @@ def build_container(
         owned_http_clients.append(llm_http)
         llm_client = HttpLlmClient(llm_http)
 
+    if voice_client is None:
+        voice_http = SharedHttpClient(
+            caller_service="conversation-brain",
+            internal_api_key=resolved_settings.internal_api_key,
+            base_url=resolved_settings.voice_speech_url,
+            timeout_seconds=185.0,
+        )
+        owned_http_clients.append(voice_http)
+        voice_client = HttpVoiceSpeechClient(voice_http)
+
     resolved_scripture = scripture_port or LlmScriptureAdapter(llm_client)
     resolved_alerts = alert_sink or build_alert_sink(
         webhook_url=resolved_settings.alert_webhook_url
@@ -233,10 +258,30 @@ def build_container(
         alert_sink=resolved_alerts,
         config_store=config_store,
     )
+    delivery_status_uc = DeliveryStatusUseCase(
+        uow_factory=uow_factory,
+        alert_sink=resolved_alerts,
+    )
+    payment_confirmed_uc = PaymentConfirmedUseCase(
+        uow_factory=uow_factory,
+        gateway_client=gateway_client,
+        config_store=config_store,
+    )
+    credits_released_uc = CreditsReleasedUseCase(
+        uow_factory=uow_factory,
+        gateway_client=gateway_client,
+    )
+    delayed_flow_uc = DelayedFlowUseCase(
+        uow_factory=uow_factory,
+        gateway_client=gateway_client,
+        reading_orchestrator=process_turn_uc.reading_orchestrator,
+        config_store=config_store,
+    )
     worker_runner = BrainWorkerRunner(
         process_turn_use_case=process_turn_uc,
         outbox_use_case=outbox_uc,
         crisis_checkin_use_case=checkin_uc,
+        delayed_flow_use_case=delayed_flow_uc,
     )
 
     return BrainContainer(
@@ -254,6 +299,10 @@ def build_container(
         outbox_use_case=outbox_uc,
         crisis_checkin_use_case=checkin_uc,
         admin_user_use_case=admin_user_uc,
+        delivery_status_use_case=delivery_status_uc,
+        payment_confirmed_use_case=payment_confirmed_uc,
+        credits_released_use_case=credits_released_uc,
+        delayed_flow_use_case=delayed_flow_uc,
         worker_runner=worker_runner,
         db_healthcheck=db_healthcheck,
         owned_engine=owned_engine,

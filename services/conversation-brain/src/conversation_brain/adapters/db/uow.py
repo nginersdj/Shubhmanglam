@@ -13,6 +13,7 @@ from conversation_brain.adapters.db.repositories import (
     SqlAlchemyDelayedFlowJobRepository,
     SqlAlchemyHoldSettlementOutboxRepository,
     SqlAlchemyNotifiedReleasedHoldRepository,
+    SqlAlchemyProcessedEventRepository,
     SqlAlchemyTurnQueueRepository,
     SqlAlchemyUserAccountRepository,
     SqlAlchemyUserMemoryRepository,
@@ -26,6 +27,7 @@ from conversation_brain.ports.repositories import (
     DelayedFlowJobRepository,
     HoldSettlementOutboxRepository,
     NotifiedReleasedHoldRepository,
+    ProcessedEventRepository,
     TurnQueueRepository,
     UserAccountRepository,
     UserMemoryRepository,
@@ -49,6 +51,7 @@ class SqlAlchemyBrainUnitOfWork:
         self._delayed_jobs: DelayedFlowJobRepository | None = None
         self._hold_settlement_outbox: HoldSettlementOutboxRepository | None = None
         self._notified_released_holds: NotifiedReleasedHoldRepository | None = None
+        self._processed_events: ProcessedEventRepository | None = None
 
     def _require[T](self, repo: T | None, name: str) -> T:
         if repo is None:
@@ -99,6 +102,10 @@ class SqlAlchemyBrainUnitOfWork:
     def notified_released_holds(self) -> NotifiedReleasedHoldRepository:
         return self._require(self._notified_released_holds, "notified_released_holds")
 
+    @property
+    def processed_events(self) -> ProcessedEventRepository:
+        return self._require(self._processed_events, "processed_events")
+
     async def __aenter__(self) -> SqlAlchemyBrainUnitOfWork:
         session = self._session_factory()
         self._session = session
@@ -115,6 +122,7 @@ class SqlAlchemyBrainUnitOfWork:
         self._notified_released_holds = SqlAlchemyNotifiedReleasedHoldRepository(
             session
         )
+        self._processed_events = SqlAlchemyProcessedEventRepository(session)
         return self
 
     async def __aexit__(
@@ -142,6 +150,7 @@ class SqlAlchemyBrainUnitOfWork:
             self._delayed_jobs = None
             self._hold_settlement_outbox = None
             self._notified_released_holds = None
+            self._processed_events = None
 
     async def commit(self) -> None:
         if self._session is None:

@@ -373,6 +373,38 @@ class FakeOrdersClient:
             credits_affected=1,
         )
 
+    async def get_catalog_offers(
+        self,
+        *,
+        user_id: str | None = None,
+        trace_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return []
+
+    async def start_payment(
+        self,
+        *,
+        user_id: str,
+        pack_id: str,
+        idempotency_key: str,
+        trace_id: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "status": "Success",
+            "order_id": "ord_fake_1",
+            "payment_url": "https://pay.example.com/ord_fake_1",
+        }
+
+    async def submit_manual_claim(
+        self,
+        *,
+        order_id: str,
+        user_id: str,
+        utr: str,
+        trace_id: str | None = None,
+    ) -> dict[str, Any]:
+        return {"status": "Success", "order_id": order_id}
+
 
 class FakeLlmClient:
     """Deterministic fake LlmClient (configurable to raise or queue responses)."""
@@ -782,6 +814,7 @@ class InMemoryBrainStore:
         self.delayed_jobs: dict[str, DelayedFlowJob] = {}
         self.hold_settlement_outbox: dict[str, HoldSettlementOutboxItem] = {}
         self.notified_released_holds: set[str] = set()
+        self.processed_events: dict[str, str] = {}
 
 
 class _InMemoryUserRepo:
@@ -995,6 +1028,23 @@ class _InMemoryChatMessageRepo:
         self._store.chat_messages.append(message)
         return message
 
+    async def get_by_gateway_message_id(
+        self,
+        gateway_message_id: str,
+    ) -> ChatMessage | None:
+        for msg in reversed(self._store.chat_messages):
+            if msg.gateway_message_id == gateway_message_id:
+                return msg
+        return None
+
+    async def save(self, message: ChatMessage) -> ChatMessage:
+        for idx, existing in enumerate(self._store.chat_messages):
+            if existing.id == message.id:
+                self._store.chat_messages[idx] = message
+                return message
+        self._store.chat_messages.append(message)
+        return message
+
     async def list_for_user(self, user_id: str) -> list[ChatMessage]:
         return [m for m in self._store.chat_messages if m.user_id == user_id]
 
@@ -1071,6 +1121,38 @@ class _InMemoryDelayedJobRepo:
         self._store.delayed_jobs[job.job_id] = job
         return job
 
+    async def claim_due_jobs(
+        self,
+        *,
+        now: datetime,
+        lease_seconds: int,
+        limit: int = 20,
+    ) -> list[DelayedFlowJob]:
+        claimed: list[DelayedFlowJob] = []
+        candidates = sorted(
+            self._store.delayed_jobs.values(),
+            key=lambda x: x.run_at,
+        )
+        for job in candidates:
+            if len(claimed) >= limit:
+                break
+            is_pending_due = (
+                job.status == DelayedJobStatus.PENDING and job.run_at <= now
+            )
+            is_stale_processing = job.status == DelayedJobStatus.PROCESSING and (
+                job.locked_until is None or job.locked_until < now
+            )
+            if is_pending_due or is_stale_processing:
+                job.status = DelayedJobStatus.PROCESSING
+                job.attempts += 1
+                job.locked_until = now + timedelta(seconds=lease_seconds)
+                claimed.append(job)
+        return claimed
+
+    async def save(self, job: DelayedFlowJob) -> DelayedFlowJob:
+        self._store.delayed_jobs[job.job_id] = job
+        return job
+
     async def cancel_pending_for_user(self, user_id: str) -> int:
         count = 0
         for job in self._store.delayed_jobs.values():
@@ -1137,6 +1219,20 @@ class _InMemoryNotifiedReleasedHoldRepo:
         return hold_id in self._store.notified_released_holds
 
 
+class _InMemoryProcessedEventRepo:
+    def __init__(self, store: InMemoryBrainStore) -> None:
+        self._store = store
+
+    async def exists(self, event_id: str) -> bool:
+        return event_id in self._store.processed_events
+
+    async def record(self, event_id: str, event_type: str) -> bool:
+        if event_id in self._store.processed_events:
+            return False
+        self._store.processed_events[event_id] = event_type
+        return True
+
+
 class InMemoryBrainUnitOfWork:
     """In-memory BrainUnitOfWork backed by InMemoryBrainStore."""
 
@@ -1153,6 +1249,7 @@ class InMemoryBrainUnitOfWork:
         self.delayed_jobs = _InMemoryDelayedJobRepo(store)
         self.hold_settlement_outbox = _InMemoryOutboxRepo(store)
         self.notified_released_holds = _InMemoryNotifiedReleasedHoldRepo(store)
+        self.processed_events = _InMemoryProcessedEventRepo(store)
         self.committed = False
         self.rolled_back = False
 

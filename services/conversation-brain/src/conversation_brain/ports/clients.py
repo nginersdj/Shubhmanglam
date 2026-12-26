@@ -281,6 +281,31 @@ class OrdersClient(Protocol):
         turn_id: str | None = None,
     ) -> HoldHeartbeatResult: ...
 
+    async def get_catalog_offers(
+        self,
+        *,
+        user_id: str | None = None,
+        trace_id: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+    async def start_payment(
+        self,
+        *,
+        user_id: str,
+        pack_id: str,
+        idempotency_key: str,
+        trace_id: str | None = None,
+    ) -> dict[str, Any]: ...
+
+    async def submit_manual_claim(
+        self,
+        *,
+        order_id: str,
+        user_id: str,
+        utr: str,
+        trace_id: str | None = None,
+    ) -> dict[str, Any]: ...
+
 
 class LlmClient(Protocol):
     async def generate(

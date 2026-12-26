@@ -36,10 +36,16 @@ from conversation_brain.domain.entities import (
     TurnQueueItem,
     UserAccount,
 )
+from conversation_brain.domain.errors import (
+    OrdersConflictError,
+    OrdersPermanentError,
+    OrdersTransientError,
+)
 from conversation_brain.domain.language_rules import (
     detect_explicit_language_request,
     evaluate_language_turn,
 )
+from conversation_brain.domain.paywall_rules import extract_utr, is_cancel_utr
 from conversation_brain.domain.priority_gates import (
     GateDecision,
     evaluate_priority_gates,
@@ -119,8 +125,13 @@ class ProcessTurnUseCase:
             compaction_service=self._compaction_service,
             alert_sink=alert_sink,
             config_store=config_store,
+            voice_client=voice_client,
             clock=clock,
         )
+
+    @property
+    def reading_orchestrator(self) -> ReadingOrchestrator:
+        return self._reading_orchestrator
 
     async def claim_and_process_next(self) -> ProcessTurnResult | None:
         now = self._clock()
@@ -459,7 +470,14 @@ class ProcessTurnUseCase:
 
         reply: TurnReply | None
         reading_req: ReadingExecutionRequest | None = None
-        if is_lang_switch_turn:
+        if state.pending_utr_claim and state.pending_payment_order_id:
+            reply = await self._handle_utr_side_flow(
+                user=user,
+                state=state,
+                text=text,
+                item=item,
+            )
+        elif is_lang_switch_turn:
             reply = TurnReply(
                 text=f"Got it! I will continue in {user.language.title()}."
             )
@@ -513,6 +531,131 @@ class ProcessTurnUseCase:
             )
 
         return reply, reading_req
+
+    async def _handle_utr_side_flow(
+        self,
+        *,
+        user: UserAccount,
+        state: ConversationState,
+        text: str,
+        item: TurnQueueItem,
+    ) -> TurnReply:
+        """Handle Manual UPI UTR submission or cancellation without logging raw UTR."""
+        if is_cancel_utr(text):
+            state.pending_utr_claim = False
+            state.pending_payment_order_id = None
+            logger.info(
+                "utr_side_flow_cancelled",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                status="cancelled",
+            )
+            return TurnReply(
+                text=(
+                    "Theek hai, payment verification cancel kar diya gaya hai. "
+                    "Aap jab chahein dobara pooch sakte hain."
+                )
+            )
+
+        utr = extract_utr(text)
+        if utr is None:
+            logger.info(
+                "utr_side_flow_invalid_format",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                status="invalid_format",
+            )
+            return TurnReply(
+                text=(
+                    "Kripya apna sahi 12-22 character ka UTR / reference number "
+                    "bhejein, ya baahar nikalne ke liye 'cancel' likhein."
+                )
+            )
+
+        if self._orders_client is None or state.pending_payment_order_id is None:
+            return TurnReply(
+                text=(
+                    "Kshama karein, abhi payment verification uplabdh nahi hai. "
+                    "Kripya thodi der baad koshish karein."
+                )
+            )
+
+        order_id = state.pending_payment_order_id
+        try:
+            await self._orders_client.submit_manual_claim(
+                order_id=order_id,
+                user_id=user.user_id,
+                utr=utr,
+                trace_id=item.trace_id,
+            )
+        except OrdersPermanentError as exc:
+            logger.info(
+                "utr_side_flow_rejected",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                status=exc.domain_status,
+            )
+            if "duplicate" in exc.message.lower() or exc.http_status == 409:
+                return TurnReply(
+                    text=(
+                        "Yeh UTR pehle se submit ho chuka hai. Kripya sahi UTR "
+                        "dobara bhejein ya 'cancel' likhein."
+                    )
+                )
+            return TurnReply(
+                text=(
+                    "Yeh UTR valid nahi lag raha hai. Kripya sahi 12-22 character "
+                    "ka UTR dobara bhejein ya 'cancel' likhein."
+                )
+            )
+        except OrdersConflictError as exc:
+            logger.info(
+                "utr_side_flow_duplicate_conflict",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                status=exc.domain_status,
+            )
+            return TurnReply(
+                text=(
+                    "Yeh UTR pehle se submit ho chuka hai. Kripya sahi UTR "
+                    "dobara bhejein ya 'cancel' likhein."
+                )
+            )
+        except OrdersTransientError:
+            logger.warning(
+                "utr_side_flow_transient_error",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                status="transient_error",
+            )
+            return TurnReply(
+                text=(
+                    "Kshama karein, abhi UTR check karne mein samasya aa rahi "
+                    "hai. Kripya thodi der baad dobara bhejein."
+                )
+            )
+
+        state.pending_utr_claim = False
+        state.pending_payment_order_id = None
+        logger.info(
+            "utr_side_flow_submitted",
+            trace_id=item.trace_id,
+            turn_id=item.turn_id,
+            user_id=user.user_id,
+            order_id=order_id,
+            status="submitted",
+        )
+        return TurnReply(
+            text=(
+                "Dhanyawad! Aapka payment reference (UTR) mil gaya hai. Hamari "
+                "team jaldi verify karke aapke wallet mein credits jod degi."
+            )
+        )
 
     async def _route_domain_turn(
         self,
