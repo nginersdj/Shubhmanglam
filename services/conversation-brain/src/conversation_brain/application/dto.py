@@ -1,0 +1,64 @@
+"""Internal command and result DTOs for conversation-brain use cases."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from conversation_brain.domain.state_machine import TurnDisposition
+
+
+@dataclass(frozen=True)
+class TurnItemDTO:
+    item_index: int
+    original_modality: str
+    text: str
+    arrived_at: datetime
+    detected_language: str | None = None
+    audio_media_id: str | None = None
+    audio_duration_sec: float | None = None
+    interactive_reply: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class ReceiveTurnCommand:
+    event_id: str
+    turn_id: str
+    channel: str
+    channel_user_id: str
+    trace_id: str
+    received_at: datetime
+    items: list[TurnItemDTO] = field(default_factory=list)
+    is_burst_combined: bool = False
+
+
+@dataclass(frozen=True)
+class ReceiveTurnResult:
+    turn_id: str
+    user_id: str | None
+    status: str
+    disposition: TurnDisposition
+
+
+@dataclass(frozen=True)
+class ProcessTurnResult:
+    turn_id: str
+    user_id: str
+    status: str
+
+
+@dataclass(frozen=True)
+class CrisisCheckInBatchResult:
+    processed: int
+    sent: int
+    skipped_unreachable: int
+    failed: int
+
+
+@dataclass(frozen=True)
+class OutboxBatchResult:
+    processed: int
+    delivered: int
+    retried: int
+    dead_lettered: int

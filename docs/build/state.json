@@ -1,5 +1,5 @@
 {
-  "current_task": null,
+  "current_task": "3.1a",
   "phases": {
     "P0": { "status": "verified" },
     "P1": { "status": "verified" },
@@ -7,7 +7,7 @@
     "P3": { "status": "verified" },
     "P4": { "status": "todo" },
     "P5": { "status": "todo" },
-    "P6": { "status": "todo" },
+    "P6": { "status": "in_progress" },
     "P7": { "status": "todo" },
     "P8": { "status": "todo" },
     "P9": { "status": "todo" },
@@ -37,7 +37,7 @@
     "2.3a": { "status": "todo", "round": 0, "base_commit": null },
     "2.3b": { "status": "todo", "round": 0, "base_commit": null },
     "2.3c": { "status": "todo", "round": 0, "base_commit": null },
-    "3.1a": { "status": "todo", "round": 0, "base_commit": null },
+    "3.1a": { "status": "awaiting_commit", "round": 3, "base_commit": "bf3a8047357e7657e7f22f32028eb00cb89f177c" },
     "3.1b": { "status": "todo", "round": 0, "base_commit": null },
     "3.2a": { "status": "todo", "round": 0, "base_commit": null },
     "3.2b": { "status": "todo", "round": 0, "base_commit": null },

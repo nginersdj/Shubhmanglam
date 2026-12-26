@@ -1,0 +1,200 @@
+"""Composition root wiring DB, HTTP clients, use cases, and workers."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from shared.alerts import AlertSink, build_alert_sink
+from shared.config_store import PostgresConfigRepository, RuntimeConfigStore
+from shared.http_client import SharedHttpClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+
+from conversation_brain.adapters.clients.gateway_client import (
+    HttpMessagingGatewayClient,
+)
+from conversation_brain.adapters.clients.orders_client import HttpOrdersClient
+from conversation_brain.adapters.db.uow import SqlAlchemyBrainUnitOfWork
+from conversation_brain.application.crisis_checkin_use_case import CrisisCheckInUseCase
+from conversation_brain.application.hold_settlement_outbox_use_case import (
+    HoldSettlementOutboxUseCase,
+)
+from conversation_brain.application.process_turn_use_case import ProcessTurnUseCase
+from conversation_brain.application.receive_turn_use_case import ReceiveTurnUseCase
+from conversation_brain.ports.clients import (
+    LlmClient,
+    MessagingGatewayClient,
+    OrdersClient,
+    VoiceSpeechClient,
+)
+from conversation_brain.ports.repositories import BrainUnitOfWork
+from conversation_brain.settings import DEFAULT_RUNTIME_CONFIG, BrainSettings
+from conversation_brain.worker.runner import BrainWorkerRunner
+
+
+@dataclass
+class BrainContainer:
+    """Holds wired application dependencies and owned resources."""
+
+    settings: BrainSettings
+    uow_factory: Callable[[], BrainUnitOfWork]
+    gateway_client: MessagingGatewayClient
+    orders_client: OrdersClient
+    alert_sink: AlertSink
+    config_store: RuntimeConfigStore
+    receive_turn_use_case: ReceiveTurnUseCase
+    process_turn_use_case: ProcessTurnUseCase
+    outbox_use_case: HoldSettlementOutboxUseCase
+    crisis_checkin_use_case: CrisisCheckInUseCase
+    worker_runner: BrainWorkerRunner
+    db_healthcheck: Callable[[], Awaitable[bool]]
+    owned_engine: AsyncEngine | None = None
+    owned_http_clients: tuple[SharedHttpClient, ...] = ()
+    seed_config_on_startup: bool = False
+
+    async def startup(self) -> None:
+        if self.seed_config_on_startup:
+            await self.config_store.startup_seed()
+        if self.settings.enable_workers:
+            self.worker_runner.start()
+
+    async def shutdown(self) -> None:
+        await self.worker_runner.stop()
+        for client in self.owned_http_clients:
+            await client.aclose()
+        if self.owned_engine is not None:
+            await self.owned_engine.dispose()
+
+
+def build_container(
+    *,
+    settings: BrainSettings | None = None,
+    uow_factory: Callable[[], BrainUnitOfWork] | None = None,
+    gateway_client: MessagingGatewayClient | None = None,
+    orders_client: OrdersClient | None = None,
+    llm_client: LlmClient | None = None,
+    voice_client: VoiceSpeechClient | None = None,
+    alert_sink: AlertSink | None = None,
+    config_store: RuntimeConfigStore | None = None,
+    db_healthcheck: Callable[[], Awaitable[bool]] | None = None,
+) -> BrainContainer:
+    resolved_settings = settings or BrainSettings()
+
+    owned_engine: AsyncEngine | None = None
+    owned_http_clients: list[SharedHttpClient] = []
+    seed_config_on_startup = False
+
+    if uow_factory is None or config_store is None or db_healthcheck is None:
+        owned_engine = create_async_engine(resolved_settings.database_url)
+        session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
+            owned_engine,
+            expire_on_commit=False,
+        )
+        if uow_factory is None:
+
+            def _default_uow_factory(
+                sf: async_sessionmaker[AsyncSession] = session_factory,
+            ) -> BrainUnitOfWork:
+                return SqlAlchemyBrainUnitOfWork(sf)
+
+            uow_factory = _default_uow_factory
+
+        if config_store is None:
+            config_store = RuntimeConfigStore(
+                PostgresConfigRepository(owned_engine),
+                defaults=DEFAULT_RUNTIME_CONFIG,
+            )
+            seed_config_on_startup = True
+
+        if db_healthcheck is None:
+
+            async def _default_db_healthcheck(
+                eng: AsyncEngine = owned_engine,
+            ) -> bool:
+                try:
+                    async with eng.connect() as conn:
+                        await conn.execute(text("SELECT 1"))
+                    return True
+                except Exception:
+                    return False
+
+            db_healthcheck = _default_db_healthcheck
+
+    if gateway_client is None:
+        gw_http = SharedHttpClient(
+            caller_service="conversation-brain",
+            internal_api_key=resolved_settings.internal_api_key,
+            base_url=resolved_settings.messaging_gateway_url,
+            timeout_seconds=15.0,
+        )
+        owned_http_clients.append(gw_http)
+        gateway_client = HttpMessagingGatewayClient(gw_http)
+
+    if orders_client is None:
+        ord_http = SharedHttpClient(
+            caller_service="conversation-brain",
+            internal_api_key=resolved_settings.internal_api_key,
+            base_url=resolved_settings.orders_payments_url,
+            timeout_seconds=10.0,
+        )
+        owned_http_clients.append(ord_http)
+        orders_client = HttpOrdersClient(ord_http)
+
+    resolved_alerts = alert_sink or build_alert_sink(
+        webhook_url=resolved_settings.alert_webhook_url
+    )
+
+    receive_turn_uc = ReceiveTurnUseCase(
+        uow_factory=uow_factory,
+        gateway_client=gateway_client,
+        alert_sink=resolved_alerts,
+        config_store=config_store,
+    )
+    process_turn_uc = ProcessTurnUseCase(
+        uow_factory=uow_factory,
+        gateway_client=gateway_client,
+        alert_sink=resolved_alerts,
+        config_store=config_store,
+        llm_client=llm_client,
+        voice_client=voice_client,
+    )
+    outbox_uc = HoldSettlementOutboxUseCase(
+        uow_factory=uow_factory,
+        orders_client=orders_client,
+        alert_sink=resolved_alerts,
+    )
+    checkin_uc = CrisisCheckInUseCase(
+        uow_factory=uow_factory,
+        gateway_client=gateway_client,
+        alert_sink=resolved_alerts,
+        config_store=config_store,
+    )
+    worker_runner = BrainWorkerRunner(
+        process_turn_use_case=process_turn_uc,
+        outbox_use_case=outbox_uc,
+        crisis_checkin_use_case=checkin_uc,
+    )
+
+    return BrainContainer(
+        settings=resolved_settings,
+        uow_factory=uow_factory,
+        gateway_client=gateway_client,
+        orders_client=orders_client,
+        alert_sink=resolved_alerts,
+        config_store=config_store,
+        receive_turn_use_case=receive_turn_uc,
+        process_turn_use_case=process_turn_uc,
+        outbox_use_case=outbox_uc,
+        crisis_checkin_use_case=checkin_uc,
+        worker_runner=worker_runner,
+        db_healthcheck=db_healthcheck,
+        owned_engine=owned_engine,
+        owned_http_clients=tuple(owned_http_clients),
+        seed_config_on_startup=seed_config_on_startup,
+    )

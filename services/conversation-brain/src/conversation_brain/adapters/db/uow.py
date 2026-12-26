@@ -1,0 +1,125 @@
+"""SQLAlchemy async UnitOfWork for conversation-brain."""
+
+from __future__ import annotations
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from conversation_brain.adapters.db.repositories import (
+    SqlAlchemyChatMessageRepository,
+    SqlAlchemyConversationStateRepository,
+    SqlAlchemyCrisisCheckInJobRepository,
+    SqlAlchemyDelayedFlowJobRepository,
+    SqlAlchemyHoldSettlementOutboxRepository,
+    SqlAlchemyTurnQueueRepository,
+    SqlAlchemyUserAccountRepository,
+    SqlAlchemyUserMemoryRepository,
+)
+from conversation_brain.ports.repositories import (
+    ChatMessageRepository,
+    ConversationStateRepository,
+    CrisisCheckInJobRepository,
+    DelayedFlowJobRepository,
+    HoldSettlementOutboxRepository,
+    TurnQueueRepository,
+    UserAccountRepository,
+    UserMemoryRepository,
+)
+
+
+class SqlAlchemyBrainUnitOfWork:
+    """Async SQLAlchemy UnitOfWork owning a single transaction per context."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+        self._session: AsyncSession | None = None
+        self._users: UserAccountRepository | None = None
+        self._states: ConversationStateRepository | None = None
+        self._memories: UserMemoryRepository | None = None
+        self._turn_queue: TurnQueueRepository | None = None
+        self._chat_messages: ChatMessageRepository | None = None
+        self._crisis_jobs: CrisisCheckInJobRepository | None = None
+        self._delayed_jobs: DelayedFlowJobRepository | None = None
+        self._hold_settlement_outbox: HoldSettlementOutboxRepository | None = None
+
+    def _require[T](self, repo: T | None, name: str) -> T:
+        if repo is None:
+            raise RuntimeError(f"UnitOfWork is not active (cannot access {name})")
+        return repo
+
+    @property
+    def users(self) -> UserAccountRepository:
+        return self._require(self._users, "users")
+
+    @property
+    def states(self) -> ConversationStateRepository:
+        return self._require(self._states, "states")
+
+    @property
+    def memories(self) -> UserMemoryRepository:
+        return self._require(self._memories, "memories")
+
+    @property
+    def turn_queue(self) -> TurnQueueRepository:
+        return self._require(self._turn_queue, "turn_queue")
+
+    @property
+    def chat_messages(self) -> ChatMessageRepository:
+        return self._require(self._chat_messages, "chat_messages")
+
+    @property
+    def crisis_jobs(self) -> CrisisCheckInJobRepository:
+        return self._require(self._crisis_jobs, "crisis_jobs")
+
+    @property
+    def delayed_jobs(self) -> DelayedFlowJobRepository:
+        return self._require(self._delayed_jobs, "delayed_jobs")
+
+    @property
+    def hold_settlement_outbox(self) -> HoldSettlementOutboxRepository:
+        return self._require(self._hold_settlement_outbox, "hold_settlement_outbox")
+
+    async def __aenter__(self) -> SqlAlchemyBrainUnitOfWork:
+        session = self._session_factory()
+        self._session = session
+        self._users = SqlAlchemyUserAccountRepository(session)
+        self._states = SqlAlchemyConversationStateRepository(session)
+        self._memories = SqlAlchemyUserMemoryRepository(session)
+        self._turn_queue = SqlAlchemyTurnQueueRepository(session)
+        self._chat_messages = SqlAlchemyChatMessageRepository(session)
+        self._crisis_jobs = SqlAlchemyCrisisCheckInJobRepository(session)
+        self._delayed_jobs = SqlAlchemyDelayedFlowJobRepository(session)
+        self._hold_settlement_outbox = SqlAlchemyHoldSettlementOutboxRepository(session)
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: object,
+    ) -> None:
+        if self._session is None:
+            return
+        try:
+            if exc_type is not None:
+                await self._session.rollback()
+        finally:
+            await self._session.close()
+            self._session = None
+            self._users = None
+            self._states = None
+            self._memories = None
+            self._turn_queue = None
+            self._chat_messages = None
+            self._crisis_jobs = None
+            self._delayed_jobs = None
+            self._hold_settlement_outbox = None
+
+    async def commit(self) -> None:
+        if self._session is None:
+            raise RuntimeError("UnitOfWork session is not active")
+        await self._session.commit()
+
+    async def rollback(self) -> None:
+        if self._session is None:
+            raise RuntimeError("UnitOfWork session is not active")
+        await self._session.rollback()
