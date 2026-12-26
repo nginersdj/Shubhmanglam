@@ -45,12 +45,12 @@
   - **Acceptance Tests:** `AT-LLM-03` end-to-end against `llm` container.
 
 ### 1C. `orders-payments` (`:8006`, `db_orders`)
-- [ ] **Task 1.5 — `orders-payments` Wallet, Ledger, Catalog, Discounts & Hold Lifecycle**
+- [x] **Task 1.5 — `orders-payments` Wallet, Ledger, Catalog, Discounts & Hold Lifecycle**
   - **Read:** `docs/tech/services/orders-payments.md`, `docs/tech/contracts/api/orders-payments.yaml`, `docs/tech/contracts/ownership.md`
   - **Deliverables:** Alembic migrations (all 14 tables + partial unique indexes for Single Active Hold & unique active UTR), `discount_engine.py`, `entitlement_pipeline.py`, FIFO `credit_grants`, idempotent `CheckEntitlement`, `ReserveHold`, `HeartbeatHold`, `CommitHold`, `ReleaseHold`, `DirectSpend`, `CatalogOffers`, `BalanceHistory`.
   - **Acceptance Tests:** `AT-PAY-01` through `AT-PAY-08` (≥80% coverage on `domain/` & `application/`).
 
-- [ ] **Task 1.6 — `orders-payments` Razorpay, Manual UPI Claims, Workers & Outbox**
+- [x] **Task 1.6 — `orders-payments` Razorpay, Manual UPI Claims, Workers & Outbox**
   - **Read:** `docs/tech/services/orders-payments.md` (§3b, §6.7–6.9, §8), `docs/tech/contracts/events.md`
   - **Deliverables:** `RazorpayAdapter` + `FakeRazorpayAdapter`, UPI deep-link builder, 72h HMAC approval tokens, `/v1/payments/start`, `/v1/webhooks/razorpay`, `/v1/manual-claims`, `/v1/admin/*`, `worker/` (30s orphan hold auto-release, 5m claim expiry, 5s webhook/outbox dispatcher), `worker/anonymize.py`, `Dockerfile`.
   - **Acceptance Tests:** `AT-PAY-09` through `AT-PAY-015`.
