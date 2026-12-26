@@ -120,3 +120,64 @@ class BalanceHistoryData(BaseModel):
     items: list[LedgerEntrySchema]
     next_cursor: str | None = None
     has_more: bool
+
+
+class ReserveHoldRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str = Field(min_length=1)
+    action_type: Literal[
+        "initial_overview", "deep_question", "profile_unlock_and_reading"
+    ]
+    profile_id: str | None = None
+    turn_id: str | None = None
+
+
+class ReserveHoldData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    hold_id: str
+    service_order_id: str
+    credits_held: int
+    available_credits: int
+    held_credits: int
+    expires_at: datetime
+    orphan_timeout_sec: int
+
+
+class HeartbeatHoldData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    hold_id: str
+    status: str
+    last_heartbeat_at: datetime
+    expires_at: datetime
+    remaining_ceiling_sec: int
+
+
+class CommitHoldData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    hold_id: str
+    service_order_id: str
+    status: str
+    credits_committed: int
+    available_credits: int
+    held_credits: int
+
+
+class ReleaseHoldRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    reason: str | None = None
+
+
+class ReleaseHoldData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    hold_id: str
+    service_order_id: str
+    status: str
+    credits_released: int
+    available_credits: int
+    held_credits: int

@@ -7,8 +7,10 @@ from types import TracebackType
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from orders_payments.adapters.db.repositories import (
+    SqlAlchemyCallbackOutboxRepository,
     SqlAlchemyCatalogRepository,
     SqlAlchemyConfigRepository,
+    SqlAlchemyCreditHoldRepository,
     SqlAlchemyDiscountRepository,
     SqlAlchemyIdempotencyRepository,
     SqlAlchemyServiceOrderRepository,
@@ -26,6 +28,8 @@ class SqlAlchemyOrdersUnitOfWork:
         self._catalog: SqlAlchemyCatalogRepository | None = None
         self._discounts: SqlAlchemyDiscountRepository | None = None
         self._service_orders: SqlAlchemyServiceOrderRepository | None = None
+        self._holds: SqlAlchemyCreditHoldRepository | None = None
+        self._outbox: SqlAlchemyCallbackOutboxRepository | None = None
         self._idempotency: SqlAlchemyIdempotencyRepository | None = None
         self._config: SqlAlchemyConfigRepository | None = None
 
@@ -54,6 +58,18 @@ class SqlAlchemyOrdersUnitOfWork:
         return self._service_orders
 
     @property
+    def holds(self) -> SqlAlchemyCreditHoldRepository:
+        if self._holds is None:
+            raise RuntimeError("UnitOfWork must be entered before accessing repos")
+        return self._holds
+
+    @property
+    def outbox(self) -> SqlAlchemyCallbackOutboxRepository:
+        if self._outbox is None:
+            raise RuntimeError("UnitOfWork must be entered before accessing repos")
+        return self._outbox
+
+    @property
     def idempotency(self) -> SqlAlchemyIdempotencyRepository:
         if self._idempotency is None:
             raise RuntimeError("UnitOfWork must be entered before accessing repos")
@@ -71,6 +87,8 @@ class SqlAlchemyOrdersUnitOfWork:
         self._catalog = SqlAlchemyCatalogRepository(self._session)
         self._discounts = SqlAlchemyDiscountRepository(self._session)
         self._service_orders = SqlAlchemyServiceOrderRepository(self._session)
+        self._holds = SqlAlchemyCreditHoldRepository(self._session)
+        self._outbox = SqlAlchemyCallbackOutboxRepository(self._session)
         self._idempotency = SqlAlchemyIdempotencyRepository(self._session)
         self._config = SqlAlchemyConfigRepository(self._session)
         return self
@@ -93,6 +111,8 @@ class SqlAlchemyOrdersUnitOfWork:
             self._catalog = None
             self._discounts = None
             self._service_orders = None
+            self._holds = None
+            self._outbox = None
             self._idempotency = None
             self._config = None
 

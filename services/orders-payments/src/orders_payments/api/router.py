@@ -1,10 +1,11 @@
-"""Internal /v1 REST routes for orders-payments (Task 1.5a)."""
+"""Internal /v1 REST routes for orders-payments."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -19,17 +20,27 @@ from orders_payments.api.schemas import (
     ActionOfferSchema,
     BalanceHistoryData,
     CatalogOffersData,
+    CommitHoldData,
     DirectSpendData,
     DirectSpendRequest,
     EntitlementCheckData,
     EntitlementCheckRequest,
+    HeartbeatHoldData,
     LedgerEntrySchema,
     PackOfferSchema,
+    ReleaseHoldData,
+    ReleaseHoldRequest,
+    ReserveHoldData,
+    ReserveHoldRequest,
     WalletSummarySchema,
 )
 from orders_payments.application.dto import (
     CheckEntitlementCommand,
+    CommitHoldCommand,
     DirectSpendCommand,
+    HeartbeatHoldCommand,
+    ReleaseHoldCommand,
+    ReserveHoldCommand,
 )
 from orders_payments.bootstrap import OrdersContainer
 from orders_payments.domain.entities import ActionType, OrdersStatus
@@ -59,15 +70,23 @@ def _resolve_trace_id(x_trace_id: str | None) -> str:
     return generate_id("trc_")
 
 
+@dataclass(slots=True)
+class _TraceContext:
+    trace_id: str
+    hold_id: str | None = None
+
+
 @contextmanager
 def _traced_request(
     *,
     endpoint: str,
     x_trace_id: str | None,
     x_turn_id: str | None,
-    user_id: str,
-) -> Iterator[str]:
+    user_id: str | None = None,
+    hold_id: str | None = None,
+) -> Iterator[_TraceContext]:
     trace_id = _resolve_trace_id(x_trace_id)
+    ctx = _TraceContext(trace_id=trace_id, hold_id=hold_id)
     start = time.perf_counter()
     status = OrdersStatus.SUCCESS.value
     with bind_log_context(
@@ -76,21 +95,27 @@ def _traced_request(
         user_id=user_id,
     ):
         try:
-            yield trace_id
+            yield ctx
         except DomainError as exc:
             status = exc.domain_status
             raise
         finally:
             latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+            log_fields: dict[str, object] = {
+                "service": "orders-payments",
+                "endpoint": endpoint,
+                "trace_id": trace_id,
+                "turn_id": x_turn_id,
+                "latency_ms": latency_ms,
+                "status": status,
+            }
+            if user_id is not None:
+                log_fields["user_id"] = user_id
+            if ctx.hold_id is not None:
+                log_fields["hold_id"] = ctx.hold_id
             get_logger("orders_payments.api").info(
                 "orders_request_completed",
-                service="orders-payments",
-                endpoint=endpoint,
-                trace_id=trace_id,
-                turn_id=x_turn_id,
-                user_id=user_id,
-                latency_ms=latency_ms,
-                status=status,
+                **log_fields,
             )
 
 
@@ -110,7 +135,7 @@ async def check_entitlement(
         x_trace_id=x_trace_id,
         x_turn_id=x_turn_id,
         user_id=body.user_id,
-    ) as trace_id:
+    ) as ctx:
         result = await container.check_entitlement.execute(
             CheckEntitlementCommand(
                 user_id=body.user_id,
@@ -132,7 +157,172 @@ async def check_entitlement(
                 welcome_just_granted=result.welcome_just_granted,
                 profile_already_unlocked=result.profile_already_unlocked,
             ),
-            trace_id=trace_id,
+            trace_id=ctx.trace_id,
+        )
+
+
+@router.post(
+    "/holds",
+    response_model=ApiResponse[ReserveHoldData],
+)
+async def reserve_hold(
+    body: ReserveHoldRequest,
+    container: ContainerDep,
+    caller_service: CallerServiceDep,
+    x_idempotency_key: IdempotencyKeyHeader,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[ReserveHoldData]:
+    with _traced_request(
+        endpoint="/v1/holds",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        user_id=body.user_id,
+    ) as ctx:
+        result = await container.reserve_hold.execute(
+            ReserveHoldCommand(
+                user_id=body.user_id,
+                action_type=ActionType(body.action_type),
+                idempotency_key=x_idempotency_key,
+                profile_id=body.profile_id,
+                turn_id=body.turn_id or x_turn_id,
+                caller_service=caller_service,
+                trace_id=ctx.trace_id,
+            )
+        )
+        ctx.hold_id = result.hold_id
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=ReserveHoldData(
+                hold_id=result.hold_id,
+                service_order_id=result.service_order_id,
+                credits_held=result.credits_held,
+                available_credits=result.available_credits,
+                held_credits=result.held_credits,
+                expires_at=result.expires_at,
+                orphan_timeout_sec=result.orphan_timeout_sec,
+            ),
+            trace_id=ctx.trace_id,
+        )
+
+
+@router.post(
+    "/holds/{hold_id}/heartbeat",
+    response_model=ApiResponse[HeartbeatHoldData],
+)
+async def heartbeat_hold(
+    hold_id: str,
+    container: ContainerDep,
+    caller_service: CallerServiceDep,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[HeartbeatHoldData]:
+    with _traced_request(
+        endpoint="/v1/holds/{hold_id}/heartbeat",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        hold_id=hold_id,
+    ) as ctx:
+        result = await container.heartbeat_hold.execute(
+            HeartbeatHoldCommand(
+                hold_id=hold_id,
+                caller_service=caller_service,
+            )
+        )
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=HeartbeatHoldData(
+                hold_id=result.hold_id,
+                status=result.status,
+                last_heartbeat_at=result.last_heartbeat_at,
+                expires_at=result.expires_at,
+                remaining_ceiling_sec=result.remaining_ceiling_sec,
+            ),
+            trace_id=ctx.trace_id,
+        )
+
+
+@router.post(
+    "/holds/{hold_id}/commit",
+    response_model=ApiResponse[CommitHoldData],
+)
+async def commit_hold(
+    hold_id: str,
+    container: ContainerDep,
+    caller_service: CallerServiceDep,
+    x_idempotency_key: IdempotencyKeyHeader,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[CommitHoldData]:
+    with _traced_request(
+        endpoint="/v1/holds/{hold_id}/commit",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        hold_id=hold_id,
+    ) as ctx:
+        result = await container.commit_hold.execute(
+            CommitHoldCommand(
+                hold_id=hold_id,
+                idempotency_key=x_idempotency_key,
+                caller_service=caller_service,
+                trace_id=ctx.trace_id,
+                turn_id=x_turn_id,
+            )
+        )
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=CommitHoldData(
+                hold_id=result.hold_id,
+                service_order_id=result.service_order_id,
+                status=result.status,
+                credits_committed=result.credits_committed,
+                available_credits=result.available_credits,
+                held_credits=result.held_credits,
+            ),
+            trace_id=ctx.trace_id,
+        )
+
+
+@router.post(
+    "/holds/{hold_id}/release",
+    response_model=ApiResponse[ReleaseHoldData],
+)
+async def release_hold(
+    hold_id: str,
+    container: ContainerDep,
+    caller_service: CallerServiceDep,
+    x_idempotency_key: IdempotencyKeyHeader,
+    body: ReleaseHoldRequest | None = None,
+    x_trace_id: TraceIdHeader = None,
+    x_turn_id: TurnIdHeader = None,
+) -> ApiResponse[ReleaseHoldData]:
+    with _traced_request(
+        endpoint="/v1/holds/{hold_id}/release",
+        x_trace_id=x_trace_id,
+        x_turn_id=x_turn_id,
+        hold_id=hold_id,
+    ) as ctx:
+        result = await container.release_hold.execute(
+            ReleaseHoldCommand(
+                hold_id=hold_id,
+                idempotency_key=x_idempotency_key,
+                reason=body.reason if body is not None else None,
+                caller_service=caller_service,
+                trace_id=ctx.trace_id,
+                turn_id=x_turn_id,
+            )
+        )
+        return ApiResponse(
+            status=OrdersStatus.SUCCESS.value,
+            data=ReleaseHoldData(
+                hold_id=result.hold_id,
+                service_order_id=result.service_order_id,
+                status=result.status,
+                credits_released=result.credits_released,
+                available_credits=result.available_credits,
+                held_credits=result.held_credits,
+            ),
+            trace_id=ctx.trace_id,
         )
 
 
@@ -153,7 +343,7 @@ async def direct_spend_credits(
         x_trace_id=x_trace_id,
         x_turn_id=x_turn_id,
         user_id=body.user_id,
-    ) as trace_id:
+    ) as ctx:
         result = await container.direct_spend.execute(
             DirectSpendCommand(
                 user_id=body.user_id,
@@ -172,7 +362,7 @@ async def direct_spend_credits(
                 available_credits=result.available_credits,
                 held_credits=result.held_credits,
             ),
-            trace_id=trace_id,
+            trace_id=ctx.trace_id,
         )
 
 
@@ -193,7 +383,7 @@ async def get_catalog_offers(
         x_trace_id=x_trace_id,
         x_turn_id=x_turn_id,
         user_id=user_id,
-    ) as trace_id:
+    ) as ctx:
         result = await container.get_offers.execute(
             user_id=user_id,
             promo_code=promo_code,
@@ -243,7 +433,7 @@ async def get_catalog_offers(
                     for a in result.actions
                 ],
             ),
-            trace_id=trace_id,
+            trace_id=ctx.trace_id,
         )
 
 
@@ -265,7 +455,7 @@ async def get_balance_history(
         x_trace_id=x_trace_id,
         x_turn_id=x_turn_id,
         user_id=user_id,
-    ) as trace_id:
+    ) as ctx:
         result = await container.get_balance_history.execute(
             user_id=user_id,
             limit=limit,
@@ -300,5 +490,5 @@ async def get_balance_history(
                 next_cursor=result.next_cursor,
                 has_more=result.has_more,
             ),
-            trace_id=trace_id,
+            trace_id=ctx.trace_id,
         )

@@ -119,3 +119,93 @@ class BalanceHistoryResult:
     items: list[LedgerEntryDTO]
     next_cursor: str | None
     has_more: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ReserveHoldCommand:
+    user_id: str
+    action_type: ActionType
+    idempotency_key: str
+    profile_id: str | None = None
+    turn_id: str | None = None
+    caller_service: str = "conversation-brain"
+    trace_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ReserveHoldResult:
+    hold_id: str
+    service_order_id: str
+    credits_held: int
+    available_credits: int
+    held_credits: int
+    expires_at: datetime
+    orphan_timeout_sec: int
+
+
+@dataclass(frozen=True, slots=True)
+class HeartbeatHoldCommand:
+    hold_id: str
+    caller_service: str = "conversation-brain"
+
+
+@dataclass(frozen=True, slots=True)
+class HeartbeatHoldResult:
+    hold_id: str
+    status: str
+    last_heartbeat_at: datetime
+    expires_at: datetime
+    remaining_ceiling_sec: int
+
+
+@dataclass(frozen=True, slots=True)
+class CommitHoldCommand:
+    hold_id: str
+    idempotency_key: str
+    caller_service: str = "conversation-brain"
+    trace_id: str = ""
+    turn_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CommitHoldResult:
+    hold_id: str
+    service_order_id: str
+    status: str
+    credits_committed: int
+    available_credits: int
+    held_credits: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseHoldCommand:
+    hold_id: str
+    idempotency_key: str
+    reason: str | None = None
+    caller_service: str = "conversation-brain"
+    trace_id: str = ""
+    turn_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseHoldResult:
+    hold_id: str
+    service_order_id: str
+    status: str
+    credits_released: int
+    available_credits: int
+    held_credits: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseOrphanHoldsResult:
+    released_count: int
+    released_hold_ids: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class DispatchOutboxBatchResult:
+    claimed_count: int
+    delivered_count: int
+    retried_count: int
+    failed_permanent_count: int

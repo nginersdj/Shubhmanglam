@@ -7,7 +7,9 @@ from types import TracebackType
 from typing import Any, Protocol
 
 from orders_payments.domain.entities import (
+    CallbackOutboxEntry,
     CatalogItem,
+    CreditHold,
     CreditLedgerEntry,
     CreditLot,
     DiscountRule,
@@ -36,6 +38,8 @@ class WalletRepository(Protocol):
     ) -> list[CreditLot]: ...
 
     async def add_lot(self, lot: CreditLot) -> None: ...
+
+    async def get_lot_for_update(self, lot_id: str) -> CreditLot | None: ...
 
     async def update_lot(self, lot: CreditLot) -> None: ...
 
@@ -76,6 +80,44 @@ class ServiceOrderRepository(Protocol):
 
     async def get(self, service_order_id: str) -> ServiceOrder | None: ...
 
+    async def get_for_update(self, service_order_id: str) -> ServiceOrder | None: ...
+
+    async def save(self, order: ServiceOrder) -> None: ...
+
+
+class CreditHoldRepository(Protocol):
+    async def add(self, hold: CreditHold) -> None: ...
+
+    async def get(self, hold_id: str) -> CreditHold | None: ...
+
+    async def get_for_update(self, hold_id: str) -> CreditHold | None: ...
+
+    async def get_active_for_user(self, user_id: str) -> CreditHold | None: ...
+
+    async def save(self, hold: CreditHold) -> None: ...
+
+    async def list_expired_active_for_update(
+        self,
+        *,
+        orphan_cutoff: datetime,
+        now: datetime,
+        limit: int = 100,
+    ) -> list[CreditHold]: ...
+
+
+class CallbackOutboxRepository(Protocol):
+    async def add(self, entry: CallbackOutboxEntry) -> None: ...
+
+    async def claim_due_batch(
+        self,
+        *,
+        now: datetime,
+        lock_until: datetime,
+        limit: int = 50,
+    ) -> list[CallbackOutboxEntry]: ...
+
+    async def save(self, entry: CallbackOutboxEntry) -> None: ...
+
 
 class IdempotencyRepository(Protocol):
     async def get(
@@ -105,6 +147,12 @@ class OrdersUnitOfWork(Protocol):
 
     @property
     def service_orders(self) -> ServiceOrderRepository: ...
+
+    @property
+    def holds(self) -> CreditHoldRepository: ...
+
+    @property
+    def outbox(self) -> CallbackOutboxRepository: ...
 
     @property
     def idempotency(self) -> IdempotencyRepository: ...

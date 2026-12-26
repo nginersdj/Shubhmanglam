@@ -7,11 +7,14 @@ from typing import Any
 
 from sqlalchemy import nullslast, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orders_payments.adapters.db.models import (
+    CallbackOutboxModel,
     CatalogItemModel,
     CreditGrantModel,
+    CreditHoldModel,
     CreditLedgerEntryModel,
     DiscountRuleModel,
     IdempotencyRecordModel,
@@ -21,7 +24,10 @@ from orders_payments.adapters.db.models import (
     UserWalletModel,
 )
 from orders_payments.domain.entities import (
+    CallbackOutboxEntry,
     CatalogItem,
+    CreditHold,
+    CreditHoldStatus,
     CreditLedgerEntry,
     CreditLot,
     DiscountRule,
@@ -29,11 +35,13 @@ from orders_payments.domain.entities import (
     IdempotencyRecord,
     ItemKind,
     LedgerEntryType,
+    OutboxStatus,
     ServiceOrder,
     ServiceOrderStatus,
     UnlockedProfile,
     UserWallet,
 )
+from orders_payments.domain.errors import HoldAlreadyActiveError
 
 
 def _to_wallet(row: UserWalletModel) -> UserWallet:
@@ -166,6 +174,45 @@ def _to_idempotency(row: IdempotencyRecordModel) -> IdempotencyRecord:
     )
 
 
+def _to_credit_hold(row: CreditHoldModel) -> CreditHold:
+    return CreditHold(
+        id=row.id,
+        user_id=row.user_id,
+        service_order_id=row.service_order_id,
+        action_type=row.action_type,
+        profile_id=row.profile_id,
+        turn_id=row.turn_id,
+        credits_held=row.credits_held,
+        lot_allocations_json=[dict(item) for item in (row.lot_allocations_json or [])],
+        status=CreditHoldStatus(row.status),
+        release_reason=row.release_reason,
+        last_heartbeat_at=row.last_heartbeat_at,
+        expires_at=row.expires_at,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        closed_at=row.closed_at,
+    )
+
+
+def _to_outbox_entry(row: CallbackOutboxModel) -> CallbackOutboxEntry:
+    return CallbackOutboxEntry(
+        id=row.id,
+        event_id=row.event_id,
+        event_type=row.event_type,
+        target_endpoint=row.target_endpoint,
+        trace_id=row.trace_id,
+        turn_id=row.turn_id,
+        payload_json=dict(row.payload_json or {}),
+        status=OutboxStatus(row.status),
+        attempts=row.attempts,
+        run_at=row.run_at,
+        locked_until=row.locked_until,
+        last_error=row.last_error,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
 class SqlAlchemyWalletRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -263,6 +310,15 @@ class SqlAlchemyWalletRepository:
                 created_at=lot.created_at,
             )
         )
+
+    async def get_lot_for_update(self, lot_id: str) -> CreditLot | None:
+        stmt = (
+            select(CreditGrantModel)
+            .where(CreditGrantModel.id == lot_id)
+            .with_for_update()
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_lot(row) if row is not None else None
 
     async def update_lot(self, lot: CreditLot) -> None:
         stmt = (
@@ -402,6 +458,194 @@ class SqlAlchemyServiceOrderRepository:
         stmt = select(ServiceOrderModel).where(ServiceOrderModel.id == service_order_id)
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_service_order(row) if row is not None else None
+
+    async def get_for_update(self, service_order_id: str) -> ServiceOrder | None:
+        stmt = (
+            select(ServiceOrderModel)
+            .where(ServiceOrderModel.id == service_order_id)
+            .with_for_update()
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_service_order(row) if row is not None else None
+
+    async def save(self, order: ServiceOrder) -> None:
+        now = datetime.now(UTC)
+        stmt = (
+            update(ServiceOrderModel)
+            .where(ServiceOrderModel.id == order.id)
+            .values(
+                hold_id=order.hold_id,
+                status=order.status.value,
+                reversal_reason=order.reversal_reason,
+                updated_at=order.updated_at or now,
+            )
+        )
+        await self._session.execute(stmt)
+
+
+class SqlAlchemyCreditHoldRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add(self, hold: CreditHold) -> None:
+        self._session.add(
+            CreditHoldModel(
+                id=hold.id,
+                user_id=hold.user_id,
+                service_order_id=hold.service_order_id,
+                action_type=hold.action_type,
+                profile_id=hold.profile_id,
+                turn_id=hold.turn_id,
+                credits_held=hold.credits_held,
+                lot_allocations_json=[dict(a) for a in hold.lot_allocations_json],
+                status=hold.status.value,
+                release_reason=hold.release_reason,
+                last_heartbeat_at=hold.last_heartbeat_at,
+                expires_at=hold.expires_at,
+                created_at=hold.created_at,
+                updated_at=hold.updated_at,
+                closed_at=hold.closed_at,
+            )
+        )
+        try:
+            await self._session.flush()
+        except IntegrityError as exc:
+            if "uq_credit_holds_single_active" in str(exc):
+                raise HoldAlreadyActiveError() from exc
+            raise
+
+    async def get(self, hold_id: str) -> CreditHold | None:
+        stmt = select(CreditHoldModel).where(CreditHoldModel.id == hold_id)
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_credit_hold(row) if row is not None else None
+
+    async def get_for_update(self, hold_id: str) -> CreditHold | None:
+        stmt = (
+            select(CreditHoldModel)
+            .where(CreditHoldModel.id == hold_id)
+            .with_for_update()
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_credit_hold(row) if row is not None else None
+
+    async def get_active_for_user(self, user_id: str) -> CreditHold | None:
+        stmt = select(CreditHoldModel).where(
+            CreditHoldModel.user_id == user_id,
+            CreditHoldModel.status == CreditHoldStatus.ACTIVE.value,
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_credit_hold(row) if row is not None else None
+
+    async def save(self, hold: CreditHold) -> None:
+        stmt = (
+            update(CreditHoldModel)
+            .where(CreditHoldModel.id == hold.id)
+            .values(
+                status=hold.status.value,
+                release_reason=hold.release_reason,
+                last_heartbeat_at=hold.last_heartbeat_at,
+                expires_at=hold.expires_at,
+                updated_at=hold.updated_at,
+                closed_at=hold.closed_at,
+            )
+        )
+        await self._session.execute(stmt)
+
+    async def list_expired_active_for_update(
+        self,
+        *,
+        orphan_cutoff: datetime,
+        now: datetime,
+        limit: int = 100,
+    ) -> list[CreditHold]:
+        stmt = (
+            select(CreditHoldModel)
+            .where(
+                CreditHoldModel.status == CreditHoldStatus.ACTIVE.value,
+                or_(
+                    CreditHoldModel.last_heartbeat_at < orphan_cutoff,
+                    CreditHoldModel.expires_at <= now,
+                ),
+            )
+            .order_by(CreditHoldModel.created_at.asc(), CreditHoldModel.id.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_credit_hold(row) for row in rows]
+
+
+class SqlAlchemyCallbackOutboxRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add(self, entry: CallbackOutboxEntry) -> None:
+        self._session.add(
+            CallbackOutboxModel(
+                id=entry.id,
+                event_id=entry.event_id,
+                event_type=entry.event_type,
+                target_endpoint=entry.target_endpoint,
+                trace_id=entry.trace_id,
+                turn_id=entry.turn_id,
+                payload_json=dict(entry.payload_json),
+                status=entry.status.value,
+                attempts=entry.attempts,
+                run_at=entry.run_at,
+                locked_until=entry.locked_until,
+                last_error=entry.last_error,
+                created_at=entry.created_at,
+                updated_at=entry.updated_at,
+            )
+        )
+
+    async def claim_due_batch(
+        self,
+        *,
+        now: datetime,
+        lock_until: datetime,
+        limit: int = 50,
+    ) -> list[CallbackOutboxEntry]:
+        stmt = (
+            select(CallbackOutboxModel)
+            .where(
+                CallbackOutboxModel.status.in_(
+                    [OutboxStatus.PENDING.value, OutboxStatus.FAILED_RETRY.value]
+                ),
+                CallbackOutboxModel.run_at <= now,
+                or_(
+                    CallbackOutboxModel.locked_until.is_(None),
+                    CallbackOutboxModel.locked_until <= now,
+                ),
+            )
+            .order_by(CallbackOutboxModel.run_at.asc(), CallbackOutboxModel.id.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        claimed: list[CallbackOutboxEntry] = []
+        for row in rows:
+            row.locked_until = lock_until
+            row.updated_at = now
+            claimed.append(_to_outbox_entry(row))
+        if rows:
+            await self._session.flush()
+        return claimed
+
+    async def save(self, entry: CallbackOutboxEntry) -> None:
+        stmt = (
+            update(CallbackOutboxModel)
+            .where(CallbackOutboxModel.id == entry.id)
+            .values(
+                status=entry.status.value,
+                attempts=entry.attempts,
+                run_at=entry.run_at,
+                locked_until=entry.locked_until,
+                last_error=entry.last_error,
+                updated_at=entry.updated_at,
+            )
+        )
+        await self._session.execute(stmt)
 
 
 class SqlAlchemyIdempotencyRepository:

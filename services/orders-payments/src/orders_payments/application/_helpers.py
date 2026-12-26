@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from orders_payments.domain.entities import UserWallet
-from orders_payments.domain.errors import InvalidInputError, ServiceDisabledError
+from orders_payments.domain.entities import IdempotencyRecord, UserWallet
+from orders_payments.domain.errors import (
+    InsufficientCreditsError,
+    InvalidInputError,
+    ServiceDisabledError,
+)
+from orders_payments.domain.ledger_rules import LotAllocation, allocate_fifo_lots
 from orders_payments.ports.repositories import OrdersUnitOfWork
+
+IDEMPOTENCY_TTL = timedelta(days=7)
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def require_non_empty(value: str, field_name: str) -> str:
@@ -58,3 +71,68 @@ async def lock_or_create_wallet(
     if wallet is None:
         raise RuntimeError(f"Failed to lock wallet for user_id={user_id}")
     return wallet
+
+
+def check_idempotency[T](
+    record: IdempotencyRecord | None,
+    request_hash: str,
+    deserializer: Callable[[dict[str, Any]], T],
+) -> T | None:
+    if record is None:
+        return None
+    if record.request_hash != request_hash:
+        raise InvalidInputError(
+            "Idempotency key already used with a different request payload"
+        )
+    return deserializer(record.response_json)
+
+
+async def save_idempotency_200(
+    uow: OrdersUnitOfWork,
+    *,
+    operation: str,
+    idempotency_key: str,
+    request_hash: str,
+    response_json: dict[str, Any],
+    now: datetime,
+) -> None:
+    """Cache 200 Success responses only (D-025)."""
+    await uow.idempotency.save(
+        IdempotencyRecord(
+            operation=operation,
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
+            http_status=200,
+            response_json=response_json,
+            created_at=now,
+            expires_at=now + IDEMPOTENCY_TTL,
+        )
+    )
+
+
+async def allocate_and_debit_fifo_lots(
+    uow: OrdersUnitOfWork,
+    wallet: UserWallet,
+    credits_needed: int,
+    *,
+    now: datetime,
+    insufficient_message: str,
+) -> list[LotAllocation]:
+    """Validate available balance, allocate FIFO lots, and decrement lots + wallet."""
+    if wallet.available_credits < credits_needed:
+        raise InsufficientCreditsError(
+            insufficient_message,
+            details={
+                "credits_required": credits_needed,
+                "available_credits": wallet.available_credits,
+            },
+        )
+    lots = await uow.wallets.list_active_lots_for_update(wallet.user_id, now=now)
+    allocations = allocate_fifo_lots(lots, credits_needed, now=now)
+    lot_by_id = {lot.id: lot for lot in lots}
+    for alloc in allocations:
+        lot = lot_by_id[alloc.lot_id]
+        lot.remaining_credits -= alloc.credits_taken
+        await uow.wallets.update_lot(lot)
+    wallet.available_credits -= credits_needed
+    return allocations

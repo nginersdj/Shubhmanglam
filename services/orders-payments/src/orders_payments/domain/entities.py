@@ -85,6 +85,13 @@ class ManualClaimStatus(StrEnum):
     EXPIRED = "EXPIRED"
 
 
+class OutboxStatus(StrEnum):
+    PENDING = "PENDING"
+    DELIVERED = "DELIVERED"
+    FAILED_RETRY = "FAILED_RETRY"
+    FAILED_PERMANENT = "FAILED_PERMANENT"
+
+
 @dataclass(slots=True)
 class CatalogItem:
     id: str
@@ -203,3 +210,40 @@ class IdempotencyRecord:
     response_json: dict[str, Any]
     created_at: datetime
     expires_at: datetime
+
+
+@dataclass(slots=True)
+class CreditHold:
+    id: str
+    user_id: str
+    service_order_id: str
+    action_type: str
+    credits_held: int
+    lot_allocations_json: list[dict[str, Any]]
+    status: CreditHoldStatus
+    last_heartbeat_at: datetime
+    expires_at: datetime
+    created_at: datetime
+    updated_at: datetime
+    profile_id: str | None = None
+    turn_id: str | None = None
+    release_reason: str | None = None
+    closed_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class CallbackOutboxEntry:
+    id: str
+    event_id: str
+    event_type: str
+    target_endpoint: str
+    trace_id: str
+    payload_json: dict[str, Any]
+    status: OutboxStatus
+    attempts: int
+    run_at: datetime
+    created_at: datetime
+    updated_at: datetime
+    turn_id: str | None = None
+    locked_until: datetime | None = None
+    last_error: str | None = None

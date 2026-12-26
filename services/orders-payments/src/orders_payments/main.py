@@ -30,9 +30,15 @@ def create_app(
             async with resolved_container.session_factory() as session:
                 await seed_defaults(session)
                 await session.commit()
+        if resolved_container.worker_runner is not None:
+            resolved_container.worker_runner.start()
         try:
             yield
         finally:
+            if resolved_container.worker_runner is not None:
+                await resolved_container.worker_runner.stop()
+            if resolved_container.callback_client is not None:
+                await resolved_container.callback_client.aclose()
             if resolved_container.engine is not None:
                 await resolved_container.engine.dispose()
 

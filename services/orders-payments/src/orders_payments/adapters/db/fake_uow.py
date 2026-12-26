@@ -8,6 +8,11 @@ from datetime import UTC, datetime
 from types import TracebackType
 from typing import Any
 
+from shared.alerts import AlertPayload
+
+from orders_payments.adapters.clients.brain_callback_client import (
+    FakeBrainCallbackClient,
+)
 from orders_payments.adapters.db.defaults import (
     default_catalog_items,
     default_service_config,
@@ -15,20 +20,41 @@ from orders_payments.adapters.db.defaults import (
 from orders_payments.application.catalog_use_case import GetPersonalizedOffersUseCase
 from orders_payments.application.entitlement_use_case import CheckEntitlementUseCase
 from orders_payments.application.history_use_case import GetUserBalanceHistoryUseCase
+from orders_payments.application.hold_use_case import (
+    CommitHoldUseCase,
+    HeartbeatHoldUseCase,
+    ReleaseHoldUseCase,
+    ReleaseOrphanHoldsUseCase,
+    ReserveHoldUseCase,
+)
 from orders_payments.application.spend_use_case import DirectSpendCreditsUseCase
 from orders_payments.bootstrap import OrdersContainer
 from orders_payments.domain.entities import (
+    CallbackOutboxEntry,
     CatalogItem,
+    CreditHold,
+    CreditHoldStatus,
     CreditLedgerEntry,
     CreditLot,
     DiscountRule,
     IdempotencyRecord,
     ItemKind,
+    OutboxStatus,
     ServiceOrder,
     UnlockedProfile,
     UserWallet,
 )
+from orders_payments.domain.errors import HoldAlreadyActiveError
 from orders_payments.settings import OrdersSettings
+
+__all__ = [
+    "FakeAlertSink",
+    "FakeBrainCallbackClient",
+    "FakeOrdersDatabase",
+    "FakeOrdersUnitOfWork",
+    "OrdersTestHarness",
+    "build_test_harness",
+]
 
 
 class FakeOrdersDatabase:
@@ -44,6 +70,8 @@ class FakeOrdersDatabase:
         }
         self.discounts: dict[str, DiscountRule] = {}
         self.service_orders: dict[str, ServiceOrder] = {}
+        self.holds: dict[str, CreditHold] = {}
+        self.outbox: dict[str, CallbackOutboxEntry] = {}
         self.idempotency: dict[tuple[str, str], IdempotencyRecord] = {}
         self.config: dict[str, Any] = default_service_config()
         self.db_ready: bool = True
@@ -94,6 +122,10 @@ class FakeWalletRepository:
 
     async def add_lot(self, lot: CreditLot) -> None:
         self._db.lots[lot.id] = deepcopy(lot)
+
+    async def get_lot_for_update(self, lot_id: str) -> CreditLot | None:
+        lot = self._db.lots.get(lot_id)
+        return deepcopy(lot) if lot is not None else None
 
     async def update_lot(self, lot: CreditLot) -> None:
         self._db.lots[lot.id] = deepcopy(lot)
@@ -168,6 +200,101 @@ class FakeServiceOrderRepository:
         order = self._db.service_orders.get(service_order_id)
         return deepcopy(order) if order is not None else None
 
+    async def get_for_update(self, service_order_id: str) -> ServiceOrder | None:
+        return await self.get(service_order_id)
+
+    async def save(self, order: ServiceOrder) -> None:
+        self._db.service_orders[order.id] = deepcopy(order)
+
+
+class FakeCreditHoldRepository:
+    def __init__(self, db: FakeOrdersDatabase) -> None:
+        self._db = db
+
+    async def add(self, hold: CreditHold) -> None:
+        if hold.status == CreditHoldStatus.ACTIVE:
+            for existing in self._db.holds.values():
+                if (
+                    existing.user_id == hold.user_id
+                    and existing.status == CreditHoldStatus.ACTIVE
+                ):
+                    raise HoldAlreadyActiveError()
+        self._db.holds[hold.id] = deepcopy(hold)
+
+    async def get(self, hold_id: str) -> CreditHold | None:
+        hold = self._db.holds.get(hold_id)
+        return deepcopy(hold) if hold is not None else None
+
+    async def get_for_update(self, hold_id: str) -> CreditHold | None:
+        return await self.get(hold_id)
+
+    async def get_active_for_user(self, user_id: str) -> CreditHold | None:
+        for hold in self._db.holds.values():
+            if hold.user_id == user_id and hold.status == CreditHoldStatus.ACTIVE:
+                return deepcopy(hold)
+        return None
+
+    async def save(self, hold: CreditHold) -> None:
+        self._db.holds[hold.id] = deepcopy(hold)
+
+    async def list_expired_active_for_update(
+        self,
+        *,
+        orphan_cutoff: datetime,
+        now: datetime,
+        limit: int = 100,
+    ) -> list[CreditHold]:
+        matches = [
+            deepcopy(h)
+            for h in self._db.holds.values()
+            if h.status == CreditHoldStatus.ACTIVE
+            and (h.last_heartbeat_at < orphan_cutoff or h.expires_at <= now)
+        ]
+        matches.sort(key=lambda h: (h.created_at, h.id))
+        return matches[:limit]
+
+
+class FakeCallbackOutboxRepository:
+    def __init__(self, db: FakeOrdersDatabase) -> None:
+        self._db = db
+
+    async def add(self, entry: CallbackOutboxEntry) -> None:
+        self._db.outbox[entry.id] = deepcopy(entry)
+
+    async def claim_due_batch(
+        self,
+        *,
+        now: datetime,
+        lock_until: datetime,
+        limit: int = 50,
+    ) -> list[CallbackOutboxEntry]:
+        due = [
+            entry
+            for entry in self._db.outbox.values()
+            if entry.status in (OutboxStatus.PENDING, OutboxStatus.FAILED_RETRY)
+            and entry.run_at <= now
+            and (entry.locked_until is None or entry.locked_until <= now)
+        ]
+        due.sort(key=lambda e: (e.run_at, e.id))
+        claimed: list[CallbackOutboxEntry] = []
+        for entry in due[:limit]:
+            entry.locked_until = lock_until
+            claimed.append(deepcopy(entry))
+        return claimed
+
+    async def save(self, entry: CallbackOutboxEntry) -> None:
+        self._db.outbox[entry.id] = deepcopy(entry)
+
+
+class FakeAlertSink:
+    """In-memory AlertSink capturing emitted operational alerts."""
+
+    def __init__(self) -> None:
+        self.alerts: list[AlertPayload] = []
+
+    async def emit(self, alert: AlertPayload) -> None:
+        self.alerts.append(alert)
+
 
 class FakeIdempotencyRepository:
     def __init__(self, db: FakeOrdersDatabase) -> None:
@@ -209,6 +336,8 @@ class FakeOrdersUnitOfWork:
         self.catalog = FakeCatalogRepository(db)
         self.discounts = FakeDiscountRepository(db)
         self.service_orders = FakeServiceOrderRepository(db)
+        self.holds = FakeCreditHoldRepository(db)
+        self.outbox = FakeCallbackOutboxRepository(db)
         self.idempotency = FakeIdempotencyRepository(db)
         self.config = FakeConfigRepository(db)
 
@@ -259,6 +388,7 @@ def build_test_harness(
     async def check_db_ready() -> bool:
         return db.db_ready
 
+    alert_sink = FakeAlertSink()
     container = OrdersContainer(
         settings=cfg,
         check_entitlement=CheckEntitlementUseCase(uow_factory),
@@ -266,5 +396,13 @@ def build_test_harness(
         get_offers=GetPersonalizedOffersUseCase(uow_factory),
         get_balance_history=GetUserBalanceHistoryUseCase(uow_factory),
         check_db_ready=check_db_ready,
+        reserve_hold=ReserveHoldUseCase(uow_factory),
+        heartbeat_hold=HeartbeatHoldUseCase(uow_factory),
+        commit_hold=CommitHoldUseCase(uow_factory),
+        release_hold=ReleaseHoldUseCase(uow_factory),
+        release_orphan_holds=ReleaseOrphanHoldsUseCase(
+            uow_factory, alert_sink=alert_sink
+        ),
+        alert_sink=alert_sink,
     )
     return OrdersTestHarness(db=db, container=container)
