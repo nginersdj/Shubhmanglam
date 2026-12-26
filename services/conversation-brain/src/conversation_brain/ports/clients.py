@@ -108,6 +108,7 @@ class SpendCreditsResult:
     status: str
     credits_spent: int
     available_credits: int = 0
+    service_order_id: str | None = None
     ledger_entry_id: str | None = None
 
 

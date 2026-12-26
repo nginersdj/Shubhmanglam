@@ -73,7 +73,7 @@ class CompactionService:
             llm_inputs={"history": history},
             trace_id=trace_id,
             turn_id=turn_id,
-            pass_correlation=False,
+            pass_correlation=True,
             emit_alert=True,
             fail_event="context_compaction_llm_failed",
             ok_event="context_compacted",

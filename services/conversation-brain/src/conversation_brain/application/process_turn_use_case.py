@@ -50,6 +50,7 @@ from conversation_brain.domain.priority_gates import (
     GateDecision,
     evaluate_priority_gates,
 )
+from conversation_brain.domain.probing_rules import build_interactive_buttons
 from conversation_brain.domain.state_machine import (
     ConsentStatus,
     FlowStage,
@@ -381,10 +382,15 @@ class ProcessTurnUseCase:
         if downstream_reply is not None and (
             downstream_reply.text is not None or downstream_reply.media_id is not None
         ):
+            msg_type = (
+                "interactive"
+                if downstream_reply.interactive is not None
+                else downstream_reply.message_type
+            )
             await self._gateway_client.send_message(
                 channel=item.channel,
                 channel_user_id=item.channel_user_id,
-                message_type=downstream_reply.message_type,
+                message_type=msg_type,
                 idempotency_key=f"msg:{item.turn_id}:reply:a1",
                 text=downstream_reply.text,
                 media_id=downstream_reply.media_id,
@@ -504,15 +510,16 @@ class ProcessTurnUseCase:
             and lang_decision.interactive_buttons
             and reply.interactive is None
         ):
+            body_text = reply.text or "Please choose an option:"
             reply = TurnReply(
                 text=reply.text,
                 media_id=reply.media_id,
-                message_type=reply.message_type,
+                message_type="interactive",
                 caption=reply.caption,
-                interactive={
-                    "type": "buttons",
-                    "buttons": list(lang_decision.interactive_buttons),
-                },
+                interactive=build_interactive_buttons(
+                    body_text,
+                    list(lang_decision.interactive_buttons),
+                ),
             )
 
         if reply is not None and (reply.text or reply.media_id):
@@ -826,23 +833,6 @@ class ProcessTurnUseCase:
                     ),
                     None,
                 )
-
-        if (
-            active_profile is not None
-            and profile_is_confirmed
-            and active_profile.relationship != "self"
-            and self._orders_client is not None
-        ):
-            return (
-                await self._birth_service.handle_family_profile_reading_hold(
-                    uow,
-                    user=user,
-                    state=state,
-                    profile=active_profile,
-                    item=item,
-                ),
-                None,
-            )
 
         if active_profile is not None and profile_is_confirmed:
             if state.stage == FlowStage.PROBING:

@@ -56,12 +56,12 @@ def _get_credits_released_use_case(request: Request) -> CreditsReleasedUseCase:
     return uc
 
 
-def _require_orders_caller(caller_service: str) -> None:
-    if caller_service != "orders-payments":
+def _require_caller(caller_service: str, expected: str) -> None:
+    if caller_service != expected:
         raise DomainError(
             http_status=403,
             domain_status="Forbidden",
-            message="Only orders-payments may call this endpoint",
+            message=f"Only {expected} may call this endpoint",
             code="FORBIDDEN_CALLER",
         )
 
@@ -123,10 +123,11 @@ async def receive_turn(
 )
 async def callback_delivery_status(
     signal: DeliveryUpdatedSignal,
-    _caller_service: Annotated[str, Depends(verify_internal_api_key)],
+    caller_service: Annotated[str, Depends(verify_internal_api_key)],
     use_case: Annotated[DeliveryStatusUseCase, Depends(_get_delivery_status_use_case)],
     x_trace_id: Annotated[str | None, Header(alias="X-Trace-Id")] = None,
 ) -> ApiResponse[CallbackAckData]:
+    _require_caller(caller_service, "messaging-gateway")
     trace_id = x_trace_id or signal.trace_id
     payload = signal.payload
     command = DeliveryStatusCommand(
@@ -163,7 +164,7 @@ async def callback_payment_confirmed(
     ],
     x_trace_id: Annotated[str | None, Header(alias="X-Trace-Id")] = None,
 ) -> ApiResponse[CallbackAckData]:
-    _require_orders_caller(caller_service)
+    _require_caller(caller_service, "orders-payments")
     trace_id = x_trace_id or signal.trace_id
     payload = signal.payload
     command = PaymentConfirmedCommand(
@@ -201,7 +202,7 @@ async def callback_credits_released(
     ],
     x_trace_id: Annotated[str | None, Header(alias="X-Trace-Id")] = None,
 ) -> ApiResponse[CallbackAckData]:
-    _require_orders_caller(caller_service)
+    _require_caller(caller_service, "orders-payments")
     trace_id = x_trace_id or signal.trace_id
     payload = signal.payload
     command = CreditsReleasedCommand(

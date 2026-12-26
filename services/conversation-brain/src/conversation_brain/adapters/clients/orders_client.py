@@ -163,11 +163,15 @@ class HttpOrdersClient:
         )
         data = payload.get("data")
         data_dict = data if isinstance(data, dict) else {}
+        service_order_id = data_dict.get("service_order_id")
         ledger_id = data_dict.get("ledger_entry_id")
         return SpendCreditsResult(
             status=domain_status,
             credits_spent=int(data_dict.get("credits_spent") or 0),
             available_credits=int(data_dict.get("available_credits") or 0),
+            service_order_id=(
+                str(service_order_id) if service_order_id is not None else None
+            ),
             ledger_entry_id=str(ledger_id) if ledger_id is not None else None,
         )
 

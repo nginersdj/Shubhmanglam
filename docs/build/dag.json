@@ -957,10 +957,33 @@
       ]
     },
     {
+      "id": "3.2c-fix1",
+      "phase": "P7",
+      "title": "conversation-brain Interactive Buttons, HTTP Timeouts, Family Hold, Post-Pay Notice, Outbox Dedup & LOW Cleanups",
+      "depends_on": ["3.2c"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/messaging-gateway.yaml",
+        "docs/tech/contracts/api/orders-payments.yaml",
+        "docs/tech/contracts/api/conversation-brain.yaml",
+        "docs/build/phases/P7/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "conversation-brain#fix1"
+      ]
+    },
+    {
       "id": "3.3",
       "phase": "P8",
       "title": "conversation-brain Legacy, Conversational v2 & Agent Trial / Shadow Flows",
-      "depends_on": ["3.2c"],
+      "depends_on": ["3.2c-fix1"],
       "folders": [
         "services/conversation-brain/",
         "docker-compose.yml"

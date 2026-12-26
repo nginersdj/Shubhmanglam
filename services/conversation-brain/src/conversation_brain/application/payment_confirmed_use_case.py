@@ -138,6 +138,7 @@ class PaymentConfirmedUseCase:
                         "order_id": command.order_id,
                         "pack_id": command.pack_id,
                         "credits_granted": command.credits_granted,
+                        "pre_payment_confirmed": False,
                     },
                     run_at=now + timedelta(seconds=settle_sec),
                     status=DelayedJobStatus.PENDING,

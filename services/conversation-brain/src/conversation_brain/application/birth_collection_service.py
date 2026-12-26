@@ -34,6 +34,7 @@ from conversation_brain.domain.errors import (
     OrdersTransientError,
 )
 from conversation_brain.domain.probing_rules import (
+    build_interactive_buttons,
     parse_precautionary_choice,
     precautionary_buttons,
 )
@@ -166,9 +167,11 @@ class BirthCollectionService:
             profile.confirmation_status = ProfileConfirmStatus.PENDING_CONFIRM.value
             profile.readback_count = 1
             await uow.profiles.save(profile)
+            summary = format_readback_summary(profile)
             return TurnReply(
-                text=format_readback_summary(profile),
-                interactive=_readback_buttons(),
+                text=summary,
+                message_type="interactive",
+                interactive=_readback_buttons(summary),
             )
 
         await uow.profiles.save(profile)
@@ -327,12 +330,14 @@ class BirthCollectionService:
             "timezone": profile.timezone,
         }
         state.stage = FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
+        prompt = (
+            f"Janam details update karne mein {ent.credits_required} credit "
+            "lagega. Kya aap aage badhna chahte hain?"
+        )
         return TurnReply(
-            text=(
-                f"Janam details update karne mein {ent.credits_required} credit "
-                "lagega. Kya aap aage badhna chahte hain?"
-            ),
-            interactive=precautionary_buttons(),
+            text=prompt,
+            message_type="interactive",
+            interactive=precautionary_buttons(prompt),
         )
 
     async def handle_precautionary_reply(
@@ -357,9 +362,11 @@ class BirthCollectionService:
             return TurnReply(text="Theek hai, koi badlav nahi kiya gaya hai.")
 
         if choice != "confirm":
+            prompt = "Kripya Confirm ya Cancel par tap karein."
             return TurnReply(
-                text="Kripya Confirm ya Cancel par tap karein.",
-                interactive=precautionary_buttons(),
+                text=prompt,
+                message_type="interactive",
+                interactive=precautionary_buttons(prompt),
             )
 
         profile_id = str(pending.get("profile_id") or "")
@@ -453,80 +460,6 @@ class BirthCollectionService:
         state.stage = FlowStage.POST_OVERVIEW
         return TurnReply(text="Aapki janam details safaltapoorvak update ho gayi hain.")
 
-    async def handle_family_profile_reading_hold(
-        self,
-        uow: BrainUnitOfWork,
-        *,
-        user: UserAccount,
-        state: ConversationState,
-        profile: BirthProfile,
-        item: TurnQueueItem,
-    ) -> TurnReply:
-        _ = uow
-        if self._orders_client is None:
-            return TurnReply(text="Aapki reading abhi uplabdh nahi hai.")
-
-        try:
-            ent = await self._orders_client.check_entitlement(
-                user_id=user.user_id,
-                action_type="profile_unlock_and_reading",
-                profile_id=profile.profile_id,
-                trace_id=item.trace_id,
-                turn_id=item.turn_id,
-            )
-        except (OrdersConflictError, OrdersTransientError, OrdersPermanentError) as exc:
-            await self._emit_orders_alert(item=item, reason=exc.domain_status)
-            return TurnReply(
-                text=(
-                    "Kshama karein, abhi credits check nahi ho pa rahe hain. "
-                    "Kripya thodi der baad dobara koshish karein."
-                )
-            )
-
-        if not ent.eligible:
-            return TurnReply(
-                text=(
-                    "Is parivar ke sadasya ki reading ke liye credits chahiye. "
-                    "Kripya credits recharge karein."
-                )
-            )
-
-        action_type = (
-            "deep_question"
-            if ent.profile_already_unlocked
-            else ent.resolved_action_type
-        )
-        try:
-            hold = await self._orders_client.reserve_hold(
-                user_id=user.user_id,
-                action_type=action_type,
-                profile_id=profile.profile_id,
-                idempotency_key=f"hold:{item.turn_id}",
-                turn_id=item.turn_id,
-                trace_id=item.trace_id,
-            )
-        except OrdersConflictError:
-            return TurnReply(
-                text=(
-                    "Aapke wallet mein paryapt credits nahi hain ya ek reading "
-                    "pehle se chal rahi hai. Kripya thodi der baad koshish karein."
-                )
-            )
-        except (OrdersTransientError, OrdersPermanentError) as exc:
-            await self._emit_orders_alert(item=item, reason=exc.domain_status)
-            return TurnReply(
-                text=(
-                    "Kshama karein, abhi credit hold reserve nahi ho pa raha hai. "
-                    "Kripya thodi der baad dobara koshish karein."
-                )
-            )
-
-        state.active_hold_id = hold.hold_id
-        state.active_turn_is_paid = True
-        return TurnReply(
-            text="Aapki reading taiyaar ki ja rahi hai, kripya prateeksha karein."
-        )
-
     async def _collect_and_progress(
         self,
         uow: BrainUnitOfWork,
@@ -608,9 +541,11 @@ class BirthCollectionService:
             profile.confirmation_status = ProfileConfirmStatus.PENDING_CONFIRM.value
             profile.readback_count = 1
             await uow.profiles.save(profile)
+            summary = format_readback_summary(profile)
             return TurnReply(
-                text=format_readback_summary(profile),
-                interactive=_readback_buttons(),
+                text=summary,
+                message_type="interactive",
+                interactive=_readback_buttons(summary),
             )
 
         await uow.profiles.save(profile)
@@ -680,17 +615,21 @@ class BirthCollectionService:
             profile.confirmation_status = ProfileConfirmStatus.PENDING_CONFIRM.value
             profile.readback_count = 1
             await uow.profiles.save(profile)
+            summary = format_readback_summary(profile)
             return TurnReply(
-                text=format_readback_summary(profile),
-                interactive=_readback_buttons(),
+                text=summary,
+                message_type="interactive",
+                interactive=_readback_buttons(summary),
             )
 
         profile.readback_count += 1
         if profile.readback_count < auto_confirm_readback_count:
             await uow.profiles.save(profile)
+            summary = format_readback_summary(profile)
             return TurnReply(
-                text=format_readback_summary(profile),
-                interactive=_readback_buttons(),
+                text=summary,
+                message_type="interactive",
+                interactive=_readback_buttons(summary),
             )
 
         if (
@@ -926,14 +865,14 @@ def _profile_has_required_fields(profile: BirthProfile) -> bool:
     )
 
 
-def _readback_buttons() -> dict[str, Any]:
-    return {
-        "type": "buttons",
-        "buttons": [
+def _readback_buttons(body_text: str) -> dict[str, Any]:
+    return build_interactive_buttons(
+        body_text,
+        [
             {"id": "birth_confirm", "title": "Confirm"},
             {"id": "birth_fix", "title": "Fix"},
         ],
-    }
+    )
 
 
 def _format_city_candidates(candidates: list[dict[str, Any]]) -> str:

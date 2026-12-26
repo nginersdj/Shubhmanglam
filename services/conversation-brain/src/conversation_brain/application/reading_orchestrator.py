@@ -91,6 +91,29 @@ class ReadingExecutionRequest:
     topic: str
 
 
+def _resolve_requested_action(profile: BirthProfile) -> str:
+    return (
+        "profile_unlock_and_reading"
+        if profile.relationship != "self"
+        else "deep_question"
+    )
+
+
+def _resolve_entitled_action(ent: Any, requested_action: str) -> str:
+    return (
+        "deep_question"
+        if ent.profile_already_unlocked
+        else str(ent.resolved_action_type or requested_action)
+    )
+
+
+def _build_precautionary_prompt(credits_required: int) -> str:
+    return (
+        f"Is gehre prashna ki reading mein {credits_required} credit "
+        "lagega. Kya aap aage badhna chahte hain?"
+    )
+
+
 def _extract_llm_text(response: dict[str, Any]) -> str:
     val = response.get("result_text")
     if val is None:
@@ -256,10 +279,11 @@ class ReadingOrchestrator:
         if self._orders_client is None:
             return TurnReply(text="Namaste! Aap apna sawaal pooch sakte hain."), None
 
+        requested_action = _resolve_requested_action(profile)
         try:
             ent = await self._orders_client.check_entitlement(
                 user_id=user.user_id,
-                action_type="deep_question",
+                action_type=requested_action,
                 profile_id=profile.profile_id,
                 trace_id=item.trace_id,
                 turn_id=item.turn_id,
@@ -396,7 +420,7 @@ class ReadingOrchestrator:
             )
 
         topic = detect_topic(text)
-        action_type = ent.resolved_action_type or "deep_question"
+        action_type = _resolve_entitled_action(ent, requested_action)
         state.pending_precautionary_json = {
             "action_type": action_type,
             "credits_required": ent.credits_required,
@@ -413,13 +437,12 @@ class ReadingOrchestrator:
             stage=FlowStage.AWAITING_PRECAUTIONARY_CONFIRM.value,
             status="awaiting_confirm",
         )
+        prompt = _build_precautionary_prompt(ent.credits_required)
         return (
             TurnReply(
-                text=(
-                    f"Is gehre prashna ki reading mein {ent.credits_required} credit "
-                    "lagega. Kya aap aage badhna chahte hain?"
-                ),
-                interactive=precautionary_buttons(),
+                text=prompt,
+                message_type="interactive",
+                interactive=precautionary_buttons(prompt),
             ),
             None,
         )
@@ -463,10 +486,12 @@ class ReadingOrchestrator:
             )
 
         if choice != "confirm":
+            prompt = "Kripya Confirm ya Cancel par tap karein."
             return (
                 TurnReply(
-                    text="Kripya Confirm ya Cancel par tap karein.",
-                    interactive=precautionary_buttons(),
+                    text=prompt,
+                    message_type="interactive",
+                    interactive=precautionary_buttons(prompt),
                 ),
                 None,
             )
@@ -681,15 +706,7 @@ class ReadingOrchestrator:
                 overrides=overrides,
             )
             if refusal:
-                await self._settle_hold_with_outbox(
-                    hold_id=hold_id,
-                    action=OutboxAction.RELEASE,
-                    idempotency_key=f"release:{req.item.turn_id}",
-                    reason="caller_release",
-                    trace_id=req.item.trace_id,
-                    turn_id=req.item.turn_id,
-                )
-                await self._reset_stage_after_abort(req.user.user_id)
+                await self._record_and_release_hold(req=req, hold_id=hold_id)
                 await self._send_text(
                     req.item,
                     idempotency_key=f"msg:{req.item.turn_id}:refusal:a1",
@@ -735,15 +752,9 @@ class ReadingOrchestrator:
                     reason=abort_state["reason"],
                 )
                 if abort_state["reason"] != "hold_expired":
-                    await self._settle_hold_with_outbox(
-                        hold_id=hold_id,
-                        action=OutboxAction.RELEASE,
-                        idempotency_key=f"release:{req.item.turn_id}",
-                        reason="caller_release",
-                        trace_id=req.item.trace_id,
-                        turn_id=req.item.turn_id,
-                    )
-                await self._reset_stage_after_abort(req.user.user_id)
+                    await self._record_and_release_hold(req=req, hold_id=hold_id)
+                else:
+                    await self._reset_stage_after_abort(req.user.user_id)
                 await self._send_text(
                     req.item,
                     idempotency_key=f"msg:{req.item.turn_id}:apology:a1",
@@ -1176,19 +1187,7 @@ class ReadingOrchestrator:
             return
 
         # Part 1 Failed: record notified_released_holds BEFORE release_hold (D-025)
-        async with self._uow_factory() as uow:
-            await uow.notified_released_holds.record(hold_id)
-            await uow.commit()
-
-        await self._settle_hold_with_outbox(
-            hold_id=hold_id,
-            action=OutboxAction.RELEASE,
-            idempotency_key=f"release:{turn_id}",
-            reason="caller_release",
-            trace_id=req.item.trace_id,
-            turn_id=turn_id,
-        )
-        await self._reset_stage_after_abort(req.user.user_id)
+        await self._record_and_release_hold(req=req, hold_id=hold_id)
         await self._send_text(
             req.item,
             idempotency_key=f"msg:{turn_id}:apology:a1",
@@ -1298,6 +1297,7 @@ class ReadingOrchestrator:
         user_id: str,
         question: str,
         job_id: str,
+        pre_payment_confirmed: bool = False,
     ) -> None:
         """Trigger a post-payment reading from a delayed_flow_jobs worker."""
         async with self._uow_factory() as uow:
@@ -1311,6 +1311,54 @@ class ReadingOrchestrator:
             )
         if profile is None:
             return
+
+        requested_action = _resolve_requested_action(profile)
+        topic = detect_topic(question)
+
+        if not pre_payment_confirmed:
+            credits_required = 1
+            action_type = requested_action
+            if self._orders_client is not None:
+                try:
+                    ent = await self._orders_client.check_entitlement(
+                        user_id=user_id,
+                        action_type=requested_action,
+                        profile_id=profile.profile_id,
+                    )
+                    credits_required = ent.credits_required or 1
+                    action_type = _resolve_entitled_action(ent, requested_action)
+                except (
+                    OrdersConflictError,
+                    OrdersTransientError,
+                    OrdersPermanentError,
+                ):
+                    pass
+
+            async with self._uow_factory() as uow:
+                st = await uow.states.get_for_update(user_id)
+                if st is not None:
+                    st.pending_precautionary_json = {
+                        "action_type": action_type,
+                        "credits_required": credits_required,
+                        "profile_id": profile.profile_id,
+                        "question": question,
+                        "topic": topic,
+                    }
+                    st.stage = FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
+                    await uow.states.save(st)
+                await uow.commit()
+
+            prompt = _build_precautionary_prompt(credits_required)
+            await self._gateway_client.send_message(
+                channel=user.channel,
+                channel_user_id=user.channel_user_id,
+                message_type="interactive",
+                idempotency_key=f"msg:postpay:{job_id}:precautionary:a1",
+                text=prompt,
+                interactive=precautionary_buttons(prompt),
+            )
+            return
+
         turn_id = generate_id("trn_")
         item = TurnQueueItem(
             turn_id=turn_id,
@@ -1329,9 +1377,9 @@ class ReadingOrchestrator:
                 user=user,
                 profile=profile,
                 item=item,
-                action_type="deep_question",
+                action_type=requested_action,
                 question=question,
-                topic=detect_topic(question),
+                topic=topic,
             )
         )
 
@@ -1485,15 +1533,15 @@ class ReadingOrchestrator:
             )
             await uow.commit()
 
-    async def _release_and_apologize(
+    async def _record_and_release_hold(
         self,
         *,
         req: ReadingExecutionRequest,
         hold_id: str,
-        apology: str,
-        alert_category: str,
-        alert_message: str,
     ) -> None:
+        async with self._uow_factory() as uow:
+            await uow.notified_released_holds.record(hold_id)
+            await uow.commit()
         await self._settle_hold_with_outbox(
             hold_id=hold_id,
             action=OutboxAction.RELEASE,
@@ -1503,6 +1551,17 @@ class ReadingOrchestrator:
             turn_id=req.item.turn_id,
         )
         await self._reset_stage_after_abort(req.user.user_id)
+
+    async def _release_and_apologize(
+        self,
+        *,
+        req: ReadingExecutionRequest,
+        hold_id: str,
+        apology: str,
+        alert_category: str,
+        alert_message: str,
+    ) -> None:
+        await self._record_and_release_hold(req=req, hold_id=hold_id)
         await self._alert_sink.emit(
             AlertPayload(
                 service="conversation-brain",

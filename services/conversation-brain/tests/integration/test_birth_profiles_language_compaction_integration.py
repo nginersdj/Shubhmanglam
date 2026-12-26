@@ -294,6 +294,14 @@ async def test_3_2a_16_postgres_birth_collection_edit_and_family_profile() -> No
             assert user_row.active_profile_id == daughter_row.profile_id
             daughter_row.confirmation_status = ProfileConfirmStatus.CONFIRMED.value
             daughter_row.kundli_id = "knd_daughter_pg"
+            state_row = (
+                await verify_sess.execute(
+                    select(ConversationStateModel).where(
+                        ConversationStateModel.user_id == uid
+                    )
+                )
+            ).scalar_one()
+            state_row.stage = FlowStage.POST_OVERVIEW.value
             await verify_sess.commit()
 
         orders.entitlement_responses.append(
@@ -311,6 +319,14 @@ async def test_3_2a_16_postgres_birth_collection_edit_and_family_profile() -> No
             session_factory,
             user_id=uid,
             text_body="Please give my daughter's education reading now",
+        )
+        await uc.claim_and_process_next()
+        assert len(orders.reserve_hold_calls) == 0
+
+        await _enqueue_db_turn(
+            session_factory,
+            user_id=uid,
+            text_body="confirm",
         )
         await uc.claim_and_process_next()
 

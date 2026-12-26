@@ -253,6 +253,7 @@ class FakeOrdersClient:
             status="Success",
             credits_spent=1,
             available_credits=9,
+            service_order_id="srv_fake_1",
             ledger_entry_id="led_fake_1",
         )
 

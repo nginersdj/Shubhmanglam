@@ -59,6 +59,17 @@ class HttpMessagingGatewayClient:
         status = str(payload.get("status") or "Failed")
         data = payload.get("data")
         data_dict = data if isinstance(data, dict) else {}
+        error = payload.get("error")
+        error_message = (
+            str(error["message"])
+            if isinstance(error, dict) and error.get("message") is not None
+            else None
+        )
+        fallback_reason = (
+            str(data_dict["failure_reason"])
+            if data_dict.get("failure_reason") is not None
+            else None
+        )
         return SendMessageResult(
             status=status,
             message_id=(
@@ -66,11 +77,7 @@ class HttpMessagingGatewayClient:
                 if data_dict.get("message_id") is not None
                 else None
             ),
-            failure_reason=(
-                str(data_dict["failure_reason"])
-                if data_dict.get("failure_reason") is not None
-                else None
-            ),
+            failure_reason=error_message or fallback_reason,
         )
 
     async def show_typing(

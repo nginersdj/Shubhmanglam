@@ -28,6 +28,7 @@ class PostPaymentReadingStarter(Protocol):
         user_id: str,
         question: str,
         job_id: str,
+        pre_payment_confirmed: bool = False,
     ) -> None: ...
 
 
@@ -132,6 +133,9 @@ class DelayedFlowUseCase:
                 if state is not None and state.pending_payment_question
                 else "Mujhe meri kundli ke baare mein vistar se bataiye."
             )
+            pre_payment_confirmed = bool(
+                job.payload_json.get("pre_payment_confirmed", False)
+            )
 
             if paid_probe_enabled:
                 await self._gateway_client.send_message(
@@ -151,7 +155,10 @@ class DelayedFlowUseCase:
                             job_id=generate_id("djob_"),
                             user_id=job.user_id,
                             job_type="paid_probe_timeout",
-                            payload_json={"question": question},
+                            payload_json={
+                                "question": question,
+                                "pre_payment_confirmed": pre_payment_confirmed,
+                            },
                             run_at=now + timedelta(seconds=paid_probe_timeout_sec),
                             status=DelayedJobStatus.PENDING,
                             created_at=now,
@@ -167,6 +174,7 @@ class DelayedFlowUseCase:
                 user_id=job.user_id,
                 question=question,
                 job_id=job.job_id,
+                pre_payment_confirmed=pre_payment_confirmed,
             )
             await self._mark_job(job, DelayedJobStatus.COMPLETED)
             return
@@ -180,10 +188,14 @@ class DelayedFlowUseCase:
                     else "Mujhe meri kundli ke baare mein vistar se bataiye."
                 )
             )
+            pre_payment_confirmed = bool(
+                job.payload_json.get("pre_payment_confirmed", False)
+            )
             await self._reading_orchestrator.start_post_payment_reading(
                 user_id=job.user_id,
                 question=question,
                 job_id=job.job_id,
+                pre_payment_confirmed=pre_payment_confirmed,
             )
             await self._mark_job(job, DelayedJobStatus.COMPLETED)
             return

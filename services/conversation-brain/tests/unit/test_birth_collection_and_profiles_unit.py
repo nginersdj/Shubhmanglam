@@ -807,8 +807,9 @@ async def test_3_2a_7_family_profile_free_creation_and_atomic_unlock_hold() -> N
     if daughter.confirmation_status != ProfileConfirmStatus.CONFIRMED.value:
         daughter.confirmation_status = ProfileConfirmStatus.CONFIRMED.value
         daughter.kundli_id = "knd_daughter"
+    store.states[uid].stage = FlowStage.POST_OVERVIEW
 
-    # (b) First reading when not unlocked -> atomic profile_unlock_and_reading
+    # (b) First reading when not unlocked -> precautionary confirm, then atomic hold
     orders.entitlement_responses.append(
         EntitlementCheckResult(
             eligible=True,
@@ -820,17 +821,28 @@ async def test_3_2a_7_family_profile_free_creation_and_atomic_unlock_hold() -> N
             profile_already_unlocked=False,
         )
     )
-    tid_first = _enqueue_turn(
+    _enqueue_turn(
         store,
         user_id=uid,
         text="Please give my daughter's education reading now",
+    )
+    await uc.claim_and_process_next()
+    assert store.states[uid].stage == FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
+    assert len(orders.reserve_hold_calls) == 0
+
+    tid_first_confirm = _enqueue_turn(
+        store,
+        user_id=uid,
+        text="confirm",
     )
     await uc.claim_and_process_next()
 
     assert len(orders.reserve_hold_calls) == 1
     assert orders.reserve_hold_calls[0]["action_type"] == "profile_unlock_and_reading"
     assert orders.reserve_hold_calls[0]["profile_id"] == daughter.profile_id
-    assert orders.reserve_hold_calls[0]["idempotency_key"] == f"hold:{tid_first}"
+    assert (
+        orders.reserve_hold_calls[0]["idempotency_key"] == f"hold:{tid_first_confirm}"
+    )
 
     # (c) Later reading when already unlocked -> deep_question (no double-unlock)
     orders.entitlement_responses.append(
@@ -844,13 +856,24 @@ async def test_3_2a_7_family_profile_free_creation_and_atomic_unlock_hold() -> N
             profile_already_unlocked=True,
         )
     )
-    tid_second = _enqueue_turn(
+    _enqueue_turn(
         store,
         user_id=uid,
         text="Tell me about my daughter's health this year",
     )
     await uc.claim_and_process_next()
+    assert store.states[uid].stage == FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
+    assert len(orders.reserve_hold_calls) == 1
+
+    tid_second_confirm = _enqueue_turn(
+        store,
+        user_id=uid,
+        text="confirm",
+    )
+    await uc.claim_and_process_next()
 
     assert len(orders.reserve_hold_calls) == 2
     assert orders.reserve_hold_calls[1]["action_type"] == "deep_question"
-    assert orders.reserve_hold_calls[1]["idempotency_key"] == f"hold:{tid_second}"
+    assert (
+        orders.reserve_hold_calls[1]["idempotency_key"] == f"hold:{tid_second_confirm}"
+    )

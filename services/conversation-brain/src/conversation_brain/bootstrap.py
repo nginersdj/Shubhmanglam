@@ -193,7 +193,7 @@ def build_container(
             caller_service="conversation-brain",
             internal_api_key=resolved_settings.internal_api_key,
             base_url=resolved_settings.astrology_kundli_url,
-            timeout_seconds=15.0,
+            timeout_seconds=25.0,
         )
         owned_http_clients.append(astro_http)
         astrology_client = HttpAstrologyClient(astro_http)
@@ -203,7 +203,7 @@ def build_container(
             caller_service="conversation-brain",
             internal_api_key=resolved_settings.internal_api_key,
             base_url=resolved_settings.llm_service_url,
-            timeout_seconds=30.0,
+            timeout_seconds=130.0,
         )
         owned_http_clients.append(llm_http)
         llm_client = HttpLlmClient(llm_http)

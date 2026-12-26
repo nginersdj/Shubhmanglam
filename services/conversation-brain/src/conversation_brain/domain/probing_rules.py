@@ -224,15 +224,27 @@ def is_repeat_last_reading_request(text: str) -> bool:
     return any(marker in lowered for marker in _REPEAT_MARKERS)
 
 
-def precautionary_buttons() -> dict[str, Any]:
-    """Return standard Confirm/Cancel interactive button payload."""
+def build_interactive_buttons(
+    body_text: str,
+    buttons: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Build an InteractiveButtonsPayload conforming to messaging-gateway.yaml."""
     return {
-        "type": "buttons",
-        "buttons": [
+        "subtype": "buttons",
+        "body_text": body_text,
+        "buttons": buttons,
+    }
+
+
+def precautionary_buttons(body_text: str) -> dict[str, Any]:
+    """Return standard Confirm/Cancel interactive button payload."""
+    return build_interactive_buttons(
+        body_text,
+        [
             {"id": "precautionary_confirm", "title": "Confirm"},
             {"id": "precautionary_cancel", "title": "Cancel"},
         ],
-    }
+    )
 
 
 def parse_precautionary_choice(
