@@ -17,6 +17,28 @@ class MediaStoreResult:
 
 
 @dataclass(slots=True)
+class MediaTempLinkResult:
+    """Outcome of POST /v1/media/{media_id}/temp-link."""
+
+    status: str
+    download_url: str | None = None
+    file_type: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+@dataclass(slots=True)
+class MediaDownloadResult:
+    """Outcome of GET {download_url} ephemeral media download."""
+
+    ok: bool
+    data: bytes | None = None
+    content_type: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+@dataclass(slots=True)
 class SttResult:
     """Outcome of POST /v1/stt."""
 
@@ -51,6 +73,20 @@ class MediaStorageClient(Protocol):
         idempotency_key: str,
         trace_id: str,
     ) -> MediaStoreResult: ...
+
+    async def get_temp_link(
+        self,
+        *,
+        media_id: str,
+        trace_id: str,
+    ) -> MediaTempLinkResult: ...
+
+    async def download_temp_bytes(
+        self,
+        *,
+        download_url: str,
+        trace_id: str,
+    ) -> MediaDownloadResult: ...
 
 
 class VoiceSpeechClient(Protocol):

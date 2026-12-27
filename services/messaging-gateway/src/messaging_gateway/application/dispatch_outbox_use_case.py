@@ -35,6 +35,10 @@ class DispatchOutboxUseCase:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._max_attempts = max_attempts
 
+    async def execute(self, *, batch_size: int = 10) -> int:
+        """Alias for execute_once()."""
+        return await self.execute_once(batch_size=batch_size)
+
     async def execute_once(self, *, batch_size: int = 10) -> int:
         """Claim due outbox events and deliver them to conversation-brain."""
         now = self._clock()

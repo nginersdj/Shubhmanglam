@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from shared.logging import get_logger
 
@@ -17,7 +19,11 @@ from messaging_gateway.application.fetch_voice_media_use_case import (
 from messaging_gateway.application.flush_burst_use_case import (
     FlushBurstUseCase,
 )
+from messaging_gateway.application.prune_records_use_case import (
+    PruneRecordsUseCase,
+)
 from messaging_gateway.worker.tasks import (
+    run_daily_prune,
     run_dispatch_outbox,
     run_fetch_pending_voice,
     run_flush_due_bursts,
@@ -25,10 +31,19 @@ from messaging_gateway.worker.tasks import (
 )
 
 logger = get_logger("messaging_gateway.worker")
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def _seconds_until_next_0300_ist() -> float:
+    now_ist = datetime.now(_IST)
+    target = now_ist.replace(hour=3, minute=0, second=0, microsecond=0)
+    if target <= now_ist:
+        target += timedelta(days=1)
+    return max((target - now_ist).total_seconds(), 1.0)
 
 
 class GatewayWorkerRunner:
-    """Runs polling loops for pending voice, burst flush, outbox, and stuck sweep."""
+    """Runs polling loops for voice, burst flush, outbox, stuck sweep, and prune."""
 
     def __init__(
         self,
@@ -36,6 +51,7 @@ class GatewayWorkerRunner:
         fetch_voice_media: FetchVoiceMediaUseCase,
         flush_burst: FlushBurstUseCase,
         dispatch_outbox: DispatchOutboxUseCase,
+        prune_old_records: PruneRecordsUseCase | None = None,
         voice_poll_sec: float = 1.0,
         burst_poll_sec: float = 1.0,
         outbox_poll_sec: float = 2.0,
@@ -44,6 +60,7 @@ class GatewayWorkerRunner:
         self._fetch_voice_media = fetch_voice_media
         self._flush_burst = flush_burst
         self._dispatch_outbox = dispatch_outbox
+        self._prune_old_records = prune_old_records
         self._voice_poll_sec = voice_poll_sec
         self._burst_poll_sec = burst_poll_sec
         self._outbox_poll_sec = outbox_poll_sec
@@ -68,6 +85,22 @@ class GatewayWorkerRunner:
                 )
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._stop_event.wait(), timeout=interval_sec)
+
+    async def _daily_prune_loop(self, prune_uc: PruneRecordsUseCase) -> None:
+        while not self._stop_event.is_set():
+            wait_sec = _seconds_until_next_0300_ist()
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._stop_event.wait(), timeout=wait_sec)
+            if self._stop_event.is_set():
+                break
+            try:
+                await run_daily_prune(prune_uc)
+            except Exception as exc:
+                logger.exception(
+                    "worker_loop_error",
+                    loop="daily_prune",
+                    error_type=type(exc).__name__,
+                )
 
     async def start(self) -> None:
         if self._tasks:
@@ -107,6 +140,13 @@ class GatewayWorkerRunner:
                 name="gw-sweep-stuck-voice",
             ),
         ]
+        if self._prune_old_records is not None:
+            self._tasks.append(
+                asyncio.create_task(
+                    self._daily_prune_loop(self._prune_old_records),
+                    name="gw-daily-prune",
+                )
+            )
 
     async def stop(self) -> None:
         self._stop_event.set()

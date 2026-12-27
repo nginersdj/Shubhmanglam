@@ -13,6 +13,7 @@ from messaging_gateway.domain.entities import (
     BurstBuffer,
     BurstItem,
     ChannelSessionState,
+    OutboundMessage,
     OutboxEvent,
 )
 
@@ -48,6 +49,7 @@ class InboundDedupRepository(Protocol):
     async def insert_if_new(
         self, channel: str, provider_message_id: str, received_at: datetime
     ) -> bool: ...
+    async def prune_older_than(self, cutoff: datetime) -> int: ...
 
 
 class BurstRepository(Protocol):
@@ -58,6 +60,7 @@ class BurstRepository(Protocol):
     async def create_buffer(self, buffer: BurstBuffer) -> BurstBuffer: ...
     async def update_buffer(self, buffer: BurstBuffer) -> BurstBuffer: ...
     async def add_item(self, item: BurstItem) -> BurstItem: ...
+    async def prune_older_than(self, cutoff: datetime) -> int: ...
 
 
 class WorkerBurstRepository(BurstRepository, Protocol):
@@ -101,6 +104,36 @@ class WorkerBurstRepository(BurstRepository, Protocol):
     ) -> None: ...
 
 
+class OutboundMessageRepository(Protocol):
+    async def try_reserve_pending(self, record: OutboundMessage) -> bool: ...
+    async def get_by_idempotency_key(
+        self, idempotency_key: str
+    ) -> OutboundMessage | None: ...
+    async def update_outcome(
+        self,
+        message_id: str,
+        *,
+        status: str,
+        provider_message_id: str | None,
+        used_text_fallback: bool,
+        failure_reason: str | None,
+        response_json: dict[str, Any],
+        updated_at: datetime,
+    ) -> None: ...
+    async def get_by_provider_message_id(
+        self, channel: str, provider_message_id: str
+    ) -> OutboundMessage | None: ...
+    async def update_delivery_status(
+        self,
+        message_id: str,
+        *,
+        status: str,
+        failure_reason: str | None,
+        updated_at: datetime,
+    ) -> None: ...
+    async def prune_older_than(self, cutoff: datetime) -> int: ...
+
+
 class OutboxEventLike(Protocol):
     event_id: str
     event_type: str
@@ -137,6 +170,8 @@ class OutboxRepository(Protocol):
         attempts: int,
         last_error: str,
     ) -> None: ...
+    async def count_by_status(self) -> dict[str, int]: ...
+    async def prune_older_than(self, cutoff: datetime) -> int: ...
 
 
 class NoticeCooldownRepository(Protocol):
@@ -170,6 +205,10 @@ class GatewayUnitOfWork(Protocol):
     def dedup(self) -> InboundDedupRepository: ...
     @property
     def bursts(self) -> BurstRepository: ...
+    @property
+    def outbound(self) -> OutboundMessageRepository: ...
+    @property
+    def outbox(self) -> OutboxRepository: ...
     @property
     def cooldowns(self) -> NoticeCooldownRepository: ...
     @property

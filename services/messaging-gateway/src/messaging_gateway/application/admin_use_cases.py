@@ -8,11 +8,35 @@ from typing import Any
 from shared.config_store import RuntimeConfigStore
 
 from messaging_gateway.application.dto import AllowlistCommand, BlocklistCommand
+from messaging_gateway.application.metrics import GatewayMetrics
 from messaging_gateway.domain.rules import (
     normalize_channel_user_id,
     validate_config_patch,
 )
+from messaging_gateway.domain.state_machine import OutboxStatus
 from messaging_gateway.ports.repositories import GatewayUnitOfWork
+
+
+class GetMetricsUseCase:
+    """Combine process-local counters with live outbox status gauges."""
+
+    def __init__(
+        self,
+        uow_factory: Callable[[], GatewayUnitOfWork],
+        metrics: GatewayMetrics,
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._metrics = metrics
+
+    async def execute(self) -> dict[str, int]:
+        snapshot = self._metrics.snapshot()
+        async with self._uow_factory() as uow:
+            outbox_counts = await uow.outbox.count_by_status()
+        return {
+            **snapshot,
+            "outbox_pending": outbox_counts.get(OutboxStatus.PENDING, 0),
+            "outbox_dead_letter": outbox_counts.get(OutboxStatus.DEAD_LETTER, 0),
+        }
 
 
 class GetConfigUseCase:

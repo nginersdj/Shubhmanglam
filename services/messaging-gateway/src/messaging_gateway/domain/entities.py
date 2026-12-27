@@ -113,6 +113,25 @@ class MediaSourceInfo:
 
 
 @dataclass(slots=True)
+class OutboundMessage:
+    message_id: str
+    idempotency_key: str
+    channel: str
+    channel_user_id: str
+    message_type: str
+    status: str
+    trace_id: str
+    turn_id: str | None = None
+    media_id: str | None = None
+    provider_message_id: str | None = None
+    used_text_fallback: bool = False
+    failure_reason: str | None = None
+    response_json: dict[str, Any] | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(slots=True)
 class OutboxEvent:
     event_id: str
     event_type: str

@@ -239,6 +239,48 @@ services:
     networks:
       - shubhmanglam_net
 
+  messaging-gateway:
+    build:
+      context: .
+      dockerfile: services/messaging-gateway/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MESSAGING_GATEWAY_PORT:-8001}:8001"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/db_gateway
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-change-me-internal-api-key}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-change-me-admin-api-key}
+      MEDIA_STORAGE_URL: ${MEDIA_STORAGE_URL:-http://media-storage:8007}
+      VOICE_SPEECH_URL: ${VOICE_SPEECH_URL:-http://voice-speech:8002}
+      CONVERSATION_BRAIN_URL: ${CONVERSATION_BRAIN_URL:-http://conversation-brain:8004}
+      WHATSAPP_MODE: ${WHATSAPP_MODE:-real}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_API_BASE_URL: ${WHATSAPP_API_BASE_URL:-https://graph.facebook.com}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v21.0}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PORT: "8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      media-storage:
+        condition: service_healthy
+      voice-speech:
+        condition: service_healthy
+      conversation-brain:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - shubhmanglam_net
+
 volumes:
   pg_data:
   media_data:

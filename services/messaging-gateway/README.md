@@ -2,37 +2,41 @@
 
 Channel-neutral inbound/outbound Messaging Gateway microservice (`:8001`, `db_gateway`) for Shubhmanglam v1. In v1 it implements the WhatsApp Business Cloud API behind the `ChannelAdapter` protocol so future channels can be added without changing internal services.
 
-## Scope (Phase P9 — Tasks `4.1a` & `4.1b`)
+## Scope (Phase P9 — Complete: Tasks `4.1a`, `4.1b` & `4.2`)
 
-- Alembic schema (`db_gateway`, `0001_initial_gateway_schema`) creating all 10 tables: `service_config`, `blocklist_entries`, `allowlist_entries`, `channel_session_states`, `inbound_dedup_records`, `burst_buffers`, `burst_items`, `outbound_messages`, `notice_cooldowns`, and `callback_outbox`.
-- Startup idempotent seeding of all 18 `service_config` defaults (`RuntimeConfigStore` with 30s TTL cache, invalidated immediately on `PATCH /v1/admin/config`).
-- `ChannelAdapter` protocol with `WhatsAppAdapter` (`WHATSAPP_MODE=real`) and `FakeWhatsAppAdapter` (`WHATSAPP_MODE=fake`).
-- WhatsApp webhook verification (`GET /v1/webhooks/whatsapp`) and HMAC-SHA256-verified webhook ingestion (`POST /v1/webhooks/whatsapp`) with `wamid` deduplication (`inbound_dedup_records`), zero keyword scanning or message splitting (`REQ-MSG-002`), `max_inbound_text_chars` (`3000`) enforcement (`text_too_long` notice), `unsupported_media` notices (`image`, `document`, `video`, `location`), silent ignore (`sticker`, `reaction`), and typed interactive reply parsing (`button_reply`, `list_reply`, `nfm_reply`/`flow_reply` per `D-025`).
-- Digits-only E.164 normalization for WhatsApp `channel_user_id` (no leading `+`), gating precedence (`blocklist` > `access_mode=approved_only` > `global_pause` with 15m active-session & `is_tester` bypass), and 5-minute `notice_cooldowns` for gateway-generated notices (`global_pause`, `unsupported_media`, `text_too_long`, `voice_store_error`, `voice_stt_error`).
-- Background `GatewayWorkerRunner` started/stopped in FastAPI lifespan:
-  - **Pending voice relay (`1s` poll, `45s` lease):** claims `burst_items` with `media_fetch_status='pending'`, resolves WhatsApp download URL, calls `media-storage` `POST /v1/media` (`wa-voice:<provider_message_id>`, `35s` timeout); on failure fails the whole burst (`D-024`), emits `media_storage_inbound_error` alert, and sends rate-limited `voice_store_error` notice.
-  - **Burst settling & parallel STT (`1s` poll, `210s` lease):** claims due `collecting` bursts (with no pending voice fetches) and stale `transcribing` bursts via `FOR UPDATE SKIP LOCKED`, runs parallel `POST /v1/stt` (`asyncio.gather`, `190s` timeout), emits `stt_failed` alert on failures except `Needs Clarification`, and atomically writes `user.turn.received` `SignalEnvelope` to `callback_outbox` with `burst_buffers.status='completed'`.
-  - **Stuck-voice sweep (`15s` poll):** fails `transcribing` bursts older than `stuck_voice_timeout_sec` (`360s` default) with `stuck_voice_timeout` warning alert and rate-limited `voice_stt_error` notice.
-  - **Outbox dispatcher (`2s` poll, `30s` lease):** POSTs `callback_outbox` payloads to `conversation-brain` (`10s` timeout) with exponential backoff `min(2^attempts, 60)s` up to 10 attempts; permanent `4xx` (except `429`) dead-letters immediately and emits a critical `brain_callback_dead_letter` alert.
-- Internal HTTP clients (`media-storage`, `voice-speech`, `conversation-brain`) and `AlertSink` (`StdoutJsonAlertSink` + optional `WebhookAlertSink`).
-- Admin APIs (`/v1/admin/config`, `/v1/admin/blocklist`, `/v1/admin/allowlist`) and health probes (`/healthz`, `/readyz`).
-- Masked `structlog` JSON logging (`configure_logging("messaging-gateway")`, last 4 digits of `channel_user_id` only; no raw message text or secrets).
+- **Database & config:** Alembic schema (`db_gateway`, `0001_initial_gateway_schema`) creating all 10 tables (`service_config`, `blocklist_entries`, `allowlist_entries`, `channel_session_states`, `inbound_dedup_records`, `burst_buffers`, `burst_items`, `outbound_messages`, `notice_cooldowns`, `callback_outbox`) and startup idempotent seeding of all 18 `service_config` defaults (`RuntimeConfigStore`, 30s TTL cache invalidated immediately on `PATCH /v1/admin/config`).
+- **Channel adapter:** `ChannelAdapter` protocol with `WhatsAppAdapter` (`WHATSAPP_MODE=real`) and `FakeWhatsAppAdapter` (`WHATSAPP_MODE=fake`).
+- **Inbound webhook & gating:** `GET /v1/webhooks/whatsapp` challenge verification and HMAC-SHA256-verified `POST /v1/webhooks/whatsapp` ingestion for both inbound messages and delivery receipts (`statuses`). Digits-only E.164 normalization (no leading `+`), `wamid` deduplication (`inbound_dedup_records`), zero keyword scanning or message splitting (`REQ-MSG-002`), gating precedence (`blocklist` > `access_mode=approved_only` > `global_pause` with 15m active-session and `is_tester` bypass), `max_inbound_text_chars` (`3000`) enforcement, `unsupported_media` notices, silent ignore for `sticker`/`reaction`, typed interactive replies (`button_reply`, `list_reply`, `nfm_reply`/`flow_reply`), and 5-minute `notice_cooldowns`.
+- **Outbound delivery & reachability:** `POST /v1/messages` with domain limit checks (`400 Invalid Input`), reserve-first idempotency (`409` on concurrent `Pending`, settled `response_json` replay), blocklist check (`Failed`, `"Blocked"`), strict 24h WhatsApp customer service window (`Window Closed`, no templates), ephemeral in-RAM `media-storage` temp-link relay for `voice`/`image` (voice `fallback_text` support), no blind retry on `Uncertain` (`outbound_send_uncertain` critical alert), `POST /v1/activity/typing` (best-effort mark-read + typing indicator), and `GET /v1/users/{channel}/{channel_user_id}/reachability` (`Blocked -> Disallowed -> Window Closed -> Window Open`).
+- **Monotonic delivery receipts:** WhatsApp status webhooks advance `outbound_messages` strictly monotonically (`Accepted -> Delivered -> Read`, or `Accepted`/`Delivered -> Failed`) and atomically enqueue `message.delivery.updated` into `callback_outbox`.
+- **Background `GatewayWorkerRunner` (FastAPI lifespan):**
+  - **Pending voice relay (`1s` poll, `45s` lease):** claims `burst_items` with `media_fetch_status='pending'`, resolves WhatsApp download URL, calls `media-storage` `POST /v1/media` (`wa-voice:<provider_message_id>`, `35s` timeout); on failure fails the whole burst (`D-024`), emits `media_storage_inbound_error`, and sends rate-limited `voice_store_error`.
+  - **Burst settling & parallel STT (`1s` poll, `210s` lease):** claims due `collecting` bursts (no pending voice fetches) and stale `transcribing` bursts (`FOR UPDATE SKIP LOCKED`), runs parallel `POST /v1/stt` (`asyncio.gather`, `190s` timeout), emits `stt_failed` except on `Needs Clarification`, and atomically enqueues `user.turn.received` to `callback_outbox`.
+  - **Stuck-voice sweep (`15s` poll):** fails `transcribing` bursts older than `stuck_voice_timeout_sec` (`360s` default) with `stuck_voice_timeout` warning alert and rate-limited `voice_stt_error`.
+  - **Outbox dispatcher (`2s` poll, `30s` lease):** POSTs `callback_outbox` envelopes to `conversation-brain` (`10s` timeout) with backoff `min(2^attempts, 60)s` up to 10 attempts; permanent `4xx` (except `429`) dead-letters immediately with critical `brain_callback_dead_letter` alert.
+  - **Daily retention prune (`03:00 IST`):** idempotently prunes `inbound_dedup_records` (`>7d`), completed/failed `burst_buffers` (`>30d`), delivered/dead-letter `callback_outbox` (`>30d`), and `outbound_messages` (`>90d`).
+- **Deployment & observability:** Multi-stage `Dockerfile` (runs `alembic upgrade head` on startup), `docker-compose.yml` service (`:8001`, healthcheck `/readyz`), `AlertSink` (`StdoutJsonAlertSink` + optional `WebhookAlertSink`), masked `structlog` JSON logging (last 4 digits of `channel_user_id` only), and `GET /v1/admin/metrics`.
 
-### Deferred to Later Tasks
-
-- **Task `4.2`:** `POST /v1/messages`, 24h window enforcement, ephemeral voice/image relay, `POST /v1/activity/typing`, `GET /v1/users/{channel}/{channel_user_id}/reachability`, delivery receipt callbacks, `GET /v1/admin/metrics`, daily `03:00 IST` pruning worker, `Dockerfile`, and `docker-compose.yml` service wiring.
-- **Post-P9 human check:** real WhatsApp Cloud API verification.
+### Deferred / Human Verification
+- **Phase P10 E2E:** live `media-storage` (`:8007`) and full-stack `docker compose up` verification.
+- **Human check:** real Meta WhatsApp Cloud API webhook, outbound delivery, and receipt verification.
 
 ## Endpoints
 
-Admin routes use `shared.auth.verify_admin_api_key`, requiring `X-Admin-Api-Key` (`401` on missing/invalid) and `X-Operator-Id` (`403` on missing). `X-Trace-Id` is optional and echoed in envelopes (a `trc_*` ID is minted if omitted).
+`X-Trace-Id` is optional and echoed in envelopes (a `trc_*` ID is minted if omitted).
+
+> **Note (current auth behaviour):** `/v1/messages`, `/v1/activity/typing`, `/v1/users/{channel}/{channel_user_id}/reachability`, and `/v1/admin/metrics` validate API keys against `GatewaySettings` (`401` on missing/invalid) and return `422` when `X-Caller-Service`, `X-Idempotency-Key`, or `X-Operator-Id` is missing. `/v1/admin/config`, `/v1/admin/blocklist`, and `/v1/admin/allowlist` use `shared.auth.verify_admin_api_key` (`os.environ["ADMIN_API_KEY"]`, `401` on missing/invalid key, `403` on missing `X-Operator-Id`).
 
 | Method & Path | Auth | Input / Notes |
 | :--- | :--- | :--- |
-| `GET /v1/webhooks/whatsapp` | None | Query params `hub.mode`, `hub.verify_token`, `hub.challenge`. Echoes `hub.challenge` (`200 text/plain`) when `hub.mode=subscribe` and token matches `WHATSAPP_VERIFY_TOKEN` via `hmac.compare_digest`; else `403`. |
-| `POST /v1/webhooks/whatsapp` | `X-Hub-Signature-256` | Raw JSON body HMAC-SHA256 verified against `WHATSAPP_APP_SECRET` (`401` on missing/invalid, `400` on malformed JSON / invalid UTF-8 / non-object). Deduplicates by `wamid` and enqueues allowed text/voice/interactive messages into `burst_buffers`/`burst_items`. Returns `200 {"status": "Success"}`. |
+| `GET /v1/webhooks/whatsapp` | None | Query params `hub.mode`, `hub.verify_token`, `hub.challenge`. Echoes `hub.challenge` (`200 text/plain`) on match; else `403`. |
+| `POST /v1/webhooks/whatsapp` | `X-Hub-Signature-256` | Raw JSON HMAC-SHA256 verified against `WHATSAPP_APP_SECRET` (`401` invalid HMAC, `400` malformed JSON). Ingests inbound messages and monotonic delivery receipts. Returns `200 {"status": "Success"}`. |
+| `POST /v1/messages` | Internal + `X-Idempotency-Key` | Sends `text` (≤4,096), `voice` (`media_id` + optional `fallback_text`), `image` (`media_id` + optional `caption` ≤1,024), or `interactive` (`buttons` 1–3, `list` 1–10, `cta_url`, `flow_form`). Returns `200` (`Accepted \| Window Closed \| Failed \| Uncertain`), `400` on domain limits, `409` on in-flight duplicate key. |
+| `POST /v1/activity/typing` | Internal | `{"channel": "whatsapp", "channel_user_id": "..."}`. Best-effort mark-read + typing indicator (`{"sent": true \| false}`). |
+| `GET /v1/users/{channel}/{channel_user_id}/reachability` | Internal | Evaluates strict `D-024` order: `Blocked -> Disallowed -> Window Closed -> Window Open` with `window_expires_at`. |
+| `GET /v1/admin/metrics` | Admin | 11 process-local counters (`inbound_*`, `bursts_flushed`, `stt_*`, `outbound_*`) + live DB gauges (`outbox_pending`, `outbox_dead_letter`). |
 | `GET /v1/admin/config` | Admin | Returns effective merged `service_config` map wrapped in `ApiResponse`. |
-| `PATCH /v1/admin/config` | Admin | Partial JSON map validated against the 18 §12 keys (`access_mode` in `everyone\|approved_only`, `stuck_voice_timeout_sec > 180`, typed booleans/ints/non-empty strings). Returns `400` on invalid input; invalidates 30s cache immediately. |
+| `PATCH /v1/admin/config` | Admin | Partial JSON map validated against the 18 §12 keys (`stuck_voice_timeout_sec > 180`). Returns `400` on invalid input; invalidates 30s cache immediately. |
 | `POST /v1/admin/blocklist` | Admin | `{"action": "add\|remove", "channel_user_id": "...", "reason": "..."}`. Normalizes WhatsApp ID to digits-only E.164 without `+`. |
 | `POST /v1/admin/allowlist` | Admin | `{"action": "add\|remove", "channel_user_id": "...", "is_tester": false, "note": "..."}`. Normalizes WhatsApp ID to digits-only E.164 without `+`. |
 | `GET /healthz` | None | Liveness probe (`200 {"status": "ok"}`). |
@@ -52,9 +56,9 @@ Admin routes use `shared.auth.verify_admin_api_key`, requiring `X-Admin-Api-Key`
 | `WHATSAPP_ACCESS_TOKEN` | `""` | Bearer token for Graph API (required when `WHATSAPP_MODE=real`) |
 | `WHATSAPP_APP_SECRET` | `""` | HMAC-SHA256 secret for `POST /v1/webhooks/whatsapp` |
 | `WHATSAPP_VERIFY_TOKEN` | `""` | Challenge verification token for `GET /v1/webhooks/whatsapp` |
-| `MEDIA_STORAGE_URL` | `http://media-storage:8007` | Internal `media-storage` URL (`POST /v1/media` voice relay) |
+| `MEDIA_STORAGE_URL` | `http://media-storage:8007` | Internal `media-storage` URL (inbound store + outbound temp-link relay) |
 | `VOICE_SPEECH_URL` | `http://voice-speech:8002` | Internal `voice-speech` URL (`POST /v1/stt` parallel transcription) |
-| `CONVERSATION_BRAIN_URL` | `http://conversation-brain:8004` | Internal `conversation-brain` URL (`POST /v1/turns` outbox dispatch) |
+| `CONVERSATION_BRAIN_URL` | `http://conversation-brain:8004` | Internal `conversation-brain` URL (`POST /v1/turns` & delivery callbacks) |
 | `ALERT_WEBHOOK_URL` | `""` | Optional `WebhookAlertSink` endpoint (`D-009`) |
 | `LOG_LEVEL` | `INFO` | Reserved in `GatewaySettings` |
 
@@ -65,9 +69,15 @@ DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5433/db_gateway \
   uv run --directory services/messaging-gateway alembic upgrade head
 ```
 
-## Run Locally (`uvicorn`)
+## Run with Docker Compose
 
-*(Docker Compose / `Dockerfile` wiring is added in Task `4.2`.)*
+```bash
+docker compose up -d --build messaging-gateway
+```
+
+*(Migrations run automatically in the container entrypoint before starting `uvicorn` on port `8001`.)*
+
+## Run Locally (`uvicorn`)
 
 ```bash
 INTERNAL_API_KEY=change-me-internal-api-key \
@@ -88,4 +98,5 @@ uv run ruff check services/messaging-gateway
 uv run ruff format --check services/messaging-gateway
 uv run mypy --strict services/messaging-gateway/src
 uv run lint-imports
+docker compose config -q
 ```

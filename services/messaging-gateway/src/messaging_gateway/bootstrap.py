@@ -30,9 +30,13 @@ from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
 from messaging_gateway.adapters.providers.whatsapp_adapter import WhatsAppAdapter
 from messaging_gateway.application.admin_use_cases import (
     GetConfigUseCase,
+    GetMetricsUseCase,
     ManageAllowlistUseCase,
     ManageBlocklistUseCase,
     PatchConfigUseCase,
+)
+from messaging_gateway.application.check_reachability_use_case import (
+    CheckReachabilityUseCase,
 )
 from messaging_gateway.application.dispatch_outbox_use_case import (
     DispatchOutboxUseCase,
@@ -45,6 +49,16 @@ from messaging_gateway.application.flush_burst_use_case import (
 )
 from messaging_gateway.application.ingest_webhook_use_case import (
     IngestWebhookUseCase,
+)
+from messaging_gateway.application.metrics import GatewayMetrics
+from messaging_gateway.application.prune_records_use_case import (
+    PruneRecordsUseCase,
+)
+from messaging_gateway.application.send_message_use_case import (
+    SendMessageUseCase,
+)
+from messaging_gateway.application.show_activity_use_case import (
+    ShowActivityUseCase,
 )
 from messaging_gateway.domain.rules import DEFAULT_SERVICE_CONFIG
 from messaging_gateway.ports.clients import (
@@ -65,15 +79,21 @@ class GatewayContainer:
     config_store: RuntimeConfigStore
     channel_adapter: ChannelAdapter
     alert_sink: AlertSink
+    metrics: GatewayMetrics
     media_storage_client: MediaStorageClient
     voice_speech_client: VoiceSpeechClient
     brain_client: ConversationBrainClient
     ingest_webhook: IngestWebhookUseCase
+    send_message: SendMessageUseCase
+    show_activity: ShowActivityUseCase
+    check_reachability: CheckReachabilityUseCase
+    prune_old_records: PruneRecordsUseCase
     fetch_voice_media: FetchVoiceMediaUseCase
     flush_burst: FlushBurstUseCase
     dispatch_outbox: DispatchOutboxUseCase
     worker_runner: GatewayWorkerRunner
     get_config: GetConfigUseCase
+    get_metrics: GetMetricsUseCase
     patch_config: PatchConfigUseCase
     manage_blocklist: ManageBlocklistUseCase
     manage_allowlist: ManageAllowlistUseCase
@@ -142,6 +162,21 @@ def build_container(
     def uow_factory() -> SqlAlchemyGatewayUnitOfWork:
         return SqlAlchemyGatewayUnitOfWork(session_factory)
 
+    metrics = GatewayMetrics()
+    send_message = SendMessageUseCase(
+        uow_factory,
+        adapter,
+        resolved_media,
+        resolved_alerts,
+        metrics,
+    )
+    show_activity = ShowActivityUseCase(uow_factory, adapter)
+    check_reachability = CheckReachabilityUseCase(
+        uow_factory,
+        config_provider=config_store.get_all,
+    )
+    prune_old_records = PruneRecordsUseCase(uow_factory)
+
     fetch_voice_media = FetchVoiceMediaUseCase(
         uow_factory,
         adapter,
@@ -165,6 +200,7 @@ def build_container(
         fetch_voice_media=fetch_voice_media,
         flush_burst=flush_burst,
         dispatch_outbox=dispatch_outbox,
+        prune_old_records=prune_old_records,
     )
 
     return GatewayContainer(
@@ -174,6 +210,7 @@ def build_container(
         config_store=config_store,
         channel_adapter=adapter,
         alert_sink=resolved_alerts,
+        metrics=metrics,
         media_storage_client=resolved_media,
         voice_speech_client=resolved_voice,
         brain_client=resolved_brain,
@@ -182,11 +219,16 @@ def build_container(
             adapter,
             config_provider=config_store.get_all,
         ),
+        send_message=send_message,
+        show_activity=show_activity,
+        check_reachability=check_reachability,
+        prune_old_records=prune_old_records,
         fetch_voice_media=fetch_voice_media,
         flush_burst=flush_burst,
         dispatch_outbox=dispatch_outbox,
         worker_runner=worker_runner,
         get_config=GetConfigUseCase(config_store),
+        get_metrics=GetMetricsUseCase(uow_factory, metrics),
         patch_config=PatchConfigUseCase(config_store),
         manage_blocklist=ManageBlocklistUseCase(uow_factory),
         manage_allowlist=ManageAllowlistUseCase(uow_factory),

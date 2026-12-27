@@ -1,4 +1,4 @@
-"""Webhook router for messaging-gateway."""
+"""Webhook and internal outbound/activity/reachability routers."""
 
 from __future__ import annotations
 
@@ -6,16 +6,23 @@ import hmac
 import json
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
+from shared.envelope import ApiResponse
 
-from messaging_gateway.api.dependencies import resolve_trace_id
+from messaging_gateway.api.dependencies import (
+    require_idempotency_key,
+    require_internal_auth,
+    resolve_trace_id,
+)
+from messaging_gateway.api.schemas import SendMessageRequest, TypingRequest
+from messaging_gateway.application.send_message_use_case import SendMessageCommand
 from messaging_gateway.domain.errors import (
     InvalidGatewayInputError,
     WebhookSignatureError,
 )
 
-router = APIRouter(prefix="/v1", tags=["webhooks"])
+router = APIRouter(prefix="/v1", tags=["gateway"])
 
 
 @router.get("/webhooks/whatsapp")
@@ -60,3 +67,74 @@ async def receive_whatsapp_webhook(request: Request) -> dict[str, str]:
     trace_id = resolve_trace_id(request)
     await container.ingest_webhook.execute(payload, trace_id=trace_id)
     return {"status": "Success"}
+
+
+@router.post("/messages")
+async def send_message(
+    request: Request,
+    payload: SendMessageRequest,
+    caller_service: str = Depends(require_internal_auth),
+    idempotency_key: str = Depends(require_idempotency_key),
+    x_turn_id: str | None = Header(default=None, alias="X-Turn-Id"),
+) -> JSONResponse:
+    """Deliver outbound text, voice, image, or interactive message."""
+    _ = caller_service
+    trace_id = resolve_trace_id(request)
+    envelope = await request.app.state.container.send_message.execute(
+        SendMessageCommand(
+            channel=payload.channel,
+            channel_user_id=payload.channel_user_id,
+            message_type=payload.message_type,
+            idempotency_key=idempotency_key,
+            trace_id=trace_id,
+            turn_id=payload.turn_id or x_turn_id,
+            text=payload.text,
+            media_id=payload.media_id,
+            caption=payload.caption,
+            fallback_text=payload.fallback_text,
+            interactive=payload.interactive,
+        )
+    )
+    return JSONResponse(status_code=200, content=envelope)
+
+
+@router.post("/activity/typing", response_model=ApiResponse[dict[str, bool]])
+async def show_typing(
+    request: Request,
+    payload: TypingRequest,
+    caller_service: str = Depends(require_internal_auth),
+) -> ApiResponse[dict[str, bool]]:
+    """Best-effort read receipt and typing indicator."""
+    _ = caller_service
+    data = await request.app.state.container.show_activity.execute(
+        channel=payload.channel,
+        channel_user_id=payload.channel_user_id,
+    )
+    return ApiResponse(
+        status="Success",
+        data=data,
+        trace_id=resolve_trace_id(request),
+    )
+
+
+@router.get(
+    "/users/{channel}/{channel_user_id}/reachability",
+    response_model=ApiResponse[dict[str, Any]],
+)
+async def check_reachability(
+    request: Request,
+    channel: str,
+    channel_user_id: str,
+    caller_service: str = Depends(require_internal_auth),
+) -> ApiResponse[dict[str, Any]]:
+    """Check whether a user is reachable in strict D-024 priority order."""
+    _ = caller_service
+    data = await request.app.state.container.check_reachability.execute(
+        channel=channel,
+        channel_user_id=channel_user_id,
+    )
+    return ApiResponse(
+        status="Success",
+        data=data,
+        trace_id=resolve_trace_id(request),
+    )

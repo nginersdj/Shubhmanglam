@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -154,6 +156,52 @@ def _parse_inbound_message(
     return None
 
 
+_WHATSAPP_STATUS_MAP: dict[str, str] = {
+    "sent": "Accepted",
+    "accepted": "Accepted",
+    "delivered": "Delivered",
+    "read": "Read",
+    "failed": "Failed",
+}
+
+
+def _parse_delivery_status(
+    status_obj: dict[str, Any], *, channel_name: str
+) -> NormalizedDeliveryEvent | None:
+    provider_msg_id = status_obj.get("id")
+    raw_status = str(status_obj.get("status") or "").strip().lower()
+    mapped_status = _WHATSAPP_STATUS_MAP.get(raw_status)
+    if not provider_msg_id or mapped_status is None:
+        return None
+    ts_raw = status_obj.get("timestamp")
+    try:
+        occurred_at = (
+            datetime.fromtimestamp(int(ts_raw), tz=UTC)
+            if ts_raw is not None
+            else datetime.now(UTC)
+        )
+    except (TypeError, ValueError):
+        occurred_at = datetime.now(UTC)
+    failure_reason: str | None = None
+    if mapped_status == "Failed":
+        errors = status_obj.get("errors")
+        if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+            code = errors[0].get("code")
+            title = errors[0].get("title") or errors[0].get("message")
+            failure_reason = (
+                f"{code}:{title}" if code is not None else str(title or "failed")
+            )
+        else:
+            failure_reason = "provider_failed"
+    return NormalizedDeliveryEvent(
+        channel=channel_name,
+        provider_message_id=str(provider_msg_id),
+        status=mapped_status,
+        occurred_at=occurred_at,
+        failure_reason=failure_reason,
+    )
+
+
 def parse_whatsapp_webhook(
     payload: dict[str, Any], *, channel_name: str = "whatsapp"
 ) -> list[NormalizedInboundEvent | NormalizedDeliveryEvent]:
@@ -183,6 +231,16 @@ def parse_whatsapp_webhook(
                     parsed = _parse_inbound_message(msg, channel_name=channel_name)
                     if parsed is not None:
                         events.append(parsed)
+            statuses = value.get("statuses")
+            if isinstance(statuses, list):
+                for st in statuses:
+                    if not isinstance(st, dict):
+                        continue
+                    parsed_status = _parse_delivery_status(
+                        st, channel_name=channel_name
+                    )
+                    if parsed_status is not None:
+                        events.append(parsed_status)
     return events
 
 
@@ -216,18 +274,25 @@ class WhatsAppAdapter:
     ) -> list[NormalizedInboundEvent | NormalizedDeliveryEvent]:
         return parse_whatsapp_webhook(payload, channel_name=self.channel_name)
 
+    @asynccontextmanager
+    async def _acquire_client(
+        self, timeout_sec: float = 9.0
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        owns_client = self._http_client is None
+        client = self._http_client or httpx.AsyncClient(timeout=timeout_sec)
+        try:
+            yield client
+        finally:
+            if owns_client:
+                await client.aclose()
+
     async def resolve_media_download(self, provider_media_id: str) -> MediaSourceInfo:
         """Resolve a WhatsApp media ID to its temporary Graph API download URL."""
         url = f"{self._api_base_url}/{self._api_version}/{provider_media_id}"
         auth_header = f"Bearer {self._access_token}"
         headers = {"Authorization": auth_header}
-        owns_client = self._http_client is None
-        client = self._http_client or httpx.AsyncClient(timeout=9.0)
-        try:
+        async with self._acquire_client(9.0) as client:
             resp = await client.get(url, headers=headers)
-        finally:
-            if owns_client:
-                await client.aclose()
 
         resp.raise_for_status()
         data = resp.json()
@@ -241,26 +306,30 @@ class WhatsAppAdapter:
 
     async def send_text(self, channel_user_id: str, text: str) -> ProviderSendResult:
         """Send a plain text message via WhatsApp Graph API (no blind retry)."""
-        url = (
-            f"{self._api_base_url}/{self._api_version}/{self._phone_number_id}/messages"
-        )
         body: dict[str, Any] = {
             "messaging_product": "whatsapp",
             "to": channel_user_id,
             "type": "text",
             "text": {"body": text},
         }
+        return await self._post_message_payload(body, action_name="send_text")
+
+    async def _post_message_payload(
+        self, body: dict[str, Any], *, action_name: str
+    ) -> ProviderSendResult:
+        url = (
+            f"{self._api_base_url}/{self._api_version}/{self._phone_number_id}/messages"
+        )
         headers = {
             "Authorization": f"Bearer {self._access_token}",
             "Content-Type": "application/json",
         }
-        owns_client = self._http_client is None
-        client = self._http_client or httpx.AsyncClient(timeout=9.0)
         try:
-            resp = await client.post(url, json=body, headers=headers)
+            async with self._acquire_client(9.0) as client:
+                resp = await client.post(url, json=body, headers=headers)
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
             logger.warning(
-                "whatsapp_send_text_uncertain",
+                f"whatsapp_{action_name}_uncertain",
                 channel="whatsapp",
                 error_type=type(exc).__name__,
             )
@@ -268,16 +337,13 @@ class WhatsAppAdapter:
                 status="Uncertain",
                 failure_reason=f"transport_error:{type(exc).__name__}",
             )
-        finally:
-            if owns_client:
-                await client.aclose()
 
         if 200 <= resp.status_code < 300:
             try:
                 data = resp.json() if resp.content else {}
             except ValueError:
                 logger.warning(
-                    "whatsapp_send_text_malformed_2xx_body",
+                    f"whatsapp_{action_name}_malformed_2xx_body",
                     channel="whatsapp",
                     status_code=resp.status_code,
                 )
@@ -305,11 +371,78 @@ class WhatsAppAdapter:
             failure_reason=f"http_{resp.status_code}",
         )
 
+    @staticmethod
+    def _filename_for_mime(prefix: str, mime_type: str, default_ext: str) -> str:
+        ext_map = {
+            "audio/ogg": "ogg",
+            "audio/mpeg": "mp3",
+            "audio/mp4": "m4a",
+            "audio/wav": "wav",
+            "audio/aac": "aac",
+            "image/png": "png",
+            "image/jpeg": "jpg",
+            "image/webp": "webp",
+        }
+        normalized = mime_type.split(";", 1)[0].strip().lower()
+        ext = ext_map.get(normalized, default_ext)
+        return f"{prefix}.{ext}"
+
+    async def _upload_media_bytes(
+        self, data: bytes, mime_type: str, *, filename: str
+    ) -> str | None:
+        url = f"{self._api_base_url}/{self._api_version}/{self._phone_number_id}/media"
+        headers = {"Authorization": f"Bearer {self._access_token}"}
+        files = {"file": (filename, data, mime_type)}
+        form_data = {"messaging_product": "whatsapp", "type": mime_type}
+        try:
+            async with self._acquire_client(9.0) as client:
+                resp = await client.post(
+                    url, headers=headers, data=form_data, files=files
+                )
+        except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            logger.warning(
+                "whatsapp_media_upload_failed",
+                channel="whatsapp",
+                error_type=type(exc).__name__,
+            )
+            return None
+        if not (200 <= resp.status_code < 300):
+            logger.warning(
+                "whatsapp_media_upload_failed",
+                channel="whatsapp",
+                status_code=resp.status_code,
+            )
+            return None
+        try:
+            payload = resp.json()
+        except ValueError:
+            logger.warning(
+                "whatsapp_media_upload_invalid_json",
+                channel="whatsapp",
+                status_code=resp.status_code,
+            )
+            return None
+        media_id = payload.get("id") if isinstance(payload, dict) else None
+        return str(media_id) if media_id is not None else None
+
     async def send_voice(
         self, channel_user_id: str, audio_bytes: bytes, mime_type: str
     ) -> ProviderSendResult:
-        _ = (channel_user_id, audio_bytes, mime_type)
-        raise NotImplementedError("send_voice is implemented in task 4.2")
+        filename = self._filename_for_mime("voice", mime_type, "ogg")
+        media_id = await self._upload_media_bytes(
+            audio_bytes, mime_type, filename=filename
+        )
+        if media_id is None:
+            return ProviderSendResult(
+                status="Failed", failure_reason="media_upload_failed"
+            )
+        body: dict[str, Any] = {
+            "messaging_product": "whatsapp",
+            "to": channel_user_id,
+            "type": "audio",
+            "audio": {"id": media_id},
+        }
+        return await self._post_message_payload(body, action_name="send_voice")
 
     async def send_image(
         self,
@@ -318,17 +451,138 @@ class WhatsAppAdapter:
         mime_type: str,
         caption: str | None,
     ) -> ProviderSendResult:
-        _ = (channel_user_id, image_bytes, mime_type, caption)
-        raise NotImplementedError("send_image is implemented in task 4.2")
+        filename = self._filename_for_mime("image", mime_type, "png")
+        media_id = await self._upload_media_bytes(
+            image_bytes, mime_type, filename=filename
+        )
+        if media_id is None:
+            return ProviderSendResult(
+                status="Failed", failure_reason="media_upload_failed"
+            )
+        image_obj: dict[str, Any] = {"id": media_id}
+        if caption:
+            image_obj["caption"] = caption
+        body: dict[str, Any] = {
+            "messaging_product": "whatsapp",
+            "to": channel_user_id,
+            "type": "image",
+            "image": image_obj,
+        }
+        return await self._post_message_payload(body, action_name="send_image")
 
     async def send_interactive(
         self, channel_user_id: str, interactive: dict[str, Any]
     ) -> ProviderSendResult:
-        _ = (channel_user_id, interactive)
-        raise NotImplementedError("send_interactive is implemented in task 4.2")
+        subtype = str(interactive.get("subtype") or "").strip().lower()
+        body_text = str(interactive.get("body_text") or "")
+        wa_interactive: dict[str, Any]
+        if subtype == "buttons":
+            wa_interactive = {
+                "type": "button",
+                "body": {"text": body_text},
+                "action": {
+                    "buttons": [
+                        {
+                            "type": "reply",
+                            "reply": {
+                                "id": str(b["id"]),
+                                "title": str(b["title"]),
+                            },
+                        }
+                        for b in interactive.get("buttons", [])
+                    ]
+                },
+            }
+        elif subtype == "list":
+            wa_interactive = {
+                "type": "list",
+                "body": {"text": body_text},
+                "action": {
+                    "button": str(interactive.get("list_button_text") or "Options"),
+                    "sections": [
+                        {
+                            "rows": [
+                                {
+                                    "id": str(item["id"]),
+                                    "title": str(item["title"]),
+                                    **(
+                                        {"description": str(item["description"])}
+                                        if item.get("description")
+                                        else {}
+                                    ),
+                                }
+                                for item in interactive.get("list_items", [])
+                            ]
+                        }
+                    ],
+                },
+            }
+        elif subtype == "cta_url":
+            wa_interactive = {
+                "type": "cta_url",
+                "body": {"text": body_text},
+                "action": {
+                    "name": "cta_url",
+                    "parameters": {
+                        "display_text": str(
+                            interactive.get("cta_display_text") or "Open"
+                        ),
+                        "url": str(interactive.get("cta_url") or ""),
+                    },
+                },
+            }
+        else:
+            wa_interactive = {
+                "type": "flow",
+                "body": {"text": body_text},
+                "action": {
+                    "name": "flow",
+                    "parameters": {
+                        "flow_message_version": "3",
+                        "flow_id": str(interactive.get("flow_id") or ""),
+                        "flow_cta": str(interactive.get("flow_cta") or "Open"),
+                    },
+                },
+            }
+
+        body: dict[str, Any] = {
+            "messaging_product": "whatsapp",
+            "to": channel_user_id,
+            "type": "interactive",
+            "interactive": wa_interactive,
+        }
+        return await self._post_message_payload(body, action_name="send_interactive")
 
     async def mark_read_and_typing(
         self, channel_user_id: str, provider_message_id: str
     ) -> None:
-        _ = (channel_user_id, provider_message_id)
-        raise NotImplementedError("mark_read_and_typing is implemented in task 4.2")
+        _ = channel_user_id
+        url = (
+            f"{self._api_base_url}/{self._api_version}/{self._phone_number_id}/messages"
+        )
+        body: dict[str, Any] = {
+            "messaging_product": "whatsapp",
+            "status": "read",
+            "message_id": provider_message_id,
+            "typing_indicator": {"type": "text"},
+        }
+        headers = {
+            "Authorization": f"Bearer {self._access_token}",
+            "Content-Type": "application/json",
+        }
+        try:
+            async with self._acquire_client(3.0) as client:
+                resp = await client.post(url, json=body, headers=headers)
+        except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            logger.warning(
+                "whatsapp_typing_failed",
+                channel="whatsapp",
+                error_type=type(exc).__name__,
+            )
+            return
+        if not (200 <= resp.status_code < 300):
+            logger.warning(
+                "whatsapp_typing_non_2xx",
+                channel="whatsapp",
+                status_code=resp.status_code,
+            )

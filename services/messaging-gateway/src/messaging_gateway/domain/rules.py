@@ -259,8 +259,11 @@ def compute_outbox_backoff_sec(attempts: int) -> int:
     return min(2 ** max(attempts, 1), 60)
 
 
-def _format_utc_iso(dt: datetime) -> str:
+def format_utc_iso(dt: datetime) -> str:
     return dt.isoformat().replace("+00:00", "Z")
+
+
+_format_utc_iso = format_utc_iso
 
 
 def map_interactive_reply_for_signal(
@@ -332,5 +335,162 @@ def build_user_turn_received_envelope(
             "is_burst_combined": len(ordered) > 1,
             "received_at": occurred_iso,
             "items": signal_items,
+        },
+    }
+
+
+MAX_OUTBOUND_TEXT_CHARS = 4096
+MAX_OUTBOUND_IMAGE_CAPTION_CHARS = 1024
+MAX_OUTBOUND_BUTTONS = 3
+MAX_OUTBOUND_LIST_ITEMS = 10
+WHATSAPP_WINDOW_HOURS = 24
+
+
+def validate_outbound_message_limits(
+    *,
+    message_type: str,
+    text: str | None = None,
+    media_id: str | None = None,
+    caption: str | None = None,
+    fallback_text: str | None = None,
+    interactive: dict[str, Any] | None = None,
+) -> None:
+    """Validate outbound message limits before DB reserve or provider calls."""
+    msg_type = message_type.strip().lower()
+    if msg_type == "text":
+        if text is None or not text.strip():
+            raise InvalidGatewayInputError("text must not be empty")
+        if len(text) > MAX_OUTBOUND_TEXT_CHARS:
+            raise InvalidGatewayInputError(
+                f"text must not exceed {MAX_OUTBOUND_TEXT_CHARS} characters"
+            )
+        return
+
+    if msg_type == "voice":
+        if not media_id or not media_id.strip():
+            raise InvalidGatewayInputError("voice message requires media_id")
+        if fallback_text is not None and len(fallback_text) > MAX_OUTBOUND_TEXT_CHARS:
+            raise InvalidGatewayInputError(
+                f"fallback_text must not exceed {MAX_OUTBOUND_TEXT_CHARS} characters"
+            )
+        return
+
+    if msg_type == "image":
+        if not media_id or not media_id.strip():
+            raise InvalidGatewayInputError("image message requires media_id")
+        if caption is not None and len(caption) > MAX_OUTBOUND_IMAGE_CAPTION_CHARS:
+            raise InvalidGatewayInputError(
+                f"caption must not exceed {MAX_OUTBOUND_IMAGE_CAPTION_CHARS} characters"
+            )
+        return
+
+    if msg_type == "interactive":
+        if not isinstance(interactive, dict):
+            raise InvalidGatewayInputError(
+                "interactive message requires interactive object"
+            )
+        subtype = str(interactive.get("subtype") or "").strip().lower()
+        body_text = interactive.get("body_text")
+        if not isinstance(body_text, str) or not body_text.strip():
+            raise InvalidGatewayInputError("interactive body_text must not be empty")
+
+        if subtype == "buttons":
+            buttons = interactive.get("buttons")
+            if not isinstance(buttons, list) or not (
+                1 <= len(buttons) <= MAX_OUTBOUND_BUTTONS
+            ):
+                raise InvalidGatewayInputError(
+                    f"buttons must contain between 1 and {MAX_OUTBOUND_BUTTONS} items"
+                )
+            return
+
+        if subtype == "list":
+            list_items = interactive.get("list_items")
+            if not isinstance(list_items, list) or not (
+                1 <= len(list_items) <= MAX_OUTBOUND_LIST_ITEMS
+            ):
+                raise InvalidGatewayInputError(
+                    f"list_items must contain between 1 and "
+                    f"{MAX_OUTBOUND_LIST_ITEMS} items"
+                )
+            return
+
+        if subtype == "cta_url":
+            cta_url = interactive.get("cta_url")
+            if not isinstance(cta_url, str) or not cta_url.strip().startswith(
+                "https://"
+            ):
+                raise InvalidGatewayInputError("cta_url must be a valid https:// URL")
+            return
+
+        if subtype == "flow_form":
+            flow_id = interactive.get("flow_id")
+            flow_cta = interactive.get("flow_cta")
+            if not isinstance(flow_id, str) or not flow_id.strip():
+                raise InvalidGatewayInputError("flow_form requires non-empty flow_id")
+            if not isinstance(flow_cta, str) or not flow_cta.strip():
+                raise InvalidGatewayInputError("flow_form requires non-empty flow_cta")
+            return
+
+        raise InvalidGatewayInputError(f"Unsupported interactive subtype: {subtype!r}")
+
+    raise InvalidGatewayInputError(f"Unsupported message_type: {message_type!r}")
+
+
+def evaluate_reachability(
+    *,
+    is_blocked: bool,
+    access_mode: str,
+    is_allowlisted: bool,
+    last_inbound_at: datetime | None,
+    now: datetime,
+) -> tuple[bool, str, datetime | None]:
+    """Evaluate reachability in strict D-024 priority order.
+
+    Returns (reachable, reason, window_expires_at).
+    """
+    window_expires_at = (
+        last_inbound_at + timedelta(hours=WHATSAPP_WINDOW_HOURS)
+        if last_inbound_at is not None
+        else None
+    )
+    if is_blocked:
+        return False, "Blocked", window_expires_at
+    if access_mode == "approved_only" and not is_allowlisted:
+        return False, "Disallowed", window_expires_at
+    if window_expires_at is None or now >= window_expires_at:
+        return False, "Window Closed", window_expires_at
+    return True, "Window Open", window_expires_at
+
+
+def build_delivery_updated_envelope(
+    *,
+    event_id: str,
+    message_id: str,
+    turn_id: str | None,
+    trace_id: str,
+    channel: str,
+    channel_user_id: str,
+    status: str,
+    failure_reason: str | None,
+    updated_at: datetime,
+) -> dict[str, Any]:
+    """Build exact message.delivery.updated SignalEnvelope matching events.md §2."""
+    updated_iso = _format_utc_iso(updated_at)
+    return {
+        "schema_version": "1.0",
+        "event_id": event_id,
+        "event_type": "message.delivery.updated",
+        "occurred_at": updated_iso,
+        "trace_id": trace_id,
+        "turn_id": turn_id,
+        "payload": {
+            "message_id": message_id,
+            "turn_id": turn_id,
+            "channel": channel,
+            "channel_user_id": channel_user_id,
+            "status": status,
+            "failure_reason": failure_reason,
+            "updated_at": updated_iso,
         },
     }

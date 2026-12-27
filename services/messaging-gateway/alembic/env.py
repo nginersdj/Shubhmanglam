@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from concurrent.futures import ThreadPoolExecutor
 from logging.config import fileConfig
 
 from alembic import context
@@ -21,6 +22,9 @@ target_metadata = Base.metadata
 
 
 def _get_database_url() -> str:
+    configured = config.get_main_option("sqlalchemy.url")
+    if configured:
+        return configured
     return os.environ.get(
         "DATABASE_URL",
         "postgresql+asyncpg://postgres:postgres@localhost:5433/db_gateway",
@@ -62,7 +66,13 @@ async def run_async_migrations() -> None:
 
 def run_migrations_online() -> None:
     """Entrypoint for online migrations."""
-    asyncio.run(run_async_migrations())
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(run_async_migrations())
+        return
+    with ThreadPoolExecutor(max_workers=1) as pool_exec:
+        pool_exec.submit(asyncio.run, run_async_migrations()).result()
 
 
 if context.is_offline_mode():

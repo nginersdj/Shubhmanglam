@@ -8,14 +8,29 @@ from fastapi import APIRouter, Depends, Request
 from shared.auth import verify_admin_api_key
 from shared.envelope import ApiResponse
 
-from messaging_gateway.api.dependencies import resolve_trace_id
+from messaging_gateway.api.dependencies import require_admin_auth, resolve_trace_id
 from messaging_gateway.api.schemas import (
     AdminAllowlistRequest,
     AdminBlocklistRequest,
+    AdminMetricsData,
 )
 from messaging_gateway.application.dto import AllowlistCommand, BlocklistCommand
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
+
+
+@router.get("/metrics", response_model=ApiResponse[AdminMetricsData])
+async def get_metrics(
+    request: Request,
+    operator_id: str = Depends(require_admin_auth),
+) -> ApiResponse[AdminMetricsData]:
+    _ = operator_id
+    metrics_data = await request.app.state.container.get_metrics.execute()
+    return ApiResponse(
+        status="Success",
+        data=AdminMetricsData(**metrics_data),
+        trace_id=resolve_trace_id(request),
+    )
 
 
 @router.get("/config", response_model=ApiResponse[dict[str, Any]])

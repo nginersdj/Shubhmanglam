@@ -18,16 +18,24 @@ from messaging_gateway.domain.entities import (
     BurstBuffer,
     BurstItem,
     ChannelSessionState,
+    NormalizedDeliveryEvent,
     NormalizedInboundEvent,
+    OutboxEvent,
 )
 from messaging_gateway.domain.rules import (
+    build_delivery_updated_envelope,
     classify_inbound_modality,
     compute_burst_run_at,
     evaluate_inbound_gate,
     mask_channel_user_id,
     normalize_channel_user_id,
 )
-from messaging_gateway.domain.state_machine import BurstStatus
+from messaging_gateway.domain.state_machine import (
+    BurstStatus,
+    DeliveryStatus,
+    OutboxStatus,
+    should_advance_delivery_status,
+)
 from messaging_gateway.ports.providers import ChannelAdapter
 from messaging_gateway.ports.repositories import GatewayUnitOfWork
 
@@ -66,8 +74,69 @@ class IngestWebhookUseCase:
             if isinstance(event, NormalizedInboundEvent):
                 await self._handle_inbound(event, trace_id=resolved_trace_id)
                 processed += 1
+            elif isinstance(event, NormalizedDeliveryEvent):
+                await self._handle_delivery_status(event, trace_id=resolved_trace_id)
+                processed += 1
 
         return {"status": "Success", "processed": processed}
+
+    async def _handle_delivery_status(
+        self,
+        event: NormalizedDeliveryEvent,
+        *,
+        trace_id: str,
+    ) -> None:
+        now = self._clock()
+        async with self._uow_factory() as uow:
+            record = await uow.outbound.get_by_provider_message_id(
+                event.channel, event.provider_message_id
+            )
+            if record is None:
+                await uow.commit()
+                return
+            try:
+                current_status = DeliveryStatus(record.status)
+                incoming_status = DeliveryStatus(event.status)
+            except ValueError:
+                await uow.commit()
+                return
+            if not should_advance_delivery_status(current_status, incoming_status):
+                await uow.commit()
+                return
+
+            updated_at = event.occurred_at or now
+            await uow.outbound.update_delivery_status(
+                record.message_id,
+                status=event.status,
+                failure_reason=event.failure_reason,
+                updated_at=updated_at,
+            )
+            event_id = generate_id("evt_")
+            envelope = build_delivery_updated_envelope(
+                event_id=event_id,
+                message_id=record.message_id,
+                turn_id=record.turn_id,
+                trace_id=record.trace_id or trace_id,
+                channel=record.channel,
+                channel_user_id=record.channel_user_id,
+                status=event.status,
+                failure_reason=event.failure_reason,
+                updated_at=updated_at,
+            )
+            await uow.outbox.enqueue(
+                OutboxEvent(
+                    event_id=event_id,
+                    event_type="message.delivery.updated",
+                    target_path="/v1/callbacks/delivery-status",
+                    payload_json=envelope,
+                    trace_id=record.trace_id or trace_id,
+                    turn_id=record.turn_id,
+                    status=OutboxStatus.PENDING,
+                    run_at=now,
+                    created_at=now,
+                )
+            )
+            await uow.commit()
 
     async def _enqueue_burst_item(
         self,

@@ -11,6 +11,9 @@ from messaging_gateway.application.fetch_voice_media_use_case import (
 from messaging_gateway.application.flush_burst_use_case import (
     FlushBurstUseCase,
 )
+from messaging_gateway.application.prune_records_use_case import (
+    PruneRecordsUseCase,
+)
 
 
 async def run_fetch_pending_voice(use_case: FetchVoiceMediaUseCase) -> int:
@@ -27,3 +30,8 @@ async def run_sweep_stuck_voice(use_case: FlushBurstUseCase) -> int:
 
 async def run_dispatch_outbox(use_case: DispatchOutboxUseCase) -> int:
     return await use_case.execute_once()
+
+
+async def run_daily_prune(use_case: PruneRecordsUseCase) -> int:
+    counts = await use_case.execute()
+    return sum(counts.values())

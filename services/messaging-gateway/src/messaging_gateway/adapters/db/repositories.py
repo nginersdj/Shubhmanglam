@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from shared.ids import generate_id
-from sqlalchemy import and_, delete, exists, func, or_, select, text, update
+from sqlalchemy import (
+    CursorResult,
+    and_,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +29,7 @@ from messaging_gateway.adapters.db.models import (
     ChannelSessionStateModel,
     InboundDedupRecordModel,
     NoticeCooldownModel,
+    OutboundMessageModel,
     ServiceConfigModel,
 )
 from messaging_gateway.domain.entities import (
@@ -27,6 +38,7 @@ from messaging_gateway.domain.entities import (
     BurstBuffer,
     BurstItem,
     ChannelSessionState,
+    OutboundMessage,
     OutboxEvent,
 )
 from messaging_gateway.domain.state_machine import BurstStatus, OutboxStatus
@@ -222,6 +234,13 @@ class SqlAlchemyInboundDedupRepository:
             .returning(InboundDedupRecordModel.provider_message_id)
         )
         return (await self._session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        stmt = delete(InboundDedupRecordModel).where(
+            InboundDedupRecordModel.received_at < cutoff
+        )
+        res = await self._session.execute(stmt)
+        return int(cast(CursorResult[Any], res).rowcount or 0)
 
 
 class SqlAlchemyBurstRepository:
@@ -499,6 +518,119 @@ class SqlAlchemyBurstRepository:
         )
         await self._session.execute(stmt)
 
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        stmt = delete(BurstBufferModel).where(
+            BurstBufferModel.status.in_([BurstStatus.COMPLETED, BurstStatus.FAILED]),
+            BurstBufferModel.created_at < cutoff,
+        )
+        res = await self._session.execute(stmt)
+        return int(cast(CursorResult[Any], res).rowcount or 0)
+
+
+class SqlAlchemyOutboundMessageRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def try_reserve_pending(self, record: OutboundMessage) -> bool:
+        now = datetime.now(UTC)
+        stmt = (
+            pg_insert(OutboundMessageModel)
+            .values(
+                message_id=record.message_id,
+                idempotency_key=record.idempotency_key,
+                turn_id=record.turn_id,
+                channel=record.channel,
+                channel_user_id=record.channel_user_id,
+                message_type=record.message_type,
+                media_id=record.media_id,
+                provider_message_id=record.provider_message_id,
+                status=record.status,
+                used_text_fallback=record.used_text_fallback,
+                failure_reason=record.failure_reason,
+                response_json=record.response_json,
+                trace_id=record.trace_id,
+                created_at=record.created_at or now,
+                updated_at=record.updated_at or now,
+            )
+            .on_conflict_do_nothing(index_elements=["idempotency_key"])
+            .returning(OutboundMessageModel.message_id)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def get_by_idempotency_key(
+        self, idempotency_key: str
+    ) -> OutboundMessage | None:
+        stmt = select(OutboundMessageModel).where(
+            OutboundMessageModel.idempotency_key == idempotency_key
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_outbound_message(row) if row is not None else None
+
+    async def update_outcome(
+        self,
+        message_id: str,
+        *,
+        status: str,
+        provider_message_id: str | None,
+        used_text_fallback: bool,
+        failure_reason: str | None,
+        response_json: dict[str, Any],
+        updated_at: datetime,
+    ) -> None:
+        stmt = (
+            update(OutboundMessageModel)
+            .where(OutboundMessageModel.message_id == message_id)
+            .values(
+                status=status,
+                provider_message_id=provider_message_id,
+                used_text_fallback=used_text_fallback,
+                failure_reason=failure_reason,
+                response_json=response_json,
+                updated_at=updated_at,
+            )
+        )
+        await self._session.execute(stmt)
+
+    async def get_by_provider_message_id(
+        self, channel: str, provider_message_id: str
+    ) -> OutboundMessage | None:
+        stmt = (
+            select(OutboundMessageModel)
+            .where(
+                OutboundMessageModel.channel == channel,
+                OutboundMessageModel.provider_message_id == provider_message_id,
+            )
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_outbound_message(row) if row is not None else None
+
+    async def update_delivery_status(
+        self,
+        message_id: str,
+        *,
+        status: str,
+        failure_reason: str | None,
+        updated_at: datetime,
+    ) -> None:
+        stmt = (
+            update(OutboundMessageModel)
+            .where(OutboundMessageModel.message_id == message_id)
+            .values(
+                status=status,
+                failure_reason=failure_reason,
+                updated_at=updated_at,
+            )
+        )
+        await self._session.execute(stmt)
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        stmt = delete(OutboundMessageModel).where(
+            OutboundMessageModel.created_at < cutoff
+        )
+        res = await self._session.execute(stmt)
+        return int(cast(CursorResult[Any], res).rowcount or 0)
+
 
 class SqlAlchemyOutboxRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -596,6 +728,23 @@ class SqlAlchemyOutboxRepository:
             )
         )
         await self._session.execute(stmt)
+
+    async def count_by_status(self) -> dict[str, int]:
+        stmt = select(
+            CallbackOutboxModel.status, func.count(CallbackOutboxModel.event_id)
+        ).group_by(CallbackOutboxModel.status)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(status): int(count) for status, count in rows}
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        stmt = delete(CallbackOutboxModel).where(
+            CallbackOutboxModel.status.in_(
+                [OutboxStatus.DELIVERED, OutboxStatus.DEAD_LETTER]
+            ),
+            CallbackOutboxModel.created_at < cutoff,
+        )
+        res = await self._session.execute(stmt)
+        return int(cast(CursorResult[Any], res).rowcount or 0)
 
 
 class SqlAlchemyNoticeCooldownRepository:
@@ -705,6 +854,26 @@ def _to_burst_item(model: BurstItemModel) -> BurstItem:
         audio_duration_sec=model.audio_duration_sec,
         detected_language=model.detected_language,
         interactive_reply_json=model.interactive_reply_json,
+    )
+
+
+def _to_outbound_message(model: OutboundMessageModel) -> OutboundMessage:
+    return OutboundMessage(
+        message_id=model.message_id,
+        idempotency_key=model.idempotency_key,
+        turn_id=model.turn_id,
+        channel=model.channel,
+        channel_user_id=model.channel_user_id,
+        message_type=model.message_type,
+        media_id=model.media_id,
+        provider_message_id=model.provider_message_id,
+        status=model.status,
+        used_text_fallback=model.used_text_fallback,
+        failure_reason=model.failure_reason,
+        response_json=model.response_json,
+        trace_id=model.trace_id,
+        created_at=model.created_at,
+        updated_at=model.updated_at,
     )
 
 
