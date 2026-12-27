@@ -9,6 +9,11 @@ from typing import Any
 from shared.ids import generate_id
 from shared.logging import bind_log_context, get_logger
 
+from messaging_gateway.application._helpers import (
+    load_merged_config,
+    prepare_cooldown_notice,
+    send_notice_best_effort,
+)
 from messaging_gateway.domain.entities import (
     BurstBuffer,
     BurstItem,
@@ -16,12 +21,11 @@ from messaging_gateway.domain.entities import (
     NormalizedInboundEvent,
 )
 from messaging_gateway.domain.rules import (
-    DEFAULT_SERVICE_CONFIG,
+    classify_inbound_modality,
     compute_burst_run_at,
     evaluate_inbound_gate,
     mask_channel_user_id,
     normalize_channel_user_id,
-    should_send_notice,
 )
 from messaging_gateway.domain.state_machine import BurstStatus
 from messaging_gateway.ports.providers import ChannelAdapter
@@ -64,45 +68,6 @@ class IngestWebhookUseCase:
                 processed += 1
 
         return {"status": "Success", "processed": processed}
-
-    async def _load_config(self, uow: GatewayUnitOfWork) -> dict[str, Any]:
-        if self._config_provider is not None:
-            raw = await self._config_provider()
-        else:
-            raw = await uow.config.get_all()
-        merged = dict(DEFAULT_SERVICE_CONFIG)
-        merged.update(raw)
-        return merged
-
-    async def _prepare_pause_notice(
-        self,
-        uow: GatewayUnitOfWork,
-        *,
-        channel: str,
-        user_id: str,
-        now: datetime,
-        config: dict[str, Any],
-    ) -> tuple[str | None, str]:
-        last_sent = await uow.cooldowns.get_last_sent_at(
-            channel, user_id, "global_pause"
-        )
-        cooldown_sec = int(config.get("notice_cooldown_sec", 300))
-        if should_send_notice(
-            last_sent_at=last_sent,
-            now=now,
-            cooldown_sec=cooldown_sec,
-        ):
-            await uow.cooldowns.upsert_last_sent_at(
-                channel, user_id, "global_pause", now
-            )
-            notice = str(
-                config.get(
-                    "notice_global_pause",
-                    DEFAULT_SERVICE_CONFIG["notice_global_pause"],
-                )
-            )
-            return notice, "paused_notice_sent"
-        return None, "paused_notice_suppressed"
 
     async def _enqueue_burst_item(
         self,
@@ -191,8 +156,24 @@ class IngestWebhookUseCase:
         log_status = "accepted"
 
         async with self._uow_factory() as uow:
-            config = await self._load_config(uow)
+            config = await load_merged_config(uow, self._config_provider)
             await uow.bursts.acquire_user_lock(event.channel, normalized_user_id)
+            is_new = await uow.dedup.insert_if_new(
+                event.channel, event.provider_message_id, now
+            )
+            if not is_new:
+                await uow.commit()
+                logger.info(
+                    "inbound_deduped",
+                    trace_id=trace_id,
+                    turn_id=None,
+                    channel=event.channel,
+                    channel_user_id=masked_user_id,
+                    modality=event.modality,
+                    status="deduped",
+                )
+                return
+
             is_blocked = await uow.blocklist.exists(normalized_user_id)
             allowlist_entry = await uow.allowlist.get(normalized_user_id)
             session = await uow.sessions.get(event.channel, normalized_user_id)
@@ -241,10 +222,12 @@ class IngestWebhookUseCase:
 
             if decision == "pause_notice":
                 await uow.sessions.upsert(updated_session)
-                notice_to_send, log_status = await self._prepare_pause_notice(
+                notice_to_send, log_status = await prepare_cooldown_notice(
                     uow,
                     channel=event.channel,
                     user_id=normalized_user_id,
+                    notice_category="global_pause",
+                    config_key="notice_global_pause",
                     now=now,
                     config=config,
                 )
@@ -252,33 +235,63 @@ class IngestWebhookUseCase:
             else:
                 updated_session.last_activity_at = now
                 await uow.sessions.upsert(updated_session)
-                log_turn_id = await self._enqueue_burst_item(
-                    uow,
-                    event=event,
-                    normalized_user_id=normalized_user_id,
-                    trace_id=trace_id,
-                    now=now,
-                    config=config,
-                )
-                await uow.commit()
+                modality_class = classify_inbound_modality(event.modality)
+                max_text_chars = int(config.get("max_inbound_text_chars", 3000))
+                if modality_class == "silent_ignore":
+                    log_status = "ignored_silent"
+                    await uow.commit()
+                elif modality_class == "unsupported_media":
+                    notice_to_send, log_status = await prepare_cooldown_notice(
+                        uow,
+                        channel=event.channel,
+                        user_id=normalized_user_id,
+                        notice_category="unsupported_media",
+                        config_key="notice_unsupported_media",
+                        now=now,
+                        config=config,
+                    )
+                    await uow.commit()
+                elif (
+                    event.modality == "text"
+                    and event.text is not None
+                    and len(event.text) > max_text_chars
+                ):
+                    notice_to_send, log_status = await prepare_cooldown_notice(
+                        uow,
+                        channel=event.channel,
+                        user_id=normalized_user_id,
+                        notice_category="text_too_long",
+                        config_key="notice_text_too_long",
+                        now=now,
+                        config=config,
+                    )
+                    await uow.commit()
+                else:
+                    log_turn_id = await self._enqueue_burst_item(
+                        uow,
+                        event=event,
+                        normalized_user_id=normalized_user_id,
+                        trace_id=trace_id,
+                        now=now,
+                        config=config,
+                    )
+                    await uow.commit()
 
         if log_turn_id is not None:
             bind_log_context(turn_id=log_turn_id)
 
         # External provider call happens strictly outside the DB transaction.
         if notice_to_send is not None:
-            send_result = await self._channel_adapter.send_text(
-                normalized_user_id, notice_to_send
+            await send_notice_best_effort(
+                self._channel_adapter,
+                channel=event.channel,
+                user_id=normalized_user_id,
+                masked_user_id=masked_user_id,
+                notice_category=log_status,
+                text=notice_to_send,
+                trace_id=trace_id,
+                turn_id=log_turn_id,
             )
-            if send_result.status != "Accepted":
-                logger.warning(
-                    "global_pause_notice_send_failed",
-                    trace_id=trace_id,
-                    channel=event.channel,
-                    channel_user_id=masked_user_id,
-                    status=send_result.status,
-                    failure_reason=send_result.failure_reason,
-                )
 
         logger.info(
             "inbound_received",

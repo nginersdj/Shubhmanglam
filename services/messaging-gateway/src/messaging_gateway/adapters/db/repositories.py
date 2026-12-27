@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from shared.ids import generate_id
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import and_, delete, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,7 @@ from messaging_gateway.adapters.db.models import (
     BlocklistEntryModel,
     BurstBufferModel,
     BurstItemModel,
+    CallbackOutboxModel,
     ChannelSessionStateModel,
     InboundDedupRecordModel,
     NoticeCooldownModel,
@@ -26,8 +27,9 @@ from messaging_gateway.domain.entities import (
     BurstBuffer,
     BurstItem,
     ChannelSessionState,
+    OutboxEvent,
 )
-from messaging_gateway.domain.state_machine import BurstStatus
+from messaging_gateway.domain.state_machine import BurstStatus, OutboxStatus
 
 
 class SqlAlchemyBlocklistRepository:
@@ -306,6 +308,295 @@ class SqlAlchemyBurstRepository:
         await self._session.flush()
         return item
 
+    async def claim_pending_voice_items(
+        self, *, now: datetime, lease_until: datetime, limit: int
+    ) -> list[BurstItem]:
+        stmt = (
+            select(BurstItemModel)
+            .where(
+                BurstItemModel.media_fetch_status == "pending",
+                or_(
+                    BurstItemModel.fetch_locked_until.is_(None),
+                    BurstItemModel.fetch_locked_until <= now,
+                ),
+            )
+            .order_by(BurstItemModel.arrived_at.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        claimed: list[BurstItem] = []
+        for row in rows:
+            row.fetch_locked_until = lease_until
+            claimed.append(_to_burst_item(row))
+        await self._session.flush()
+        return claimed
+
+    async def update_item_media_fetch(
+        self,
+        item_id: str,
+        *,
+        status: str,
+        audio_media_id: str | None,
+        fetch_locked_until: datetime | None,
+    ) -> None:
+        stmt = (
+            update(BurstItemModel)
+            .where(BurstItemModel.id == item_id)
+            .values(
+                media_fetch_status=status,
+                audio_media_id=audio_media_id,
+                fetch_locked_until=fetch_locked_until,
+            )
+        )
+        await self._session.execute(stmt)
+
+    async def get_buffer_with_items(
+        self, burst_id: str
+    ) -> tuple[BurstBuffer | None, list[BurstItem]]:
+        row = await self._session.get(BurstBufferModel, burst_id)
+        if row is None:
+            return None, []
+        items_stmt = (
+            select(BurstItemModel)
+            .where(BurstItemModel.burst_id == burst_id)
+            .order_by(BurstItemModel.item_index.asc())
+        )
+        item_rows = (await self._session.execute(items_stmt)).scalars().all()
+        return _to_burst_buffer(row), [_to_burst_item(r) for r in item_rows]
+
+    async def has_pending_voice_items(self, burst_id: str) -> bool:
+        stmt = (
+            select(BurstItemModel.id)
+            .where(
+                BurstItemModel.burst_id == burst_id,
+                BurstItemModel.media_fetch_status == "pending",
+            )
+            .limit(1)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def claim_due_bursts(
+        self,
+        *,
+        now: datetime,
+        stt_lease_until: datetime,
+        stuck_timeout_sec: int,
+        limit: int,
+    ) -> list[tuple[BurstBuffer, list[BurstItem]]]:
+        no_pending_items = ~exists(
+            select(1).where(
+                and_(
+                    BurstItemModel.burst_id == BurstBufferModel.burst_id,
+                    BurstItemModel.media_fetch_status == "pending",
+                )
+            )
+        )
+        collecting_due = and_(
+            BurstBufferModel.status == BurstStatus.COLLECTING,
+            BurstBufferModel.run_at <= now,
+            no_pending_items,
+        )
+        stale_cutoff = now - timedelta(seconds=stuck_timeout_sec)
+        stale_transcribing = and_(
+            BurstBufferModel.status == BurstStatus.TRANSCRIBING,
+            BurstBufferModel.locked_until.is_not(None),
+            BurstBufferModel.locked_until <= now,
+            BurstBufferModel.stt_started_at.is_not(None),
+            BurstBufferModel.stt_started_at > stale_cutoff,
+        )
+        stmt = (
+            select(BurstBufferModel)
+            .where(or_(collecting_due, stale_transcribing))
+            .order_by(BurstBufferModel.run_at.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        items_by_burst: dict[str, list[BurstItem]] = {}
+        if rows:
+            burst_ids = [row.burst_id for row in rows]
+            items_stmt = (
+                select(BurstItemModel)
+                .where(BurstItemModel.burst_id.in_(burst_ids))
+                .order_by(
+                    BurstItemModel.burst_id.asc(), BurstItemModel.item_index.asc()
+                )
+            )
+            for item_row in (await self._session.execute(items_stmt)).scalars().all():
+                items_by_burst.setdefault(item_row.burst_id, []).append(
+                    _to_burst_item(item_row)
+                )
+
+        results: list[tuple[BurstBuffer, list[BurstItem]]] = []
+        for row in rows:
+            items = items_by_burst.get(row.burst_id, [])
+            has_failed_fetch = any(it.media_fetch_status == "failed" for it in items)
+            if row.status == BurstStatus.COLLECTING and not has_failed_fetch:
+                if row.voice_count > 0:
+                    row.status = BurstStatus.TRANSCRIBING
+                    row.stt_started_at = now
+                    row.locked_until = stt_lease_until
+                    row.updated_at = now
+            elif row.status == BurstStatus.COLLECTING and has_failed_fetch:
+                row.status = BurstStatus.FAILED
+                row.failure_reason = "voice_store_error"
+                row.locked_until = stt_lease_until
+                row.updated_at = now
+            elif row.status == BurstStatus.TRANSCRIBING:
+                row.locked_until = stt_lease_until
+                row.updated_at = now
+            results.append((_to_burst_buffer(row), items))
+        await self._session.flush()
+        return results
+
+    async def claim_stuck_transcribing_bursts(
+        self,
+        *,
+        now: datetime,
+        stuck_timeout_sec: int,
+        limit: int,
+    ) -> list[BurstBuffer]:
+        cutoff = now - timedelta(seconds=stuck_timeout_sec)
+        stmt = (
+            select(BurstBufferModel)
+            .where(
+                BurstBufferModel.status == BurstStatus.TRANSCRIBING,
+                BurstBufferModel.stt_started_at.is_not(None),
+                BurstBufferModel.stt_started_at <= cutoff,
+            )
+            .order_by(BurstBufferModel.stt_started_at.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        claimed: list[BurstBuffer] = []
+        for row in rows:
+            row.status = BurstStatus.FAILED
+            row.failure_reason = "stuck_voice_timeout"
+            row.locked_until = None
+            row.updated_at = now
+            claimed.append(_to_burst_buffer(row))
+        await self._session.flush()
+        return claimed
+
+    async def update_item_transcript(
+        self,
+        item_id: str,
+        *,
+        text: str,
+        detected_language: str | None,
+        audio_duration_sec: float | None,
+    ) -> None:
+        stmt = (
+            update(BurstItemModel)
+            .where(BurstItemModel.id == item_id)
+            .values(
+                text=text,
+                detected_language=detected_language,
+                audio_duration_sec=audio_duration_sec,
+            )
+        )
+        await self._session.execute(stmt)
+
+
+class SqlAlchemyOutboxRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def enqueue(self, event: OutboxEvent) -> OutboxEvent:
+        now = datetime.now(UTC)
+        model = CallbackOutboxModel(
+            event_id=event.event_id,
+            event_type=event.event_type,
+            target_path=event.target_path,
+            payload_json=event.payload_json,
+            trace_id=event.trace_id,
+            turn_id=event.turn_id,
+            status=event.status,
+            attempts=event.attempts,
+            run_at=event.run_at or now,
+            locked_until=event.locked_until,
+            last_error=event.last_error,
+            created_at=event.created_at or now,
+        )
+        self._session.add(model)
+        await self._session.flush()
+        return _to_outbox_event(model)
+
+    async def claim_due(
+        self, *, now: datetime, lease_until: datetime, limit: int
+    ) -> list[OutboxEvent]:
+        stmt = (
+            select(CallbackOutboxModel)
+            .where(
+                CallbackOutboxModel.status == OutboxStatus.PENDING,
+                CallbackOutboxModel.run_at <= now,
+                or_(
+                    CallbackOutboxModel.locked_until.is_(None),
+                    CallbackOutboxModel.locked_until <= now,
+                ),
+            )
+            .order_by(CallbackOutboxModel.run_at.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        claimed: list[OutboxEvent] = []
+        for row in rows:
+            row.locked_until = lease_until
+            claimed.append(_to_outbox_event(row))
+        await self._session.flush()
+        return claimed
+
+    async def mark_delivered(self, event_id: str) -> None:
+        stmt = (
+            update(CallbackOutboxModel)
+            .where(CallbackOutboxModel.event_id == event_id)
+            .values(status=OutboxStatus.DELIVERED, locked_until=None)
+        )
+        await self._session.execute(stmt)
+
+    async def mark_retry(
+        self,
+        event_id: str,
+        *,
+        attempts: int,
+        run_at: datetime,
+        last_error: str,
+    ) -> None:
+        stmt = (
+            update(CallbackOutboxModel)
+            .where(CallbackOutboxModel.event_id == event_id)
+            .values(
+                status=OutboxStatus.PENDING,
+                attempts=attempts,
+                run_at=run_at,
+                locked_until=None,
+                last_error=last_error,
+            )
+        )
+        await self._session.execute(stmt)
+
+    async def mark_dead_letter(
+        self,
+        event_id: str,
+        *,
+        attempts: int,
+        last_error: str,
+    ) -> None:
+        stmt = (
+            update(CallbackOutboxModel)
+            .where(CallbackOutboxModel.event_id == event_id)
+            .values(
+                status=OutboxStatus.DEAD_LETTER,
+                attempts=attempts,
+                locked_until=None,
+                last_error=last_error,
+            )
+        )
+        await self._session.execute(stmt)
+
 
 class SqlAlchemyNoticeCooldownRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -395,6 +686,42 @@ def _to_burst_buffer(model: BurstBufferModel) -> BurstBuffer:
         failure_reason=model.failure_reason,
         created_at=model.created_at,
         updated_at=model.updated_at,
+    )
+
+
+def _to_burst_item(model: BurstItemModel) -> BurstItem:
+    return BurstItem(
+        id=model.id,
+        burst_id=model.burst_id,
+        item_index=model.item_index,
+        provider_message_id=model.provider_message_id,
+        original_modality=model.original_modality,
+        arrived_at=model.arrived_at,
+        text=model.text,
+        audio_media_id=model.audio_media_id,
+        provider_media_id=model.provider_media_id,
+        media_fetch_status=model.media_fetch_status,
+        fetch_locked_until=model.fetch_locked_until,
+        audio_duration_sec=model.audio_duration_sec,
+        detected_language=model.detected_language,
+        interactive_reply_json=model.interactive_reply_json,
+    )
+
+
+def _to_outbox_event(model: CallbackOutboxModel) -> OutboxEvent:
+    return OutboxEvent(
+        event_id=model.event_id,
+        event_type=model.event_type,
+        target_path=model.target_path,
+        payload_json=model.payload_json,
+        trace_id=model.trace_id,
+        turn_id=model.turn_id,
+        status=model.status,
+        attempts=model.attempts,
+        run_at=model.run_at,
+        locked_until=model.locked_until,
+        last_error=model.last_error,
+        created_at=model.created_at,
     )
 
 

@@ -83,3 +83,24 @@ def isolated_gateway_test_database() -> Iterator[str]:
         else:
             os.environ["GATEWAY_TEST_DATABASE_URL"] = prev_value
         asyncio.run(_drop_test_database(base_url, db_name))
+
+
+async def _reset_service_config(database_url: str) -> None:
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.begin() as conn:
+            exists = (
+                await conn.execute(text("SELECT to_regclass('public.service_config')"))
+            ).scalar_one_or_none()
+            if exists is not None:
+                await conn.execute(text("TRUNCATE TABLE service_config"))
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def reset_service_config_between_tests(
+    isolated_gateway_test_database: str,
+) -> None:
+    """Prevent runtime service_config mutations in one test leaking to the next."""
+    asyncio.run(_reset_service_config(isolated_gateway_test_database))

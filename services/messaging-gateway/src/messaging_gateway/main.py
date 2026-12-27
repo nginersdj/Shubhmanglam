@@ -30,9 +30,11 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         configure_logging("messaging-gateway")
         await container.config_store.startup_seed()
+        await container.worker_runner.start()
         try:
             yield
         finally:
+            await container.worker_runner.stop()
             await container.engine.dispose()
 
     app = FastAPI(title="Messaging Gateway Service", lifespan=lifespan)

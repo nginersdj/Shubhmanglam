@@ -13,16 +13,18 @@ from messaging_gateway.adapters.db.repositories import (
     SqlAlchemyConfigRepository,
     SqlAlchemyInboundDedupRepository,
     SqlAlchemyNoticeCooldownRepository,
+    SqlAlchemyOutboxRepository,
     SqlAlchemySessionStateRepository,
 )
 from messaging_gateway.ports.repositories import (
     AllowlistRepository,
     BlocklistRepository,
-    BurstRepository,
     ConfigRepository,
     InboundDedupRepository,
     NoticeCooldownRepository,
+    OutboxRepository,
     SessionStateRepository,
+    WorkerBurstRepository,
 )
 
 
@@ -33,7 +35,8 @@ class SqlAlchemyGatewayUnitOfWork:
     allowlist: AllowlistRepository
     sessions: SessionStateRepository
     dedup: InboundDedupRepository
-    bursts: BurstRepository
+    bursts: WorkerBurstRepository
+    outbox: OutboxRepository
     cooldowns: NoticeCooldownRepository
     config: ConfigRepository
 
@@ -49,6 +52,7 @@ class SqlAlchemyGatewayUnitOfWork:
         self.sessions = SqlAlchemySessionStateRepository(session)
         self.dedup = SqlAlchemyInboundDedupRepository(session)
         self.bursts = SqlAlchemyBurstRepository(session)
+        self.outbox = SqlAlchemyOutboxRepository(session)
         self.cooldowns = SqlAlchemyNoticeCooldownRepository(session)
         self.config = SqlAlchemyConfigRepository(session)
         return self

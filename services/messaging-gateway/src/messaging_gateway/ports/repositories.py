@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from types import TracebackType
 from typing import Any, Protocol
@@ -12,6 +13,7 @@ from messaging_gateway.domain.entities import (
     BurstBuffer,
     BurstItem,
     ChannelSessionState,
+    OutboxEvent,
 )
 
 
@@ -58,6 +60,85 @@ class BurstRepository(Protocol):
     async def add_item(self, item: BurstItem) -> BurstItem: ...
 
 
+class WorkerBurstRepository(BurstRepository, Protocol):
+    async def claim_pending_voice_items(
+        self, *, now: datetime, lease_until: datetime, limit: int
+    ) -> list[BurstItem]: ...
+    async def update_item_media_fetch(
+        self,
+        item_id: str,
+        *,
+        status: str,
+        audio_media_id: str | None,
+        fetch_locked_until: datetime | None,
+    ) -> None: ...
+    async def get_buffer_with_items(
+        self, burst_id: str
+    ) -> tuple[BurstBuffer | None, list[BurstItem]]: ...
+    async def has_pending_voice_items(self, burst_id: str) -> bool: ...
+    async def claim_due_bursts(
+        self,
+        *,
+        now: datetime,
+        stt_lease_until: datetime,
+        stuck_timeout_sec: int,
+        limit: int,
+    ) -> list[tuple[BurstBuffer, list[BurstItem]]]: ...
+    async def claim_stuck_transcribing_bursts(
+        self,
+        *,
+        now: datetime,
+        stuck_timeout_sec: int,
+        limit: int,
+    ) -> list[BurstBuffer]: ...
+    async def update_item_transcript(
+        self,
+        item_id: str,
+        *,
+        text: str,
+        detected_language: str | None,
+        audio_duration_sec: float | None,
+    ) -> None: ...
+
+
+class OutboxEventLike(Protocol):
+    event_id: str
+    event_type: str
+    target_path: str
+    payload_json: dict[str, Any]
+    trace_id: str
+    turn_id: str | None
+    status: str
+    attempts: int
+    run_at: datetime | None
+    locked_until: datetime | None
+    last_error: str | None
+    created_at: datetime | None
+
+
+class OutboxRepository(Protocol):
+    async def enqueue(self, event: OutboxEvent) -> Any: ...
+    async def claim_due(
+        self, *, now: datetime, lease_until: datetime, limit: int
+    ) -> Sequence[OutboxEventLike]: ...
+    async def mark_delivered(self, event_id: str) -> None: ...
+    async def mark_retry(
+        self,
+        event_id: str,
+        *,
+        attempts: int,
+        run_at: datetime,
+        last_error: str,
+    ) -> None: ...
+    async def mark_dead_letter(
+        self,
+        event_id: str,
+        *,
+        attempts: int,
+        last_error: str,
+    ) -> None: ...
+
+
 class NoticeCooldownRepository(Protocol):
     async def get_last_sent_at(
         self, channel: str, channel_user_id: str, notice_category: str
@@ -79,13 +160,20 @@ class ConfigRepository(Protocol):
 
 
 class GatewayUnitOfWork(Protocol):
-    blocklist: BlocklistRepository
-    allowlist: AllowlistRepository
-    sessions: SessionStateRepository
-    dedup: InboundDedupRepository
-    bursts: BurstRepository
-    cooldowns: NoticeCooldownRepository
-    config: ConfigRepository
+    @property
+    def blocklist(self) -> BlocklistRepository: ...
+    @property
+    def allowlist(self) -> AllowlistRepository: ...
+    @property
+    def sessions(self) -> SessionStateRepository: ...
+    @property
+    def dedup(self) -> InboundDedupRepository: ...
+    @property
+    def bursts(self) -> BurstRepository: ...
+    @property
+    def cooldowns(self) -> NoticeCooldownRepository: ...
+    @property
+    def config(self) -> ConfigRepository: ...
 
     async def __aenter__(self) -> GatewayUnitOfWork: ...
     async def __aexit__(
@@ -96,3 +184,12 @@ class GatewayUnitOfWork(Protocol):
     ) -> None: ...
     async def commit(self) -> None: ...
     async def rollback(self) -> None: ...
+
+
+class WorkerGatewayUnitOfWork(GatewayUnitOfWork, Protocol):
+    @property
+    def bursts(self) -> WorkerBurstRepository: ...
+    @property
+    def outbox(self) -> OutboxRepository: ...
+
+    async def __aenter__(self) -> WorkerGatewayUnitOfWork: ...

@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from messaging_gateway.domain.state_machine import OutboxStatus
+
 
 @dataclass(slots=True)
 class BlocklistEntry:
@@ -108,3 +110,19 @@ class MediaSourceInfo:
     source_url: str
     auth_header: str
     mime_type: str
+
+
+@dataclass(slots=True)
+class OutboxEvent:
+    event_id: str
+    event_type: str
+    target_path: str
+    payload_json: dict[str, Any]
+    trace_id: str
+    turn_id: str | None = None
+    status: str = OutboxStatus.PENDING
+    attempts: int = 0
+    run_at: datetime | None = None
+    locked_until: datetime | None = None
+    last_error: str | None = None
+    created_at: datetime | None = None

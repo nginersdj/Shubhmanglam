@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from messaging_gateway.domain.entities import (
     AllowlistEntry,
+    BurstBuffer,
+    BurstItem,
     ChannelSessionState,
 )
 from messaging_gateway.domain.errors import InvalidGatewayInputError
@@ -231,3 +233,104 @@ def validate_config_patch(updates: dict[str, Any]) -> dict[str, Any]:
                 )
             validated[key] = value.strip()
     return validated
+
+
+ModalityClass = Literal["supported_burst", "unsupported_media", "silent_ignore"]
+
+_SUPPORTED_BURST_MODALITIES = frozenset({"text", "voice", "interactive"})
+_UNSUPPORTED_MEDIA_MODALITIES = frozenset({"image", "document", "video", "location"})
+_SILENT_IGNORE_MODALITIES = frozenset({"sticker", "reaction"})
+
+
+def classify_inbound_modality(modality: str) -> ModalityClass:
+    """Classify normalized inbound modality for routing."""
+    mod = modality.strip().lower()
+    if mod in _SUPPORTED_BURST_MODALITIES:
+        return "supported_burst"
+    if mod in _UNSUPPORTED_MEDIA_MODALITIES:
+        return "unsupported_media"
+    if mod in _SILENT_IGNORE_MODALITIES:
+        return "silent_ignore"
+    return "unsupported_media"
+
+
+def compute_outbox_backoff_sec(attempts: int) -> int:
+    """Compute exponential backoff seconds (2, 4, 8, ..., max 60)."""
+    return min(2 ** max(attempts, 1), 60)
+
+
+def _format_utc_iso(dt: datetime) -> str:
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+def map_interactive_reply_for_signal(
+    stored: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Map stored §6.1 interactive_reply_json to events.md §1 wire schema."""
+    if stored is None:
+        return None
+    subtype = stored.get("subtype") or stored.get("type")
+    if subtype == "button_reply":
+        return {
+            "subtype": "button_reply",
+            "id": stored.get("id", ""),
+            "title": stored.get("title", ""),
+        }
+    if subtype == "list_reply":
+        return {
+            "subtype": "list_reply",
+            "id": stored.get("id", ""),
+            "title": stored.get("title", ""),
+            "description": stored.get("description"),
+        }
+    if subtype == "flow_reply":
+        return {
+            "subtype": "flow_reply",
+            "name": stored.get("name", ""),
+            "body": stored.get("body"),
+            "data": stored.get("data", stored.get("response_json", {})),
+        }
+    return dict(stored)
+
+
+def build_user_turn_received_envelope(
+    *,
+    event_id: str,
+    burst: BurstBuffer,
+    items: list[BurstItem],
+    occurred_at: datetime,
+) -> dict[str, Any]:
+    """Build exact user.turn.received SignalEnvelope matching events.md §1."""
+    ordered = sorted(items, key=lambda it: it.item_index)
+    occurred_iso = _format_utc_iso(occurred_at)
+    signal_items = [
+        {
+            "item_index": item.item_index,
+            "original_modality": item.original_modality,
+            "text": item.text or "",
+            "detected_language": item.detected_language,
+            "audio_media_id": item.audio_media_id,
+            "audio_duration_sec": item.audio_duration_sec,
+            "interactive_reply": map_interactive_reply_for_signal(
+                item.interactive_reply_json
+            ),
+            "arrived_at": _format_utc_iso(item.arrived_at),
+        }
+        for item in ordered
+    ]
+    return {
+        "schema_version": "1.0",
+        "event_id": event_id,
+        "event_type": "user.turn.received",
+        "occurred_at": occurred_iso,
+        "trace_id": burst.trace_id,
+        "turn_id": burst.turn_id,
+        "payload": {
+            "turn_id": burst.turn_id,
+            "channel": burst.channel,
+            "channel_user_id": burst.channel_user_id,
+            "is_burst_combined": len(ordered) > 1,
+            "received_at": occurred_iso,
+            "items": signal_items,
+        },
+    }
