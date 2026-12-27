@@ -13,6 +13,7 @@ dev = [
     "import-linter>=2.1",
     "llm-service",
     "media-storage",
+    "messaging-gateway",
     "mypy>=1.14",
     "orders-payments",
     "pytest>=8.3",
@@ -32,6 +33,7 @@ conversation-brain = { workspace = true }
 eval-cli = { workspace = true }
 llm-service = { workspace = true }
 media-storage = { workspace = true }
+messaging-gateway = { workspace = true }
 orders-payments = { workspace = true }
 shared = { workspace = true }
 voice-speech = { workspace = true }
@@ -75,6 +77,7 @@ mypy_path = [
     "services/astrology-kundli/src",
     "services/voice-speech/src",
     "services/conversation-brain/src",
+    "services/messaging-gateway/src",
     "tools/eval-cli/src",
 ]
 exclude = [
@@ -85,7 +88,7 @@ exclude = [
 ]
 
 [tool.importlinter]
-root_packages = ["media_storage", "llm_service", "orders_payments", "astrology_kundli", "voice_speech", "conversation_brain"]
+root_packages = ["media_storage", "llm_service", "orders_payments", "astrology_kundli", "voice_speech", "conversation_brain", "messaging_gateway"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -251,6 +254,34 @@ source_modules = [
 ]
 forbidden_modules = [
     "conversation_brain.adapters",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "messaging_gateway domain layer must remain pure"
+type = "forbidden"
+source_modules = [
+    "messaging_gateway.domain",
+]
+forbidden_modules = [
+    "messaging_gateway.api",
+    "messaging_gateway.adapters",
+    "messaging_gateway.worker",
+    "fastapi",
+    "sqlalchemy",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "messaging_gateway application layer must not depend on adapters or web/db/http frameworks"
+type = "forbidden"
+source_modules = [
+    "messaging_gateway.application",
+]
+forbidden_modules = [
+    "messaging_gateway.adapters",
     "fastapi",
     "sqlalchemy",
     "httpx",

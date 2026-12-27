@@ -9,6 +9,7 @@ members = [
     "eval-cli",
     "llm-service",
     "media-storage",
+    "messaging-gateway",
     "orders-payments",
     "shared",
     "shubhmanglam",
@@ -609,6 +610,25 @@ requires-dist = [
 ]
 
 [[package]]
+name = "messaging-gateway"
+version = "0.1.0"
+source = { editable = "services/messaging-gateway" }
+dependencies = [
+    { name = "alembic" },
+    { name = "pydantic-settings" },
+    { name = "shared" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.14" },
+    { name = "pydantic-settings", specifier = ">=2.7" },
+    { name = "shared", editable = "libs/shared" },
+    { name = "uvicorn", specifier = ">=0.34" },
+]
+
+[[package]]
 name = "mypy"
 version = "2.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -990,6 +1010,7 @@ dev = [
     { name = "import-linter" },
     { name = "llm-service" },
     { name = "media-storage" },
+    { name = "messaging-gateway" },
     { name = "mypy" },
     { name = "orders-payments" },
     { name = "pytest" },
@@ -1013,6 +1034,7 @@ dev = [
     { name = "import-linter", specifier = ">=2.1" },
     { name = "llm-service", editable = "services/llm" },
     { name = "media-storage", editable = "services/media-storage" },
+    { name = "messaging-gateway", editable = "services/messaging-gateway" },
     { name = "mypy", specifier = ">=1.14" },
     { name = "orders-payments", editable = "services/orders-payments" },
     { name = "pytest", specifier = ">=8.3" },

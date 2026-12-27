@@ -35,6 +35,10 @@ ALLOWED_PREFIXES: frozenset[str] = frozenset(
         "shd_",
         "job_",
         "djob_",
+        "blk_",
+        "alw_",
+        "brs_",
+        "bit_",
     }
 )
 

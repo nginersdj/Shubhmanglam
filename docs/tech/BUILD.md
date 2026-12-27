@@ -90,7 +90,7 @@
   - **Deliverables:** `birth_rules.py`, `language_rules.py`, `script_splitter.py` (`<=4,000` chars self-contained segments), `compaction_rules.py` (60% threshold), `paywall_rules.py`, `ReadingOrchestrator` (durable probing with 0 hold, precautionary notice on new paid genres, 60s hold heartbeat w/ 15m ceiling, commit on Part 1 `Accepted`/`Uncertain`, release on failure, TTS-to-text fallback per `D-014`), `ScriptureKnowledgePort` (`LlmScriptureAdapter`), all `/v1/callbacks/*` handlers + `delayed_flow_jobs` worker (`90s` post-payment settle, `120s` paid probe).
   - **Acceptance Tests:** `conversation-brain.md` §13 Tests #7–#14, #16, #18.
 
-- [ ] **Task 3.3 — `conversation-brain` Legacy, Conversational v2 & Agent Trial / Shadow Flows**
+- [x] **Task 3.3 — `conversation-brain` Legacy, Conversational v2 & Agent Trial / Shadow Flows**
   - **Read:** `docs/tech/services/conversation-brain.md` (§1, §6.2), `prds/04-conversation-and-pandit-brain-service.md` (§4.1)
   - **Deliverables:** `legacy_flow.py`, `conv_v2_flow.py` (with automatic Legacy fallback), `agent_trial_flow.py` (`Shadow`/`Live`/`Lead` + `persona_guardrails.py`), `Dockerfile`.
   - **Acceptance Tests:** `conversation-brain.md` §13 Tests #15, #17.

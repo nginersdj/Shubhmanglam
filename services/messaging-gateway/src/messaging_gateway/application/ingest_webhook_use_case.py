@@ -1,0 +1,291 @@
+"""IngestWebhookUseCase — webhook parsing, gating, cooldown notices, burst enqueue."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from shared.ids import generate_id
+from shared.logging import bind_log_context, get_logger
+
+from messaging_gateway.domain.entities import (
+    BurstBuffer,
+    BurstItem,
+    ChannelSessionState,
+    NormalizedInboundEvent,
+)
+from messaging_gateway.domain.rules import (
+    DEFAULT_SERVICE_CONFIG,
+    compute_burst_run_at,
+    evaluate_inbound_gate,
+    mask_channel_user_id,
+    normalize_channel_user_id,
+    should_send_notice,
+)
+from messaging_gateway.domain.state_machine import BurstStatus
+from messaging_gateway.ports.providers import ChannelAdapter
+from messaging_gateway.ports.repositories import GatewayUnitOfWork
+
+logger = get_logger("messaging_gateway.ingest")
+
+
+class IngestWebhookUseCase:
+    """Ingests verified webhooks into db_gateway with gating and burst enqueue."""
+
+    def __init__(
+        self,
+        uow_factory: Callable[[], GatewayUnitOfWork],
+        channel_adapter: ChannelAdapter,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        config_provider: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._channel_adapter = channel_adapter
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._config_provider = config_provider
+
+    async def execute(
+        self,
+        payload: dict[str, Any],
+        *,
+        trace_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Process all events in a verified webhook payload."""
+        resolved_trace_id = trace_id or generate_id("trc_")
+        bind_log_context(trace_id=resolved_trace_id)
+        events = self._channel_adapter.parse_webhook(payload)
+        processed = 0
+
+        for event in events:
+            if isinstance(event, NormalizedInboundEvent):
+                await self._handle_inbound(event, trace_id=resolved_trace_id)
+                processed += 1
+
+        return {"status": "Success", "processed": processed}
+
+    async def _load_config(self, uow: GatewayUnitOfWork) -> dict[str, Any]:
+        if self._config_provider is not None:
+            raw = await self._config_provider()
+        else:
+            raw = await uow.config.get_all()
+        merged = dict(DEFAULT_SERVICE_CONFIG)
+        merged.update(raw)
+        return merged
+
+    async def _prepare_pause_notice(
+        self,
+        uow: GatewayUnitOfWork,
+        *,
+        channel: str,
+        user_id: str,
+        now: datetime,
+        config: dict[str, Any],
+    ) -> tuple[str | None, str]:
+        last_sent = await uow.cooldowns.get_last_sent_at(
+            channel, user_id, "global_pause"
+        )
+        cooldown_sec = int(config.get("notice_cooldown_sec", 300))
+        if should_send_notice(
+            last_sent_at=last_sent,
+            now=now,
+            cooldown_sec=cooldown_sec,
+        ):
+            await uow.cooldowns.upsert_last_sent_at(
+                channel, user_id, "global_pause", now
+            )
+            notice = str(
+                config.get(
+                    "notice_global_pause",
+                    DEFAULT_SERVICE_CONFIG["notice_global_pause"],
+                )
+            )
+            return notice, "paused_notice_sent"
+        return None, "paused_notice_suppressed"
+
+    async def _enqueue_burst_item(
+        self,
+        uow: GatewayUnitOfWork,
+        *,
+        event: NormalizedInboundEvent,
+        normalized_user_id: str,
+        trace_id: str,
+        now: datetime,
+        config: dict[str, Any],
+    ) -> str:
+        buf = await uow.bursts.get_collecting_for_user(
+            event.channel, normalized_user_id
+        )
+        is_voice = event.modality == "voice"
+        if buf is None:
+            buf = BurstBuffer(
+                burst_id=generate_id("brs_"),
+                turn_id=generate_id("trn_"),
+                channel=event.channel,
+                channel_user_id=normalized_user_id,
+                status=BurstStatus.COLLECTING,
+                item_count=1,
+                voice_count=1 if is_voice else 0,
+                first_item_at=now,
+                last_item_at=now,
+                run_at=now,
+                trace_id=trace_id,
+                created_at=now,
+                updated_at=now,
+            )
+            item_index = 0
+            is_new = True
+        else:
+            item_index = buf.item_count
+            buf.item_count += 1
+            if is_voice:
+                buf.voice_count += 1
+            buf.last_item_at = now
+            buf.updated_at = now
+            is_new = False
+
+        buf.run_at = compute_burst_run_at(
+            burst_enabled=bool(config.get("burst_enabled", True)),
+            item_count=buf.item_count,
+            voice_count=buf.voice_count,
+            latest_modality=event.modality,
+            latest_text=event.text,
+            first_item_at=buf.first_item_at,
+            now=now,
+            config=config,
+        )
+        if is_new:
+            await uow.bursts.create_buffer(buf)
+        else:
+            await uow.bursts.update_buffer(buf)
+
+        item = BurstItem(
+            id=generate_id("bit_"),
+            burst_id=buf.burst_id,
+            item_index=item_index,
+            provider_message_id=event.provider_message_id,
+            original_modality=event.modality,
+            arrived_at=event.arrived_at,
+            text=event.text,
+            provider_media_id=event.provider_media_id,
+            media_fetch_status="pending" if is_voice else "stored",
+            interactive_reply_json=event.interactive_reply,
+        )
+        await uow.bursts.add_item(item)
+        return buf.turn_id
+
+    async def _handle_inbound(
+        self,
+        event: NormalizedInboundEvent,
+        *,
+        trace_id: str,
+    ) -> None:
+        now = self._clock()
+        normalized_user_id = normalize_channel_user_id(
+            event.channel, event.channel_user_id
+        )
+        masked_user_id = mask_channel_user_id(normalized_user_id)
+        notice_to_send: str | None = None
+        log_turn_id: str | None = None
+        log_status = "accepted"
+
+        async with self._uow_factory() as uow:
+            config = await self._load_config(uow)
+            await uow.bursts.acquire_user_lock(event.channel, normalized_user_id)
+            is_blocked = await uow.blocklist.exists(normalized_user_id)
+            allowlist_entry = await uow.allowlist.get(normalized_user_id)
+            session = await uow.sessions.get(event.channel, normalized_user_id)
+
+            decision = evaluate_inbound_gate(
+                is_blocked=is_blocked,
+                access_mode=str(config.get("access_mode", "everyone")),
+                allowlist_entry=allowlist_entry,
+                global_pause_enabled=bool(config.get("global_pause_enabled", False)),
+                active_session_window_minutes=int(
+                    config.get("active_session_window_minutes", 15)
+                ),
+                session_state=session,
+                now=now,
+            )
+
+            if decision in {"drop_blocked", "drop_disallowed"}:
+                log_status = (
+                    "dropped_blocked"
+                    if decision == "drop_blocked"
+                    else "dropped_disallowed"
+                )
+                await uow.commit()
+                logger.info(
+                    "inbound_dropped",
+                    trace_id=trace_id,
+                    turn_id=None,
+                    channel=event.channel,
+                    channel_user_id=masked_user_id,
+                    modality=event.modality,
+                    status=log_status,
+                )
+                return
+
+            # Non-blocked, allowed user reopens the 24h WhatsApp window even if paused.
+            updated_session = ChannelSessionState(
+                channel=event.channel,
+                channel_user_id=normalized_user_id,
+                last_inbound_at=now,
+                last_activity_at=(
+                    session.last_activity_at if session is not None else None
+                ),
+                last_inbound_provider_msg_id=event.provider_message_id,
+                updated_at=now,
+            )
+
+            if decision == "pause_notice":
+                await uow.sessions.upsert(updated_session)
+                notice_to_send, log_status = await self._prepare_pause_notice(
+                    uow,
+                    channel=event.channel,
+                    user_id=normalized_user_id,
+                    now=now,
+                    config=config,
+                )
+                await uow.commit()
+            else:
+                updated_session.last_activity_at = now
+                await uow.sessions.upsert(updated_session)
+                log_turn_id = await self._enqueue_burst_item(
+                    uow,
+                    event=event,
+                    normalized_user_id=normalized_user_id,
+                    trace_id=trace_id,
+                    now=now,
+                    config=config,
+                )
+                await uow.commit()
+
+        if log_turn_id is not None:
+            bind_log_context(turn_id=log_turn_id)
+
+        # External provider call happens strictly outside the DB transaction.
+        if notice_to_send is not None:
+            send_result = await self._channel_adapter.send_text(
+                normalized_user_id, notice_to_send
+            )
+            if send_result.status != "Accepted":
+                logger.warning(
+                    "global_pause_notice_send_failed",
+                    trace_id=trace_id,
+                    channel=event.channel,
+                    channel_user_id=masked_user_id,
+                    status=send_result.status,
+                    failure_reason=send_result.failure_reason,
+                )
+
+        logger.info(
+            "inbound_received",
+            trace_id=trace_id,
+            turn_id=log_turn_id,
+            channel=event.channel,
+            channel_user_id=masked_user_id,
+            modality=event.modality,
+            status=log_status,
+        )

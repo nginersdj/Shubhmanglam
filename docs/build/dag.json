@@ -1103,7 +1103,9 @@
       "depends_on": ["0.2"],
       "folders": [
         "services/messaging-gateway/",
-        "pyproject.toml"
+        "libs/shared/",
+        "pyproject.toml",
+        "uv.lock"
       ],
       "read": [
         "docs/tech/00-baseline.md",
