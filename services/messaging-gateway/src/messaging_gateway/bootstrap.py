@@ -115,7 +115,10 @@ def build_channel_adapter(settings: GatewaySettings) -> ChannelAdapter:
             api_version=settings.whatsapp_api_version,
         )
     if mode == "fake":
-        return FakeWhatsAppAdapter(app_secret=settings.whatsapp_app_secret)
+        return FakeWhatsAppAdapter(
+            app_secret=settings.whatsapp_app_secret,
+            fake_media_base_url=settings.whatsapp_fake_media_base_url or None,
+        )
     raise ValueError(
         f"Invalid WHATSAPP_MODE: {settings.whatsapp_mode!r}; expected 'real' or 'fake'"
     )

@@ -626,6 +626,24 @@ class ReadingOrchestrator:
         max_part_chars = int(await self._config_store.get("voice_part_max_chars"))
         is_paid = req.action_type != "initial_overview"
 
+        # Step 4: Ensure welcome credit is lazily granted before reserving overview hold
+        if req.action_type == "initial_overview":
+            try:
+                await self._orders_client.check_entitlement(
+                    user_id=req.user.user_id,
+                    action_type=req.action_type,
+                    profile_id=req.profile.profile_id,
+                    trace_id=req.item.trace_id,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "initial_overview_entitlement_check_failed",
+                    trace_id=req.item.trace_id,
+                    turn_id=req.item.turn_id,
+                    user_id=req.user.user_id,
+                    error_type=type(exc).__name__,
+                )
+
         # Step 4: Reserve hold
         try:
             hold = await self._orders_client.reserve_hold(

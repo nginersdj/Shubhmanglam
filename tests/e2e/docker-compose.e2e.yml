@@ -1,6 +1,15 @@
 # E2E override: forces every external provider to its test double (D-068).
 # Usage: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d
 services:
+  e2e-media-fixture:
+    image: python:3.13-slim
+    command: ["python", "/fixtures/media_server.py"]
+    volumes:
+      - ./tests/e2e/fixtures:/fixtures:ro
+    networks:
+      - shubhmanglam_net
+    restart: unless-stopped
+
   media-storage:
     environment:
       MEDIA_ALLOW_PRIVATE_SOURCE_URLS: "true"
@@ -27,5 +36,6 @@ services:
   messaging-gateway:
     environment:
       WHATSAPP_MODE: "fake"
+      WHATSAPP_FAKE_MEDIA_BASE_URL: "http://e2e-media-fixture:8089"
       WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-change-me-whatsapp-app-secret}
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-change-me-whatsapp-verify-token}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import httpx
 import pytest
 
@@ -26,13 +28,20 @@ async def test_e2e_2_onboarding_birth_kundli_chart_and_overview(
     http_client: httpx.AsyncClient,
     e2e_config: E2EConfig,
 ) -> None:
-    """Case e2e#2: consent -> birth details -> Jaipur kundli + PNG -> overview."""
+    """Case e2e#2 (fix1-5): consent -> birth -> probes -> overview + chart + hold."""
+    started_at = datetime.now(UTC)
     wa_id = unique_wa_id()
-    await http_client.post(
+    allow = await http_client.post(
         f"{e2e_config.messaging_gateway_url}/v1/admin/allowlist",
         headers=admin_headers(e2e_config),
-        json={"channel": "whatsapp", "channel_user_id": wa_id, "note": "e2e-flow2"},
+        json={
+            "action": "add",
+            "channel": "whatsapp",
+            "channel_user_id": wa_id,
+            "note": "e2e-flow2",
+        },
     )
+    assert allow.status_code in (200, 201), allow.text
 
     r1 = await post_whatsapp_webhook(
         http_client,
@@ -114,7 +123,7 @@ async def test_e2e_2_onboarding_birth_kundli_chart_and_overview(
         br = await connect_db(e2e_config, "db_brain")
         try:
             row = await br.fetchrow(
-                "SELECT bp.birth_date, bp.resolved_city, bp.confirmation_status "
+                "SELECT bp.birth_date, bp.resolved_city "
                 "FROM birth_profiles bp "
                 "JOIN user_accounts ua ON ua.user_id = bp.user_id "
                 "WHERE ua.channel_user_id = $1 "
@@ -154,7 +163,7 @@ async def test_e2e_2_onboarding_birth_kundli_chart_and_overview(
         br = await connect_db(e2e_config, "db_brain")
         try:
             row = await br.fetchrow(
-                "SELECT bp.resolved_city, bp.kundli_id, bp.chart_media_id, "
+                "SELECT ua.user_id, bp.resolved_city, bp.kundli_id, bp.chart_media_id, "
                 "bp.confirmation_status, cs.stage "
                 "FROM birth_profiles bp "
                 "JOIN user_accounts ua ON ua.user_id = bp.user_id "
@@ -181,6 +190,7 @@ async def test_e2e_2_onboarding_birth_kundli_chart_and_overview(
         description="birth profile confirmed with kundli_id, chart_media_id, probing",
     )
 
+    # Probe reply 1 (wait deterministically for probe_count >= 1 so r5 cannot race).
     r5 = await post_whatsapp_webhook(
         http_client,
         e2e_config,
@@ -197,9 +207,124 @@ async def test_e2e_2_onboarding_birth_kundli_chart_and_overview(
     )
     assert r5.status_code == 200, r5.text
 
-    async def _overview_and_chart_sent() -> bool:
-        gw = await connect_db(e2e_config, "db_gateway")
+    async def _probe_1_processed() -> bool:
+        br = await connect_db(e2e_config, "db_brain")
         try:
+            row = await br.fetchrow(
+                "SELECT cs.stage, cs.probing_state_json "
+                "FROM conversation_states cs "
+                "JOIN user_accounts ua ON ua.user_id = cs.user_id "
+                "WHERE ua.channel_user_id = $1",
+                wa_id,
+            )
+            if row is None:
+                return False
+            if row["stage"] != "probing":
+                return True
+            state = row["probing_state_json"]
+            if isinstance(state, str):
+                import json
+
+                state = json.loads(state)
+            if not isinstance(state, dict):
+                return False
+            count = (
+                state.get("probe_count")
+                or state.get("questions_asked")
+                or len(state.get("answers", []))
+                or 0
+            )
+            return int(count) >= 1
+        finally:
+            await br.close()
+
+    await wait_for(
+        _probe_1_processed,
+        timeout_s=45.0,
+        interval_s=1.0,
+        description="r5 first probing reply processed",
+    )
+
+    # Probe reply 2 (wait deterministically for probe_count >= 2 so r6 cannot race).
+    r6 = await post_whatsapp_webhook(
+        http_client,
+        e2e_config,
+        build_whatsapp_webhook_payload(
+            wa_id,
+            [
+                build_whatsapp_text_message(
+                    wa_id,
+                    unique_id("wamid"),
+                    "Pichle 2 saal se promotion ruka hai, kab sudhar hoga?",
+                )
+            ],
+        ),
+    )
+    assert r6.status_code == 200, r6.text
+
+    async def _probe_2_processed() -> bool:
+        br = await connect_db(e2e_config, "db_brain")
+        try:
+            row = await br.fetchrow(
+                "SELECT cs.stage, cs.probing_state_json "
+                "FROM conversation_states cs "
+                "JOIN user_accounts ua ON ua.user_id = cs.user_id "
+                "WHERE ua.channel_user_id = $1",
+                wa_id,
+            )
+            if row is None:
+                return False
+            if row["stage"] != "probing":
+                return True
+            state = row["probing_state_json"]
+            if isinstance(state, str):
+                import json
+
+                state = json.loads(state)
+            return isinstance(state, dict) and int(state.get("probe_count") or 0) >= 2
+        finally:
+            await br.close()
+
+    await wait_for(
+        _probe_2_processed,
+        timeout_s=45.0,
+        interval_s=1.0,
+        description="r6 second probing reply processed",
+    )
+
+    # Probe reply 3 (completes probing -> overview + chart PNG + lazy hold commit).
+    r7 = await post_whatsapp_webhook(
+        http_client,
+        e2e_config,
+        build_whatsapp_webhook_payload(
+            wa_id,
+            [
+                build_whatsapp_text_message(
+                    wa_id,
+                    unique_id("wamid"),
+                    "Naukri mein sthirta aur growth dono chahiye.",
+                )
+            ],
+        ),
+    )
+    assert r7.status_code == 200, r7.text
+
+    async def _overview_and_chart_sent() -> bool:
+        br = await connect_db(e2e_config, "db_brain")
+        gw = await connect_db(e2e_config, "db_gateway")
+        op = await connect_db(e2e_config, "db_orders")
+        llm = await connect_db(e2e_config, "db_llm")
+        try:
+            user_row = await br.fetchrow(
+                "SELECT ua.user_id, cs.stage "
+                "FROM user_accounts ua "
+                "JOIN conversation_states cs ON cs.user_id = ua.user_id "
+                "WHERE ua.channel_user_id = $1",
+                wa_id,
+            )
+            if user_row is None or user_row["stage"] == "probing":
+                return False
+
             rows = await gw.fetch(
                 "SELECT message_type, status FROM outbound_messages "
                 "WHERE channel_user_id = $1",
@@ -207,20 +332,39 @@ async def test_e2e_2_onboarding_birth_kundli_chart_and_overview(
             )
             types = {row["message_type"] for row in rows}
             all_accepted = all(row["status"] == "Accepted" for row in rows)
+            hold_committed = await op.fetchval(
+                "SELECT count(*) FROM credit_holds "
+                "WHERE user_id = $1 AND status = 'COMMITTED'",
+                user_row["user_id"],
+            )
+            free_llm = await llm.fetchval(
+                "SELECT count(*) FROM llm_usage_logs "
+                "WHERE task_type = 'free_reading' AND status = 'Success' "
+                "AND created_at >= $1",
+                started_at,
+            )
             return (
                 "text" in types
                 and "interactive" in types
-                and len(rows) >= 4
+                and "image" in types
                 and all_accepted
+                and int(hold_committed or 0) >= 1
+                and int(free_llm or 0) >= 1
             )
         finally:
+            await br.close()
             await gw.close()
+            await op.close()
+            await llm.close()
 
     await wait_for(
         _overview_and_chart_sent,
-        timeout_s=45.0,
+        timeout_s=90.0,
         interval_s=1.0,
-        description="onboarding, readback, kundli confirm, and probing replies sent",
+        description=(
+            "overview completed, chart image sent, free_reading LLM logged, "
+            "and welcome hold COMMITTED"
+        ),
     )
 
 
@@ -281,6 +425,11 @@ async def test_e2e_2b_kundli_fingerprint_dedup_and_zero_pii(
             "WHERE table_name = 'kundli_snapshots'"
         )
         astro_col_names = {r["column_name"] for r in astro_cols}
+        media_cols = await media_conn.fetch(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'media_records'"
+        )
+        media_col_names = {r["column_name"] for r in media_cols}
         forbidden_pii = {
             "phone",
             "wa_id",
@@ -289,6 +438,7 @@ async def test_e2e_2b_kundli_fingerprint_dedup_and_zero_pii(
             "display_name",
         }
         assert not (astro_col_names & forbidden_pii)
+        assert not (media_col_names & forbidden_pii)
 
         ttl = await media_conn.fetchval(
             "SELECT ttl_seconds FROM media_records WHERE media_id = $1",

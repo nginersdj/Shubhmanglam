@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -11,8 +12,11 @@ from .conftest import (
     E2EConfig,
     admin_headers,
     build_razorpay_payment_link_paid_payload,
+    build_whatsapp_text_message,
+    build_whatsapp_webhook_payload,
     connect_db,
     internal_headers,
+    post_whatsapp_webhook,
     sign_razorpay_webhook,
     unique_id,
     unique_wa_id,
@@ -22,13 +26,61 @@ from .conftest import (
 pytestmark = pytest.mark.asyncio
 
 
+async def _open_whatsapp_window(
+    http_client: httpx.AsyncClient,
+    cfg: E2EConfig,
+    wa_id: str,
+) -> None:
+    """Allowlist user and send inbound WhatsApp message to open 24h session."""
+    allow = await http_client.post(
+        f"{cfg.messaging_gateway_url}/v1/admin/allowlist",
+        headers=admin_headers(cfg),
+        json={
+            "action": "add",
+            "channel": "whatsapp",
+            "channel_user_id": wa_id,
+            "note": "e2e-flow3",
+        },
+    )
+    assert allow.status_code in (200, 201), allow.text
+    wh = await post_whatsapp_webhook(
+        http_client,
+        cfg,
+        build_whatsapp_webhook_payload(
+            wa_id, [build_whatsapp_text_message(wa_id, unique_id("wamid"), "Namaste")]
+        ),
+    )
+    assert wh.status_code == 200, wh.text
+
+    async def _window_open() -> bool:
+        gw = await connect_db(cfg, "db_gateway")
+        try:
+            cnt = await gw.fetchval(
+                "SELECT count(*) FROM channel_session_states "
+                "WHERE channel = 'whatsapp' AND channel_user_id = $1",
+                wa_id,
+            )
+            return int(cnt or 0) >= 1
+        finally:
+            await gw.close()
+
+    await wait_for(
+        _window_open,
+        timeout_s=20.0,
+        interval_s=0.5,
+        description="WhatsApp 24h session opened",
+    )
+
+
 async def test_e2e_3a_paywall_razorpay_webhook_and_paid_reading_hold(
     http_client: httpx.AsyncClient,
     e2e_config: E2EConfig,
 ) -> None:
-    """Case e2e#3a: eligible=false -> payments/start -> webhook -> credits granted."""
+    """Case e2e#3a (fix1-6): reachable payment.confirmed, LLM reading & TTS."""
+    started_at = datetime.now(UTC)
     user_id = unique_id("usr")
     wa_id = unique_wa_id()
+    await _open_whatsapp_window(http_client, e2e_config, wa_id)
 
     brain_conn = await connect_db(e2e_config, "db_brain")
     try:
@@ -39,6 +91,10 @@ async def test_e2e_3a_paywall_razorpay_webhook_and_paid_reading_hold(
                 created_at, updated_at
             )
             VALUES ($1, 'whatsapp', $2, 'accepted', now(), now())
+            ON CONFLICT (channel, channel_user_id) DO UPDATE
+            SET user_id = EXCLUDED.user_id,
+                consent_status = 'accepted',
+                updated_at = now()
             """,
             user_id,
             wa_id,
@@ -102,6 +158,19 @@ async def test_e2e_3a_paywall_razorpay_webhook_and_paid_reading_hold(
     finally:
         await op_conn.close()
 
+    gw_before = await connect_db(e2e_config, "db_gateway")
+    try:
+        outbound_before = int(
+            await gw_before.fetchval(
+                "SELECT count(*) FROM outbound_messages "
+                "WHERE channel_user_id = $1 AND status = 'Accepted'",
+                wa_id,
+            )
+            or 0
+        )
+    finally:
+        await gw_before.close()
+
     wh_payload = build_razorpay_payment_link_paid_payload(
         event_id=unique_id("evt_rp"),
         payment_id=unique_id("pay_rp"),
@@ -121,44 +190,47 @@ async def test_e2e_3a_paywall_razorpay_webhook_and_paid_reading_hold(
     )
     assert wh_resp.status_code == 200, wh_resp.text
 
-    async def _credits_granted() -> bool:
+    async def _credits_and_reachable_confirmation() -> bool:
         hist = await http_client.get(
             f"{e2e_config.orders_payments_url}/v1/users/{user_id}/balance-history",
             headers=internal_headers(e2e_config, caller="conversation-brain"),
         )
         if hist.status_code != 200:
             return False
-        wallet = hist.json()["data"]["wallet"]
-        return int(wallet["available_credits"]) >= 3
+        if int(hist.json()["data"]["wallet"]["available_credits"]) < 3:
+            return False
 
-    await wait_for(
-        _credits_granted,
-        timeout_s=30.0,
-        interval_s=0.5,
-        description="Razorpay webhook credits granted atomically",
-    )
-
-    async def _payment_confirmed_delivered() -> bool:
-        conn = await connect_db(e2e_config, "db_orders")
+        op_c = await connect_db(e2e_config, "db_orders")
+        gw_c = await connect_db(e2e_config, "db_gateway")
         try:
-            status = await conn.fetchval(
+            cb_status = await op_c.fetchval(
                 "SELECT status FROM callback_outbox "
                 "WHERE event_type = 'payment.confirmed' "
                 "AND payload_json->>'order_id' = $1 "
                 "ORDER BY created_at DESC LIMIT 1",
                 order_id,
             )
-            return bool(status == "DELIVERED")
+            outbound_after = int(
+                await gw_c.fetchval(
+                    "SELECT count(*) FROM outbound_messages "
+                    "WHERE channel_user_id = $1 AND status = 'Accepted'",
+                    wa_id,
+                )
+                or 0
+            )
+            return cb_status == "DELIVERED" and outbound_after > outbound_before
         finally:
-            await conn.close()
+            await op_c.close()
+            await gw_c.close()
 
     await wait_for(
-        _payment_confirmed_delivered,
-        timeout_s=30.0,
+        _credits_and_reachable_confirmation,
+        timeout_s=35.0,
         interval_s=0.5,
-        description="payment.confirmed callback delivered to conversation-brain",
+        description="Razorpay credits granted & reachable payment.confirmed reply sent",
     )
 
+    # Verify paid reading generation + heartbeat + voice-speech TTS + commit.
     h2 = await http_client.post(
         f"{e2e_config.orders_payments_url}/v1/holds",
         headers=internal_headers(
@@ -170,6 +242,44 @@ async def test_e2e_3a_paywall_razorpay_webhook_and_paid_reading_hold(
     )
     assert h2.status_code == 200, h2.text
     hold2_id = h2.json()["data"]["hold_id"]
+
+    hb = await http_client.post(
+        f"{e2e_config.orders_payments_url}/v1/holds/{hold2_id}/heartbeat",
+        headers=internal_headers(e2e_config, caller="conversation-brain"),
+    )
+    assert hb.status_code == 200, hb.text
+
+    llm_resp = await http_client.post(
+        f"{e2e_config.llm_url}/v1/generate",
+        headers=internal_headers(
+            e2e_config,
+            caller="conversation-brain",
+            turn_id=unique_id("trn"),
+        ),
+        json={
+            "task_type": "paid_reading",
+            "instructions": "Give a warm concise Vedic astrology reading.",
+            "inputs": [{"role": "user", "content": "Career guidance please."}],
+            "execution_mode": "Live",
+            "expected_output_format": "plain_text",
+        },
+    )
+    assert llm_resp.status_code == 200, llm_resp.text
+    reading_text = llm_resp.json()["data"]["result_text"]
+    assert reading_text
+
+    tts_resp = await http_client.post(
+        f"{e2e_config.voice_speech_url}/v1/tts",
+        headers=internal_headers(
+            e2e_config,
+            caller="conversation-brain",
+            turn_id=unique_id("trn"),
+        ),
+        json={"text": reading_text, "language": "hinglish", "priority": "paid"},
+    )
+    assert tts_resp.status_code == 200, tts_resp.text
+    assert tts_resp.json()["data"]["audio_media_id"]
+
     c2 = await http_client.post(
         f"{e2e_config.orders_payments_url}/v1/holds/{hold2_id}/commit",
         headers=internal_headers(
@@ -180,16 +290,39 @@ async def test_e2e_3a_paywall_razorpay_webhook_and_paid_reading_hold(
     )
     assert c2.status_code == 200, c2.text
 
+    llm_conn = await connect_db(e2e_config, "db_llm")
+    vs_conn = await connect_db(e2e_config, "db_voice")
+    try:
+        paid_llm_cnt = await llm_conn.fetchval(
+            "SELECT count(*) FROM llm_usage_logs "
+            "WHERE task_type = 'paid_reading' AND status = 'Success' "
+            "AND created_at >= $1",
+            started_at,
+        )
+        tts_cnt = await vs_conn.fetchval(
+            "SELECT count(*) FROM voice_usage_logs "
+            "WHERE operation = 'tts' AND status = 'Success' "
+            "AND created_at >= $1",
+            started_at,
+        )
+        assert int(paid_llm_cnt or 0) >= 1
+        assert int(tts_cnt or 0) >= 1
+    finally:
+        await llm_conn.close()
+        await vs_conn.close()
+
 
 async def test_e2e_3b_manual_upi_utr_approval_and_cross_user_duplicate(
     http_client: httpx.AsyncClient,
     e2e_config: E2EConfig,
 ) -> None:
-    """Case e2e#3b: UTR claim -> approve -> credits; cross-user dup UTR -> 409."""
+    """Case e2e#3b (fix1-7): UTR claim -> dup 409 -> approve -> reachable reply."""
     user_a = unique_id("usr")
     user_b = unique_id("usr")
     wa_a = unique_wa_id()
     utr = f"426812{unique_id('')[-8:].upper()}"[:14]
+
+    await _open_whatsapp_window(http_client, e2e_config, wa_a)
 
     brain_conn = await connect_db(e2e_config, "db_brain")
     try:
@@ -200,6 +333,10 @@ async def test_e2e_3b_manual_upi_utr_approval_and_cross_user_duplicate(
                 created_at, updated_at
             )
             VALUES ($1, 'whatsapp', $2, 'accepted', now(), now())
+            ON CONFLICT (channel, channel_user_id) DO UPDATE
+            SET user_id = EXCLUDED.user_id,
+                consent_status = 'accepted',
+                updated_at = now()
             """,
             user_a,
             wa_a,
@@ -251,6 +388,19 @@ async def test_e2e_3b_manual_upi_utr_approval_and_cross_user_duplicate(
             f"Expected 409 on cross-user duplicate UTR, got {dup_b.status_code}"
         )
 
+        gw_before = await connect_db(e2e_config, "db_gateway")
+        try:
+            outbound_before = int(
+                await gw_before.fetchval(
+                    "SELECT count(*) FROM outbound_messages "
+                    "WHERE channel_user_id = $1 AND status = 'Accepted'",
+                    wa_a,
+                )
+                or 0
+            )
+        finally:
+            await gw_before.close()
+
         approve = await http_client.post(
             f"{e2e_config.orders_payments_url}"
             f"/v1/admin/manual-claims/{claim_id}/approve",
@@ -274,10 +424,11 @@ async def test_e2e_3b_manual_upi_utr_approval_and_cross_user_duplicate(
         finally:
             await op_conn.close()
 
-        async def _manual_callback_delivered() -> bool:
-            conn = await connect_db(e2e_config, "db_orders")
+        async def _manual_callback_delivered_reachable() -> bool:
+            op_c = await connect_db(e2e_config, "db_orders")
+            gw_c = await connect_db(e2e_config, "db_gateway")
             try:
-                row = await conn.fetchrow(
+                row = await op_c.fetchrow(
                     "SELECT status, payload_json->>'verification_source' "
                     "AS vsrc FROM callback_outbox "
                     "WHERE event_type = 'payment.confirmed' "
@@ -285,19 +436,31 @@ async def test_e2e_3b_manual_upi_utr_approval_and_cross_user_duplicate(
                     "ORDER BY created_at DESC LIMIT 1",
                     order_a,
                 )
+                outbound_after = int(
+                    await gw_c.fetchval(
+                        "SELECT count(*) FROM outbound_messages "
+                        "WHERE channel_user_id = $1 AND status = 'Accepted'",
+                        wa_a,
+                    )
+                    or 0
+                )
                 return (
                     row is not None
                     and row["status"] == "DELIVERED"
                     and row["vsrc"] == "manual_admin"
+                    and outbound_after > outbound_before
                 )
             finally:
-                await conn.close()
+                await op_c.close()
+                await gw_c.close()
 
         await wait_for(
-            _manual_callback_delivered,
-            timeout_s=30.0,
+            _manual_callback_delivered_reachable,
+            timeout_s=35.0,
             interval_s=0.5,
-            description="manual_admin payment.confirmed callback delivered",
+            description=(
+                "manual_admin payment.confirmed delivered & reachable reply sent"
+            ),
         )
     finally:
         restore = await http_client.patch(

@@ -22,8 +22,16 @@ class FakeWhatsAppAdapter:
 
     channel_name = "whatsapp"
 
-    def __init__(self, *, app_secret: str = "test-app-secret") -> None:
+    def __init__(
+        self,
+        *,
+        app_secret: str = "test-app-secret",
+        fake_media_base_url: str | None = None,
+    ) -> None:
         self.app_secret = app_secret
+        self.fake_media_base_url = (
+            fake_media_base_url.rstrip("/") if fake_media_base_url else None
+        )
         self.sent_texts: list[tuple[str, str]] = []
         self.sent_voices: list[tuple[str, bytes, str]] = []
         self.sent_images: list[tuple[str, bytes, str, str | None]] = []
@@ -40,8 +48,14 @@ class FakeWhatsAppAdapter:
         return parse_whatsapp_webhook(payload, channel_name=self.channel_name)
 
     async def resolve_media_download(self, provider_media_id: str) -> MediaSourceInfo:
+        if self.fake_media_base_url and not provider_media_id.startswith(
+            "force_media_fetch_error_"
+        ):
+            source_url = f"{self.fake_media_base_url}/{provider_media_id}"
+        else:
+            source_url = f"https://fake.whatsapp.test/media/{provider_media_id}"
         return MediaSourceInfo(
-            source_url=f"https://fake.whatsapp.test/media/{provider_media_id}",
+            source_url=source_url,
             auth_header="Bearer fake-token",
             mime_type="audio/ogg",
         )

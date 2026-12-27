@@ -16,6 +16,7 @@ class GatewaySettings(BaseSettings):
     internal_api_key: str = ""
     admin_api_key: str = ""
     whatsapp_mode: str = "real"
+    whatsapp_fake_media_base_url: str = ""
     whatsapp_api_base_url: str = "https://graph.facebook.com"
     whatsapp_api_version: str = "v21.0"
     whatsapp_phone_number_id: str = ""

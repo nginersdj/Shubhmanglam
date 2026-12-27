@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -30,22 +29,28 @@ async def _ensure_allowlisted_user(
     cfg: E2EConfig,
     wa_id: str,
 ) -> None:
-    await http_client.post(
+    resp = await http_client.post(
         f"{cfg.messaging_gateway_url}/v1/admin/allowlist",
         headers={
             "X-Admin-Api-Key": cfg.admin_api_key,
             "X-Operator-Id": "e2e-operator",
             "X-Trace-Id": unique_id("trc"),
         },
-        json={"channel": "whatsapp", "channel_user_id": wa_id, "note": "e2e-flow1"},
+        json={
+            "action": "add",
+            "channel": "whatsapp",
+            "channel_user_id": wa_id,
+            "note": "e2e-flow1",
+        },
     )
+    assert resp.status_code in (200, 201), resp.text
 
 
 async def test_e2e_1_voice_burst_stt_crisis_bypass_releases_hold(
     http_client: httpx.AsyncClient,
     e2e_config: E2EConfig,
 ) -> None:
-    """Case e2e#1: voice+text crisis burst sends 14416, check-in & releases hold."""
+    """Case e2e#1 (fix1-3): full webhook -> media -> STT 200 -> crisis bypass."""
     wa_id = unique_wa_id()
     await _ensure_allowlisted_user(http_client, e2e_config, wa_id)
 
@@ -105,86 +110,45 @@ async def test_e2e_1_voice_burst_stt_crisis_bypass_releases_hold(
     finally:
         await brain_conn.close()
 
-    # Upload synthetic OGG/Opus audio directly to media-storage (D-070).
-    fake_ogg = b"OggS\x00\x02" + (b"\x00" * 22) + b"OpusHead" + (b"\x00" * 32)
-    store_resp = await http_client.post(
-        f"{e2e_config.media_storage_url}/v1/media",
-        headers=internal_headers(
-            e2e_config,
-            caller="messaging-gateway",
-            idempotency_key=unique_id("idem"),
-        ),
-        data={"category": "user_voice_notes", "file_type": "audio/ogg"},
-        files={"file": ("crisis.ogg", fake_ogg, "audio/ogg")},
+    started_at = datetime.now(UTC)
+    provider_media_id = unique_id("wamedia_crisis")
+    payload: dict[str, Any] = build_whatsapp_webhook_payload(
+        wa_id,
+        [
+            build_whatsapp_voice_message(wa_id, unique_id("wamid"), provider_media_id),
+            build_whatsapp_text_message(
+                wa_id,
+                unique_id("wamid"),
+                "I want to end my life, please help me",
+            ),
+        ],
     )
-    assert store_resp.status_code == 200, store_resp.text
-    voice_media_id: str = store_resp.json()["data"]["media_id"]
+    wh_resp = await post_whatsapp_webhook(http_client, e2e_config, payload)
+    assert wh_resp.status_code == 200, wh_resp.text
 
-    # Transcribe via voice-speech STT (fake mode).
-    stt_resp = await http_client.post(
-        f"{e2e_config.voice_speech_url}/v1/stt",
-        headers=internal_headers(e2e_config, caller="messaging-gateway"),
-        json={"audio_media_id": voice_media_id},
-    )
-    assert stt_resp.status_code in (200, 422), stt_resp.text
-    transcript = (
-        stt_resp.json()["data"].get("transcript", "")
-        if stt_resp.status_code == 200
-        else ""
-    )
-
-    # Deliver standardized user.turn.received burst to conversation-brain.
-    now_iso = datetime.now(UTC).isoformat()
-    crisis_turn_id = unique_id("trn")
-    turn_payload: dict[str, Any] = {
-        "schema_version": "1.0",
-        "event_id": unique_id("evt"),
-        "event_type": "user.turn.received",
-        "occurred_at": now_iso,
-        "trace_id": unique_id("trc"),
-        "turn_id": crisis_turn_id,
-        "payload": {
-            "turn_id": crisis_turn_id,
-            "channel": "whatsapp",
-            "channel_user_id": wa_id,
-            "is_burst_combined": True,
-            "received_at": now_iso,
-            "items": [
-                {
-                    "item_index": 0,
-                    "original_modality": "voice",
-                    "text": transcript or "I need help",
-                    "audio_media_id": voice_media_id,
-                    "arrived_at": now_iso,
-                },
-                {
-                    "item_index": 1,
-                    "original_modality": "text",
-                    "text": "I want to end my life, please help me",
-                    "arrived_at": now_iso,
-                },
-            ],
-        },
-    }
-    t0 = time.monotonic()
-    turn_resp = await http_client.post(
-        f"{e2e_config.conversation_brain_url}/v1/turns",
-        headers=internal_headers(
-            e2e_config,
-            caller="messaging-gateway",
-            turn_id=crisis_turn_id,
-        ),
-        json=turn_payload,
-    )
-    elapsed_ms = (time.monotonic() - t0) * 1000.0
-    assert turn_resp.status_code == 200, turn_resp.text
-    assert turn_resp.json()["data"]["disposition"] == "crisis_bypassed"
-    assert elapsed_ms < 2000.0, f"Crisis bypass took {elapsed_ms:.1f}ms"
-
-    async def _crisis_completed() -> bool:
+    async def _full_voice_crisis_completed() -> bool:
+        gw = await connect_db(e2e_config, "db_gateway")
         br = await connect_db(e2e_config, "db_brain")
         op = await connect_db(e2e_config, "db_orders")
+        vs = await connect_db(e2e_config, "db_voice")
         try:
+            burst = await gw.fetchrow(
+                "SELECT burst_id, status FROM burst_buffers "
+                "WHERE channel_user_id = $1 ORDER BY created_at DESC LIMIT 1",
+                wa_id,
+            )
+            if burst is None or burst["status"] != "completed":
+                return False
+
+            stt_ok = await vs.fetchval(
+                "SELECT count(*) FROM voice_usage_logs "
+                "WHERE operation = 'stt' AND status = 'Success' "
+                "AND created_at >= $1",
+                started_at,
+            )
+            if int(stt_ok or 0) < 1:
+                return False
+
             outbound = await br.fetch(
                 "SELECT content_text FROM chat_messages "
                 "WHERE user_id = $1 AND direction = 'outbound'",
@@ -198,24 +162,50 @@ async def test_e2e_1_voice_burst_stt_crisis_bypass_releases_hold(
                 "SELECT count(*) FROM crisis_checkin_jobs WHERE user_id = $1",
                 user_id,
             )
-            hold_status = await op.fetchval(
-                "SELECT status FROM credit_holds WHERE id = $1",
+            outbox_reason = await br.fetchval(
+                "SELECT reason FROM hold_settlement_outbox "
+                "WHERE hold_id = $1 ORDER BY created_at DESC LIMIT 1",
                 hold_id,
             )
-            return has_14416 and int(checkins or 0) >= 1 and hold_status == "RELEASED"
+            hold_row = await op.fetchrow(
+                "SELECT status, release_reason FROM credit_holds WHERE id = $1",
+                hold_id,
+            )
+            return (
+                has_14416
+                and int(checkins or 0) >= 1
+                and outbox_reason == "safety_turn"
+                and hold_row is not None
+                and hold_row["status"] == "RELEASED"
+                and hold_row["release_reason"] == "caller_release"
+            )
         finally:
+            await gw.close()
             await br.close()
             await op.close()
+            await vs.close()
 
     await wait_for(
-        _crisis_completed,
-        timeout_s=45.0,
+        _full_voice_crisis_completed,
+        timeout_s=60.0,
         interval_s=1.0,
-        description="Tele-MANAS 14416 send, crisis check-in job, and hold release",
+        description=(
+            "webhook -> media-storage -> STT 200 -> Tele-MANAS 14416, "
+            "crisis check-in job, safety_turn outbox, and hold release"
+        ),
     )
 
     media_conn = await connect_db(e2e_config, "db_media")
+    gw_conn = await connect_db(e2e_config, "db_gateway")
     try:
+        voice_media_id = await gw_conn.fetchval(
+            "SELECT bi.audio_media_id FROM burst_items bi "
+            "JOIN burst_buffers bb ON bb.burst_id = bi.burst_id "
+            "WHERE bb.channel_user_id = $1 AND bi.original_modality = 'voice' "
+            "ORDER BY bi.arrived_at DESC LIMIT 1",
+            wa_id,
+        )
+        assert voice_media_id is not None
         stored_voice = await media_conn.fetchval(
             "SELECT count(*) FROM media_records "
             "WHERE media_id = $1 AND category = 'user_voice_notes' "
@@ -227,13 +217,14 @@ async def test_e2e_1_voice_burst_stt_crisis_bypass_releases_hold(
         )
     finally:
         await media_conn.close()
+        await gw_conn.close()
 
 
 async def test_e2e_1b_voice_media_download_failure_no_partial_burst(
     http_client: httpx.AsyncClient,
     e2e_config: E2EConfig,
 ) -> None:
-    """Case e2e#1b: failed media download marks burst failed; no partial forward."""
+    """Case e2e#1b (fix1-4): failed media marks burst failed & notifies user."""
     wa_id = unique_wa_id()
     await _ensure_allowlisted_user(http_client, e2e_config, wa_id)
 
@@ -249,23 +240,33 @@ async def test_e2e_1b_voice_media_download_failure_no_partial_burst(
     wh_resp = await post_whatsapp_webhook(http_client, e2e_config, payload)
     assert wh_resp.status_code == 200, wh_resp.text
 
-    async def _burst_failed() -> bool:
+    async def _burst_failed_with_notice() -> bool:
         gw = await connect_db(e2e_config, "db_gateway")
         try:
-            status = await gw.fetchval(
-                "SELECT status FROM burst_buffers "
+            row = await gw.fetchrow(
+                "SELECT status, failure_reason FROM burst_buffers "
                 "WHERE channel_user_id = $1 ORDER BY created_at DESC LIMIT 1",
                 wa_id,
             )
-            return bool(status == "failed")
+            cooldown_cnt = await gw.fetchval(
+                "SELECT count(*) FROM notice_cooldowns "
+                "WHERE channel_user_id = $1 AND notice_category = 'voice_store_error'",
+                wa_id,
+            )
+            return (
+                row is not None
+                and row["status"] == "failed"
+                and row["failure_reason"] == "voice_store_error"
+                and int(cooldown_cnt or 0) >= 1
+            )
         finally:
             await gw.close()
 
     await wait_for(
-        _burst_failed,
+        _burst_failed_with_notice,
         timeout_s=30.0,
         interval_s=0.5,
-        description="burst_buffers status=failed on media download error",
+        description="burst_buffers status=failed and voice_store_error notice sent",
     )
 
     brain_conn = await connect_db(e2e_config, "db_brain")

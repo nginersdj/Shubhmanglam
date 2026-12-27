@@ -1309,6 +1309,8 @@
       "folders": [
         "services/messaging-gateway/",
         "services/llm/",
+        "services/conversation-brain/",
+        "services/voice-speech/",
         "tests/e2e/",
         "docker-compose.yml"
       ],

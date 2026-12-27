@@ -2,11 +2,49 @@
 
 from __future__ import annotations
 
+import json
 from collections import deque
 from dataclasses import dataclass
+from typing import Any
 
-from llm_service.domain.entities import ProviderName
+from llm_service.domain.entities import ExpectedOutputFormat, ProviderName
 from llm_service.ports.providers import ProviderCallRequest, ProviderCallResponse
+
+
+def _synthesize_fake_json_value(schema: dict[str, Any]) -> Any:
+    """Build a minimal deterministic value satisfying a JSON Schema snippet."""
+    if "const" in schema:
+        return schema["const"]
+    if "enum" in schema and isinstance(schema["enum"], list) and schema["enum"]:
+        return schema["enum"][0]
+
+    schema_type = schema.get("type")
+    if isinstance(schema_type, list):
+        non_null = [t for t in schema_type if t != "null"]
+        schema_type = non_null[0] if non_null else "null"
+
+    if schema_type == "boolean":
+        return False
+    if schema_type == "integer":
+        minimum = schema.get("minimum", 0)
+        return int(minimum) if isinstance(minimum, (int, float)) else 0
+    if schema_type == "number":
+        minimum = schema.get("minimum", 0.0)
+        return float(minimum) if isinstance(minimum, (int, float)) else 0.0
+    if schema_type == "array":
+        return []
+    if schema_type == "null":
+        return None
+    if schema_type == "object" or "properties" in schema:
+        props = schema.get("properties", {})
+        if not isinstance(props, dict):
+            return {}
+        return {
+            key: _synthesize_fake_json_value(sub)
+            for key, sub in props.items()
+            if isinstance(sub, dict)
+        }
+    return "ok"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,4 +105,16 @@ class FakeProviderAdapter:
             if isinstance(outcome, Exception):
                 raise outcome
             return outcome
+        if request.expected_output_format == ExpectedOutputFormat.STRUCTURED_JSON:
+            payload = (
+                _synthesize_fake_json_value(request.output_schema)
+                if request.output_schema
+                else {"status": "ok"}
+            )
+            return ProviderCallResponse(
+                text=json.dumps(payload),
+                input_tokens=self._default_response.input_tokens,
+                cached_input_tokens=self._default_response.cached_input_tokens,
+                output_tokens=self._default_response.output_tokens,
+            )
         return self._default_response
