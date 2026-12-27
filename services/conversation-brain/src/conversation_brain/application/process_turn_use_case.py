@@ -133,6 +133,15 @@ _STOP_IGNORE_ROLES = frozenset(
 
 
 @dataclass(frozen=True)
+class _PendingResendPaymentLink:
+    user_id: str
+    preferred_pack_id: str | None
+    mind_decision: MindPassDecision | None = None
+    apply_mind_pass: bool = False
+    interactive_buttons: tuple[dict[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class _PendingShadowTrial:
     trial_mode: str
     user_id: str
@@ -142,7 +151,6 @@ class _PendingShadowTrial:
     trace_id: str | None
     recent_bot_replies: tuple[str, ...] = ()
     known_chart_facts: tuple[str, ...] = ()
-    listed_prices: tuple[str, ...] = ()
     allowed_numbers: tuple[str, ...] = ()
     mind_pass_fallback_text: str | None = None
     outbound_message: ChatMessage | None = None
@@ -225,7 +233,14 @@ def _apply_verified_conv_v2_fields(
 
     place_val = verified_fields.get("raw_birthplace")
     if isinstance(place_val, str) and place_val.strip():
-        profile.raw_birthplace = place_val.strip()
+        new_place = place_val.strip()
+        old_norm = (profile.raw_birthplace or "").strip().lower()
+        if old_norm != new_place.lower():
+            profile.resolved_city = None
+            profile.latitude = None
+            profile.longitude = None
+            profile.timezone = "Asia/Kolkata"
+        profile.raw_birthplace = new_place
 
     acc_val = verified_fields.get("time_accuracy")
     if isinstance(acc_val, str) and acc_val.strip():
@@ -472,9 +487,52 @@ class ProcessTurnUseCase:
             await self._config_store.get("agent_trial_mode") or "off"
         )
 
+        prefetched_has_paid_credits = False
+        if self._orders_client is not None:
+            should_prefetch_balance = False
+            async with self._uow_factory() as peek_uow:
+                peek_user = await peek_uow.users.get_by_id(item.user_id)
+                peek_state = await peek_uow.states.get(item.user_id)
+                if peek_user is not None and peek_state is not None:
+                    peek_flow = resolve_effective_flow(
+                        user_flow_override=peek_user.flow_override,
+                        tester_group=peek_user.tester_group,
+                        tester_flow_overrides=tester_flow_overrides,
+                        default_flow=default_flow,
+                    )
+                    should_prefetch_balance = (
+                        peek_flow == "legacy"
+                        and peek_user.consent_status == ConsentStatus.ACCEPTED
+                        and not peek_user.is_opted_out
+                        and not peek_user.abuse_paused
+                        and peek_state.stage
+                        not in {
+                            FlowStage.POST_OVERVIEW,
+                            FlowStage.PROBING,
+                            FlowStage.AWAITING_PRECAUTIONARY_CONFIRM,
+                        }
+                    )
+            if should_prefetch_balance:
+                try:
+                    balance = await self._orders_client.get_balance_history(
+                        user_id=item.user_id,
+                        limit=1,
+                        trace_id=item.trace_id,
+                    )
+                    prefetched_has_paid_credits = balance.available_credits > 0
+                except Exception as exc:
+                    logger.warning(
+                        "legacy_precheck_balance_failed",
+                        trace_id=item.trace_id,
+                        turn_id=item.turn_id,
+                        user_id=item.user_id,
+                        error_type=type(exc).__name__,
+                    )
+
         downstream_reply: TurnReply | None = None
         reading_request: ReadingExecutionRequest | None = None
         pending_shadow: _PendingShadowTrial | None = None
+        pending_resend: _PendingResendPaymentLink | None = None
         pending_alerts: list[AlertPayload] = []
         stage_after: str = FlowStage.ONBOARDING.value
         flow_after: str = default_flow
@@ -510,6 +568,7 @@ class ProcessTurnUseCase:
                     downstream_reply,
                     reading_request,
                     pending_shadow,
+                    pending_resend,
                 ) = await self._continue_after_gates(
                     uow=uow,
                     user=user,
@@ -529,6 +588,7 @@ class ProcessTurnUseCase:
                     uncertainty_defaults=uncertainty_defaults,
                     agent_trial_mode=agent_trial_mode,
                     pending_alerts=pending_alerts,
+                    prefetched_has_paid_credits=prefetched_has_paid_credits,
                 )
 
             stage_after = state.stage.value
@@ -537,7 +597,139 @@ class ProcessTurnUseCase:
             await uow.states.save(state)
             await uow.commit()
 
+        cached_catalog_offers: list[dict[str, Any]] | None = None
+        if pending_resend is not None:
+            payment_url: str | None = None
+            new_order_id: str | None = None
+            chosen_pack_id: str | None = pending_resend.preferred_pack_id
+            if self._orders_client is not None:
+                try:
+                    if not chosen_pack_id:
+                        cached_catalog_offers = (
+                            await self._orders_client.get_catalog_offers(
+                                user_id=pending_resend.user_id,
+                                trace_id=item.trace_id,
+                            )
+                        )
+                        chosen_pack_id = next(
+                            (
+                                pid
+                                for o in (cached_catalog_offers or ())
+                                if isinstance(o, dict)
+                                and (pid := _extract_offer_pack_id(o)) is not None
+                            ),
+                            None,
+                        )
+                    if chosen_pack_id:
+                        pay_res = await self._orders_client.start_payment(
+                            user_id=pending_resend.user_id,
+                            pack_id=chosen_pack_id,
+                            idempotency_key=f"resend:{item.turn_id}",
+                            trace_id=item.trace_id,
+                        )
+                        if isinstance(pay_res, dict):
+                            raw_url = pay_res.get("payment_url")
+                            if isinstance(raw_url, str) and raw_url.strip():
+                                payment_url = raw_url.strip()
+                                if pay_res.get("order_id"):
+                                    new_order_id = str(pay_res["order_id"])
+                except Exception as exc:
+                    logger.warning(
+                        "resend_payment_link_failed",
+                        trace_id=item.trace_id,
+                        turn_id=item.turn_id,
+                        user_id=pending_resend.user_id,
+                        error_type=type(exc).__name__,
+                    )
+            resend_text = (
+                f"Yeh raha aapka naya payment link ji: {payment_url}"
+                if payment_url
+                else (
+                    "Abhi naya payment link generate nahi ho paya ji. "
+                    "Kripya thodi der baad dubara koshish karein."
+                )
+            )
+            if (
+                pending_resend.apply_mind_pass
+                and pending_resend.mind_decision is not None
+            ):
+                resend_text = apply_mind_pass_to_reply(
+                    resend_text, pending_resend.mind_decision
+                )
+            if pending_resend.interactive_buttons:
+                downstream_reply = TurnReply(
+                    text=resend_text,
+                    message_type="interactive",
+                    interactive=build_interactive_buttons(
+                        resend_text,
+                        list(pending_resend.interactive_buttons),
+                    ),
+                )
+            else:
+                downstream_reply = TurnReply(text=resend_text)
+            resend_cmsg = ChatMessage(
+                id=generate_id("cmsg_"),
+                user_id=pending_resend.user_id,
+                turn_id=item.turn_id,
+                direction="outbound",
+                content_text=resend_text,
+                token_estimate=estimate_message_tokens(resend_text),
+                created_at=now,
+            )
+            async with self._uow_factory() as resend_uow:
+                if new_order_id is not None or (
+                    payment_url is not None and chosen_pack_id is not None
+                ):
+                    resend_state = await resend_uow.states.get_for_update(
+                        pending_resend.user_id
+                    )
+                    if resend_state is not None:
+                        if new_order_id is not None:
+                            resend_state.pending_payment_order_id = new_order_id
+                        if chosen_pack_id is not None:
+                            merged_sheet = dict(resend_state.live_sheet_json or {})
+                            merged_sheet["pending_payment_pack_id"] = chosen_pack_id
+                            resend_state.live_sheet_json = merged_sheet
+                        await resend_uow.states.save(resend_state)
+                await resend_uow.chat_messages.create(resend_cmsg)
+                await resend_uow.commit()
+            if pending_shadow is not None:
+                pending_shadow = replace(
+                    pending_shadow,
+                    live_reply_text=resend_text,
+                    mind_pass_fallback_text=resend_text,
+                    outbound_message=resend_cmsg,
+                )
+
         if pending_shadow is not None:
+            listed_prices_list: list[str] = []
+            if self._orders_client is not None:
+                try:
+                    offers = (
+                        cached_catalog_offers
+                        if cached_catalog_offers is not None
+                        else await self._orders_client.get_catalog_offers(
+                            user_id=pending_shadow.user_id,
+                            trace_id=pending_shadow.trace_id,
+                        )
+                    )
+                    for offer in offers or ():
+                        if isinstance(offer, dict):
+                            price_str = _extract_offer_price_inr(offer)
+                            if price_str is not None:
+                                listed_prices_list.append(price_str)
+                except Exception as exc:
+                    logger.warning(
+                        "shadow_context_catalog_fetch_failed",
+                        trace_id=pending_shadow.trace_id,
+                        turn_id=pending_shadow.turn_id,
+                        user_id=pending_shadow.user_id,
+                        error_type=type(exc).__name__,
+                    )
+            allowed_num_set = set(pending_shadow.allowed_numbers)
+            for price_str in listed_prices_list:
+                allowed_num_set.update(_NUMBER_TOKEN_RE.findall(price_str))
+
             trial_res = await self._shadow_trial_runner.run(
                 trial_mode=pending_shadow.trial_mode,
                 user_id=pending_shadow.user_id,
@@ -546,8 +738,8 @@ class ProcessTurnUseCase:
                 live_reply_text=pending_shadow.live_reply_text,
                 recent_bot_replies=pending_shadow.recent_bot_replies,
                 known_chart_facts=pending_shadow.known_chart_facts,
-                listed_prices=pending_shadow.listed_prices,
-                allowed_numbers=pending_shadow.allowed_numbers,
+                listed_prices=tuple(listed_prices_list),
+                allowed_numbers=tuple(sorted(allowed_num_set)),
                 mind_pass_fallback_text=pending_shadow.mind_pass_fallback_text,
                 trace_id=pending_shadow.trace_id,
                 pending_alerts=pending_alerts,
@@ -714,10 +906,12 @@ class ProcessTurnUseCase:
         uncertainty_defaults: BirthUncertaintyDefaults,
         agent_trial_mode: str = "off",
         pending_alerts: list[AlertPayload] | None = None,
+        prefetched_has_paid_credits: bool = False,
     ) -> tuple[
         TurnReply | None,
         ReadingExecutionRequest | None,
         _PendingShadowTrial | None,
+        _PendingResendPaymentLink | None,
     ]:
         """Downstream orchestration after priority gates and consent pass."""
         if (
@@ -774,6 +968,7 @@ class ProcessTurnUseCase:
         reply: TurnReply | None
         reading_req: ReadingExecutionRequest | None = None
         handled_by_conv_v2 = False
+        pending_resend: _PendingResendPaymentLink | None = None
         if state.pending_utr_claim and state.pending_payment_order_id:
             reply = await self._handle_utr_side_flow(
                 user=user,
@@ -786,7 +981,12 @@ class ProcessTurnUseCase:
                 text=f"Got it! I will continue in {user.language.title()}."
             )
         else:
-            reply, reading_req, handled_by_conv_v2 = await self._route_domain_turn(
+            (
+                reply,
+                reading_req,
+                handled_by_conv_v2,
+                pending_resend,
+            ) = await self._route_domain_turn(
                 uow=uow,
                 user=user,
                 state=state,
@@ -803,12 +1003,12 @@ class ProcessTurnUseCase:
                 max_free_followups=max_free_followups,
                 uncertainty_defaults=uncertainty_defaults,
                 pending_alerts=pending_alerts,
+                prefetched_has_paid_credits=prefetched_has_paid_credits,
             )
 
         pending_shadow: _PendingShadowTrial | None = None
         if (
-            reply is not None
-            and reply.text
+            ((reply is not None and reply.text) or pending_resend is not None)
             and reading_req is None
             and not handled_by_conv_v2
             and state.stage != FlowStage.PROBING
@@ -852,43 +1052,28 @@ class ProcessTurnUseCase:
                     if val is not None and str(val).strip():
                         chart_facts.append(f"{key}:{val}")
 
-            listed_prices_list: list[str] = []
-            if self._orders_client is not None:
-                try:
-                    offers = await self._orders_client.get_catalog_offers(
-                        user_id=user.user_id,
-                        trace_id=item.trace_id,
-                    )
-                    for offer in offers or ():
-                        if isinstance(offer, dict):
-                            price_str = _extract_offer_price_inr(offer)
-                            if price_str is not None:
-                                listed_prices_list.append(price_str)
-                except Exception as exc:
-                    logger.warning(
-                        "shadow_context_catalog_fetch_failed",
-                        trace_id=item.trace_id,
-                        turn_id=item.turn_id,
-                        user_id=user.user_id,
-                        error_type=type(exc).__name__,
-                    )
-
             allowed_num_set: set[str] = set()
-            for source_str in [text, *chart_facts, *listed_prices_list]:
+            for source_str in [text, *chart_facts]:
                 allowed_num_set.update(_NUMBER_TOKEN_RE.findall(source_str))
 
+            shadow_reply_text = reply.text if reply is not None and reply.text else ""
             pending_shadow = _PendingShadowTrial(
                 trial_mode=agent_trial_mode,
                 user_id=user.user_id,
                 turn_id=item.turn_id,
                 user_text=text,
-                live_reply_text=reply.text,
+                live_reply_text=shadow_reply_text,
                 trace_id=item.trace_id,
                 recent_bot_replies=recent_bot_replies,
                 known_chart_facts=tuple(chart_facts),
-                listed_prices=tuple(listed_prices_list),
                 allowed_numbers=tuple(sorted(allowed_num_set)),
-                mind_pass_fallback_text=reply.text,
+                mind_pass_fallback_text=shadow_reply_text,
+            )
+
+        if pending_resend is not None and lang_decision.interactive_buttons:
+            pending_resend = replace(
+                pending_resend,
+                interactive_buttons=lang_decision.interactive_buttons,
             )
 
         if (
@@ -924,7 +1109,7 @@ class ProcessTurnUseCase:
             if pending_shadow is not None:
                 pending_shadow = replace(pending_shadow, outbound_message=outbound_cmsg)
 
-        return reply, reading_req, pending_shadow
+        return reply, reading_req, pending_shadow, pending_resend
 
     async def _handle_utr_side_flow(
         self,
@@ -1070,7 +1255,13 @@ class ProcessTurnUseCase:
         max_free_followups: int,
         uncertainty_defaults: BirthUncertaintyDefaults,
         pending_alerts: list[AlertPayload] | None = None,
-    ) -> tuple[TurnReply | None, ReadingExecutionRequest | None, bool]:
+        prefetched_has_paid_credits: bool = False,
+    ) -> tuple[
+        TurnReply | None,
+        ReadingExecutionRequest | None,
+        bool,
+        _PendingResendPaymentLink | None,
+    ]:
         # Conversational v2 path (strictly post-consent, pre-overview)
         if state.active_flow == "conv_v2" and is_conv_v2_eligible(
             consent_accepted=(user.consent_status == ConsentStatus.ACCEPTED),
@@ -1085,7 +1276,7 @@ class ProcessTurnUseCase:
                 pending_alerts=pending_alerts,
             )
             if conv_reply is not None:
-                return conv_reply, None, True
+                return conv_reply, None, True, None
             # Automatic fallback to Legacy for this turn, preserving profile
             state.active_flow = "legacy"
             logger.warning(
@@ -1125,7 +1316,7 @@ class ProcessTurnUseCase:
             pending_alerts=pending_alerts,
         )
         if legacy_side_reply is not None:
-            return legacy_side_reply, None, False
+            return legacy_side_reply, None, False, None
 
         def _with_mind_pass(reply: TurnReply | None) -> TurnReply | None:
             if (
@@ -1145,29 +1336,16 @@ class ProcessTurnUseCase:
 
         # Legacy deterministic pre-checks (incomplete year, resend link)
         if state.active_flow == "legacy":
-            has_paid_credits = False
-            if self._orders_client is not None and state.stage not in {
-                FlowStage.POST_OVERVIEW,
-                FlowStage.PROBING,
-                FlowStage.AWAITING_PRECAUTIONARY_CONFIRM,
-            }:
-                try:
-                    ent = await self._orders_client.check_entitlement(
-                        user_id=user.user_id,
-                        action_type="paid_probe",
-                        profile_id=user.active_profile_id,
-                        trace_id=item.trace_id,
-                        turn_id=item.turn_id,
-                    )
-                    has_paid_credits = ent.available_credits > 0
-                except Exception as exc:
-                    logger.warning(
-                        "legacy_precheck_entitlement_failed",
-                        trace_id=item.trace_id,
-                        turn_id=item.turn_id,
-                        user_id=user.user_id,
-                        error_type=type(exc).__name__,
-                    )
+            has_paid_credits = (
+                prefetched_has_paid_credits
+                if state.stage
+                not in {
+                    FlowStage.POST_OVERVIEW,
+                    FlowStage.PROBING,
+                    FlowStage.AWAITING_PRECAUTIONARY_CONFIRM,
+                }
+                else False
+            )
 
             precheck = evaluate_legacy_prechecks(
                 text,
@@ -1177,69 +1355,26 @@ class ProcessTurnUseCase:
                 has_pending_payment_link=bool(state.pending_payment_order_id),
             )
             if precheck.kind == "resend_payment_link":
-                payment_url: str | None = None
-                if self._orders_client is not None:
-                    try:
-                        offers = await self._orders_client.get_catalog_offers(
-                            user_id=user.user_id,
-                            trace_id=item.trace_id,
-                        )
-                        first_pack_id = next(
-                            (
-                                pid
-                                for o in (offers or ())
-                                if isinstance(o, dict)
-                                and (pid := _extract_offer_pack_id(o)) is not None
-                            ),
-                            None,
-                        )
-                        if first_pack_id:
-                            pay_res = await self._orders_client.start_payment(
-                                user_id=user.user_id,
-                                pack_id=first_pack_id,
-                                idempotency_key=f"resend:{item.turn_id}",
-                                trace_id=item.trace_id,
-                            )
-                            if isinstance(pay_res, dict):
-                                raw_url = pay_res.get("payment_url")
-                                if isinstance(raw_url, str) and raw_url.strip():
-                                    payment_url = raw_url.strip()
-                                    if pay_res.get("order_id"):
-                                        state.pending_payment_order_id = str(
-                                            pay_res["order_id"]
-                                        )
-                    except Exception as exc:
-                        logger.warning(
-                            "resend_payment_link_failed",
-                            trace_id=item.trace_id,
-                            turn_id=item.turn_id,
-                            user_id=user.user_id,
-                            error_type=type(exc).__name__,
-                        )
-                if payment_url:
-                    return (
-                        _with_mind_pass(
-                            TurnReply(
-                                text=(
-                                    f"Yeh raha aapka naya payment link ji: "
-                                    f"{payment_url}"
-                                )
-                            )
-                        ),
-                        None,
-                        False,
-                    )
+                raw_preferred = (
+                    state.live_sheet_json.get("pending_payment_pack_id")
+                    if isinstance(state.live_sheet_json, dict)
+                    else None
+                )
+                preferred_pack_id = (
+                    raw_preferred.strip()
+                    if isinstance(raw_preferred, str) and raw_preferred.strip()
+                    else None
+                )
                 return (
-                    _with_mind_pass(
-                        TurnReply(
-                            text=(
-                                "Abhi naya payment link generate nahi ho paya ji. "
-                                "Kripya thodi der baad dubara koshish karein."
-                            )
-                        )
-                    ),
+                    None,
                     None,
                     False,
+                    _PendingResendPaymentLink(
+                        user_id=user.user_id,
+                        preferred_pack_id=preferred_pack_id,
+                        mind_decision=mind_decision,
+                        apply_mind_pass=(state.stage == FlowStage.BIRTH_COLLECTION),
+                    ),
                 )
             if (
                 precheck.kind not in {"none", "paid_question_ack"}
@@ -1249,6 +1384,7 @@ class ProcessTurnUseCase:
                     _with_mind_pass(TurnReply(text=precheck.reply_text)),
                     None,
                     False,
+                    None,
                 )
 
         if (
@@ -1271,8 +1407,9 @@ class ProcessTurnUseCase:
                     ),
                     None,
                     False,
+                    None,
                 )
-            return TurnReply(text=outcome.apology_text), None, False
+            return TurnReply(text=outcome.apology_text), None, False, None
 
         if (
             state.pending_precautionary_json is not None
@@ -1295,6 +1432,7 @@ class ProcessTurnUseCase:
                     ),
                     None,
                     False,
+                    None,
                 )
             (
                 prec_reply,
@@ -1307,7 +1445,7 @@ class ProcessTurnUseCase:
                 text=text,
                 interactive_reply=interactive_reply,
             )
-            return prec_reply, prec_req, False
+            return prec_reply, prec_req, False, None
 
         if state.stage == FlowStage.CITY_DISAMBIGUATION:
             return (
@@ -1322,6 +1460,7 @@ class ProcessTurnUseCase:
                 ),
                 None,
                 False,
+                None,
             )
 
         if state.stage == FlowStage.BIRTH_COLLECTION and not profile_is_confirmed:
@@ -1330,7 +1469,7 @@ class ProcessTurnUseCase:
                 and self._orders_client is None
                 and self._media_client is None
             ):
-                return None, None, False
+                return None, None, False, None
             birth_reply = await self._birth_service.handle_birth_collection(
                 uow,
                 user=user,
@@ -1344,7 +1483,7 @@ class ProcessTurnUseCase:
                 underage_cutoff_years=underage_cutoff_years,
                 child_safe_cutoff_years=child_safe_cutoff_years,
             )
-            return _with_mind_pass(birth_reply), None, False
+            return _with_mind_pass(birth_reply), None, False, None
 
         if (
             active_profile is not None
@@ -1365,6 +1504,7 @@ class ProcessTurnUseCase:
                 ),
                 None,
                 False,
+                None,
             )
 
         family_rel = detect_family_relationship(text)
@@ -1397,6 +1537,7 @@ class ProcessTurnUseCase:
                     ),
                     None,
                     False,
+                    None,
                 )
 
         if active_profile is not None and profile_is_confirmed:
@@ -1412,7 +1553,7 @@ class ProcessTurnUseCase:
                     text=text,
                     max_free_probes=max_free_probes,
                 )
-                return probe_reply, probe_req, False
+                return probe_reply, probe_req, False, None
             if state.stage == FlowStage.POST_OVERVIEW:
                 (
                     post_reply,
@@ -1425,7 +1566,7 @@ class ProcessTurnUseCase:
                     text=text,
                     max_free_followups=max_free_followups,
                 )
-                return post_reply, post_req, False
+                return post_reply, post_req, False, None
 
         return (
             _with_mind_pass(
@@ -1433,6 +1574,7 @@ class ProcessTurnUseCase:
             ),
             None,
             False,
+            None,
         )
 
     async def _try_conv_v2_turn(
@@ -1527,10 +1669,42 @@ class ProcessTurnUseCase:
                     and active_prof.confirmation_status
                     != ProfileConfirmStatus.CONFIRMED.value
                 ):
-                    active_prof.confirmation_status = (
-                        ProfileConfirmStatus.CONFIRMED.value
-                    )
-                    await uow.profiles.save(active_prof)
+                    profile_dirty = False
+                    if (
+                        (active_prof.latitude is None or active_prof.longitude is None)
+                        and active_prof.raw_birthplace
+                        and self._astrology_client is not None
+                    ):
+                        try:
+                            loc = await self._astrology_client.resolve_location(
+                                query=active_prof.raw_birthplace,
+                                trace_id=item.trace_id,
+                                turn_id=item.turn_id,
+                            )
+                            if loc.match_type == "exact" and loc.resolved is not None:
+                                active_prof.resolved_city = loc.resolved.city
+                                active_prof.latitude = loc.resolved.latitude
+                                active_prof.longitude = loc.resolved.longitude
+                                active_prof.timezone = loc.resolved.timezone
+                                profile_dirty = True
+                        except Exception as loc_exc:
+                            logger.warning(
+                                "conv_v2_location_resolve_failed",
+                                trace_id=item.trace_id,
+                                turn_id=item.turn_id,
+                                user_id=user.user_id,
+                                error_type=type(loc_exc).__name__,
+                            )
+                    if (
+                        active_prof.latitude is not None
+                        and active_prof.longitude is not None
+                    ):
+                        active_prof.confirmation_status = (
+                            ProfileConfirmStatus.CONFIRMED.value
+                        )
+                        profile_dirty = True
+                    if profile_dirty:
+                        await uow.profiles.save(active_prof)
 
             stop_decision = evaluate_conv_v2_stop_condition(
                 probe_count=_safe_int(merged_sheet.get("probe_count"), 0),
@@ -1560,6 +1734,8 @@ class ProcessTurnUseCase:
                     active_prof is not None
                     and active_prof.confirmation_status
                     == ProfileConfirmStatus.CONFIRMED.value
+                    and active_prof.latitude is not None
+                    and active_prof.longitude is not None
                 ):
                     state.stage = FlowStage.PROBING
 

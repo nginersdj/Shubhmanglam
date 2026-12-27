@@ -457,6 +457,9 @@ class ReadingOrchestrator:
                         if isinstance(oid, str) and oid.strip():
                             state.pending_payment_order_id = oid.strip()
                             state.pending_utr_claim = True
+                            merged_sheet = dict(state.live_sheet_json or {})
+                            merged_sheet["pending_payment_pack_id"] = pack_id
+                            state.live_sheet_json = merged_sheet
                 except (
                     OrdersConflictError,
                     OrdersTransientError,

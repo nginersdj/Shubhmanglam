@@ -104,6 +104,13 @@ class EntitlementCheckResult:
 
 
 @dataclass(frozen=True)
+class BalanceHistoryResult:
+    available_credits: int
+    held_credits: int
+    welcome_granted: bool
+
+
+@dataclass(frozen=True)
 class SpendCreditsResult:
     status: str
     credits_spent: int
@@ -232,6 +239,14 @@ class OrdersClient(Protocol):
         trace_id: str | None = None,
         turn_id: str | None = None,
     ) -> EntitlementCheckResult: ...
+
+    async def get_balance_history(
+        self,
+        *,
+        user_id: str,
+        limit: int = 1,
+        trace_id: str | None = None,
+    ) -> BalanceHistoryResult: ...
 
     async def spend_credits(
         self,

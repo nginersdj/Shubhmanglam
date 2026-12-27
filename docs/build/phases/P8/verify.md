@@ -1,109 +1,115 @@
-Phase P8: NEEDS FIXES
+# Phase P8 Verification Report
 
-No files were modified by the verifier (`git status --short` still shows only the pre-existing `M docs/build/state.json`).
+**Verdict:** `NEEDS FIXES`
+
+No files were modified by the verifier (`git status --short` shows only pre-existing `M docs/build/state.json`). Temp migration DB `db_brain_p8_vfy_0ea25cbe` was dropped cleanly.
 
 ## Re-verification of Previous `docs/build/phases/P8/verify.md` Items
 
 | Previous Finding | Re-verify Status | Evidence |
 | :--- | :--- | :--- |
-| Finding #1 (HIGH): 3 `structured_json` calls to `llm` omit `output_schema` | **FIXED IN CODE (container stale)** | `_CONV_V2_OUTPUT_SCHEMA` (`process_turn_use_case.py:97-105`), `_LIVE_AGENT_OUTPUT_SCHEMA` (`shadow_trial_runner.py:19-30`), and `_QUALITY_JUDGE_OUTPUT_SCHEMA` (`shadow_trial_runner.py:32-41`) are passed on all 3 calls and pass `llm_service.domain.rules.validate_generate_request` + `clean_and_validate_structured_json`. `docs/tech/contracts/api/llm.yaml:43-46` documents the requirement. Running `:8004` container still runs pre-`3.3-fix1` image (`1e06c9a`). |
-| Finding #2 (HIGH): Unwired P8 domain logic & dropped `conv_v2` birth fields | **PARTIAL — REGRESSION (`time_accuracy` `422`)** | All 6 `conv_v2` fields now persist and a `self` profile is created when absent, **but** `_apply_verified_conv_v2_fields` (`process_turn_use_case.py:197-199`) forces `profile.time_accuracy = acc_val.strip().lower()` (`"exact"`/`"approximate"`), breaking `astrology-kundli`'s strict `Literal["Exact", "Approximate"]` contract (HTTP `422`). `should_skip_readback_on_estimate` and `evaluate_conv_v2_stop_condition` are called (`lines 1280, 1285`) but only write `live_sheet_json` flags with zero consumers (`D-059` deferred). `evaluate_legacy_prechecks` is called (`line 976`) before Mind Pass, hardcodes `has_paid_credits=False`, and `resend_payment_link` claims to resend a link without sending one (`D-059` deferred). Mind Pass empathy (on `BIRTH_COLLECTION`), `_extract_inline_memory_facts` persistence (via `merge_memory_facts` dedup+14-cap), and confirmed-profile angry ack (`line 1430`) are fixed. `not profile_is_confirmed and state.stage == FlowStage.PROBING` remains at `line 1443` (report notes removing it hijacked 12 P7 tests). |
-| Finding #3 (MEDIUM): `ShadowTrialRunner` UoW, gating, guardrails, actions, fallback, alerts | **MOSTLY FIXED (`D-059` deferrals remain)** | Outside turn DB UoW (`process_turn_use_case.py:488-555`, verified by `test_3_3_fix1_09`). Skips `PROBING` and `conv_v2` (`lines 751-756`, `test_3_3_fix1_10`). `alert_sink` wired and `shadow_trial_llm_error`/`conv_v2_llm_error` emitted (`test_3_3_fix1_12`). `save_memory_fact` persisted via `merge_memory_facts`; unknown actions dropped & logged; other 3 `_SAFE_ACTION_TYPES` (`city_pick`, `update_live_sheet`, `set_language`) logged as not applied. `agent_trial_flow.py:66` uses `mind_pass_fallback_text` for both `live` and `lead`. **Still deferred (`D-059`):** `ProcessTurnUseCase` does not forward `recent_bot_replies`, `known_chart_facts`, `listed_prices`, `allowed_numbers`, or `mind_pass_fallback_text`; outbound `chat_messages.content_text` and `interactive.body.text` are not updated after `live`/`lead` replacement. |
-| Finding #4 (LOW): Alert category, metrics, cost key, assertions, `llm.yaml` | **FIXED IN CODE (container stale)** | `priority_gates.py:351` unified to `"angry_human_request"` (`test_3_3_fix1_15`). `admin_user_use_case.py:197-201` adds `shadow_trial_logs` counts by `trial_mode` (`test_3_3_fix1_14`), though live `:8004/v1/admin/metrics` lacks it until rebuilt. `ShadowTrialRunner` reads `estimated_cost_usd_micros` (`test_3_3_fix1_16` asserts `4200` + `latency_ms=310`). `llm.yaml` updated (`test_3_3_fix1_04`). `test_3_3_fix1_08`/`15` cover Mind Pass & post-6h assertions missing from `test_3_3_20`. |
-| Unapproved Choice #1: Missing `DECISIONS.md` entry for `3.3` locked-test edits | **NOT FIXED** | `D-058` and `D-059` cover `3.3-fix1`, but `docs/tech/DECISIONS.md` still has **no** `D-` entry for Task `3.3` Rounds 1–2 locked-test edits (`test_3_3_multi_flow_{unit,integration,contract}.py`). |
-| Unapproved Choice #2: Deferred QR items without `DECISIONS.md` | **RECORDED (`D-059`)** | `D-059` explicitly defers `#1`, `#2`, `#4` consumers, `#5`, `#6` (`time_accuracy` casing), and `#8/#9` refactors "to follow-up before enabling live `agent_trial`/`conv_v2` traffic". Note: `#6` is actually a hard cross-service HTTP `422` break, not cosmetic. |
+| Finding #1 (HIGH): 3 `structured_json` calls to `llm` omit `output_schema` | **FIXED & VERIFIED** | `_CONV_V2_OUTPUT_SCHEMA`, `_LIVE_AGENT_OUTPUT_SCHEMA`, `_QUALITY_JUDGE_OUTPUT_SCHEMA` present; `test_3_3_fix1_01..04` pass; `:8004` matches host SHA-256 (`733c5d70...`). |
+| Finding #2 (HIGH): `time_accuracy` `422`, `skip_readback`/`stop_reason`, `evaluate_legacy_prechecks` | **PARTIAL — NEW `paid_probe` HTTP `422`** | `time_accuracy` canonicalization (`"Exact"`/`"Approximate"`) is **FIXED & VERIFIED** (`_TIME_ACCURACY_CANONICAL`, `test_3_3_fix2_01/02`, `test_3_3_fix1_05`). `skip_readback`/`stop_reason` now transition state (see new MEDIUM #3 on missing `latitude`/`longitude`). Pre-checks now run after Mind Pass (`test_3_3_fix2_09`), and `resend_payment_link` calls `orders_client.start_payment` (`test_3_3_fix2_11`, see MEDIUM #4). **NEW HIGH #1:** `has_paid_credits` calls `POST /v1/entitlements/check` with `action_type="paid_probe"`, which returns HTTP `422` from live `orders-payments` (`:8006`). |
+| Finding #3 (MEDIUM): `ShadowTrialRunner` context forwarding & outbound replacement | **FIXED & VERIFIED** | Context & `mind_pass_fallback_text` forwarded (`test_3_3_fix2_06`; `list_for_user` orders `created_at.asc()`, so `[-5:]` grabs the 5 newest outbound replies). `chat_messages.content_text` + `interactive["body_text"]` updated on `live`/`lead` replacement (`test_3_3_fix2_07`, matches `messaging-gateway.yaml` `InteractiveButtonsPayload.body_text`; `chat_messages.save()` persists `content_text` and `token_estimate`). Shadow mode leaves delivered & persisted reply untouched (`test_3_3_fix2_08`). |
+| Finding #4 (LOW): Alert category, metrics, cost key, `OperatorIdHeader`, `shd_` prefix | **FIXED & VERIFIED** | Live `GET :8004/v1/admin/metrics` returns `{"turn_queue":{},"crisis_checkin_jobs":{},"shadow_trial_logs":{}}`. `conversation-brain.yaml:208,231` both use `OperatorIdHeaderRequired` (matches `admin_router.py:128,175` `verify_admin_api_key`). `test_3_3_fix1_14` uses `shd_test_001`. |
+| Unapproved Choice #1: Task `3.3` locked-test edits missing `DECISIONS.md` entry | **FIXED & VERIFIED** | Retroactively approved in `docs/tech/DECISIONS.md` `D-060` clause (2). `3.3-fix2` edits covered by `D-061` and `D-062`. |
+| Stale `:8004` container | **FIXED & VERIFIED** | Host and container `process_turn_use_case.py` SHA-256 identical (`733c5d705ad5303bb7a9cceed3eedd14c254f9d096a3a4a683f281d5e3bdc131`); `:8004` `Up (healthy)`, `/healthz`, `/readyz`, `/v1/admin/metrics` all HTTP `200`. |
 
 ## Checks Run
 
-| Check | Command / Method | Result |
-| :--- | :--- | :--- |
-| Git status & diff | `git status --short`; `git log -n 5 --oneline`; `git diff --stat 1e06c9a..6e415a0`; `git diff --stat 205ab6c..6e415a0` | **PASS** (clean except pre-existing `M docs/build/state.json`; `3.3-fix1` touches only `services/conversation-brain/`, `docs/tech/contracts/api/llm.yaml`, `docs/tech/DECISIONS.md`, `docs/build/`) |
-| Test lock | `python3 .agents/scripts/tests_lock.py check` | **PASS** (`OK: 129 locked test file(s) unchanged`) |
-| DAG check | `python3 .agents/scripts/check_dag.py` | **PASS** (`OK`, waves 1–12) |
-| Workspace lint / types / imports | `make lint` (`ruff check`, `ruff format --check`, `mypy`, `lint-imports`) | **PASS** (`All checks passed!`, `635 files already formatted`, `467 source files` clean, `Contracts: 12 kept, 0 broken.`) |
-| `conversation-brain` suite + coverage | `unset BRAIN_TEST_DATABASE_URL && uv run pytest services/conversation-brain/tests --cov=conversation_brain.domain --cov=conversation_brain.application --cov-report=term-missing --cov-fail-under=80 -q` | **PASS** (`180 passed, 1 warning in 23.10s`; aggregate coverage **91.24%**; `process_turn_use_case.py` 88%, `shadow_trial_runner.py` 92%, `birth_collection_service.py` 79%, `config_rules.py` 73%) |
-| P0–P5 + `infra/` full regression | `uv run pytest libs/ tools/ services/media-storage/tests services/llm/tests services/orders-payments/tests services/astrology-kundli/tests services/voice-speech/tests infra/ -q` | **PASS** (`350 passed in 90.42s`) |
-| Skip/xfail marker scan | `grep -rn -E "pytest\.mark\.(skip|xfail)" services/conversation-brain/tests/` | **PASS** (`NO_SKIP_OR_XFAIL`) |
-| Schema validation vs `llm_service` rules | Python check calling `validate_generate_request` + `clean_and_validate_structured_json` with `_CONV_V2_OUTPUT_SCHEMA`, `_LIVE_AGENT_OUTPUT_SCHEMA`, `_QUALITY_JUDGE_OUTPUT_SCHEMA` against `default_task_profiles()` | **PASS** (all 3 valid; `max_in=60000`, `json_valid=True`, `err=None`) |
-| Empty-DB Alembic migration | Temp DB `db_brain_p8_reverify_*`, `alembic upgrade head`, schema check, dropped | **PASS** (`alembic rc: 0`; 15 tables including `shadow_trial_logs` with all 12 spec columns) |
-| Docker Compose config & container health | `docker compose config --quiet`; `docker compose ps`; `/healthz` + `/readyz` on `:8002`–`:8007` (and `/readyz` re-check after `infra/`) | **PASS** (`COMPOSE_CONFIG_OK`; all 6 healthy & HTTP `200`) |
-| Container freshness vs `3.3-fix1` commit | `git log -n 3 --format="%h %ai %s"` vs `docker inspect shubhmanglam-start-conversation-brain-1` + live `GET http://localhost:8004/v1/admin/metrics` | **FAIL** — `6e415a0` committed `2026-12-26T22:25:22Z`, container built `2026-12-26T21:40:52Z` (from `1e06c9a`); live `/v1/admin/metrics` returns `{"turn_queue":{},"crisis_checkin_jobs":{}}` (missing `shadow_trial_logs`) |
-| Provider modes | `docker compose exec` env check | Safe: `LLM_PROVIDER_MODE=real`, `RAZORPAY_MODE=real`, `PROKERALA_MODE=real`, `BOLNA_MODE=real`, `NAVANA_MODE=real`, `LOCAL_VOICE_MODE=fake`. **Zero real-provider calls executed.** |
+| Check | Command / Result | Status |
+| :--- | :--- | :---: |
+| Git status & diff | `git status --short`; `git log -n 8`; `git diff --stat 205ab6c..7e45b2f`; `git diff 6e415a0..7e45b2f` (clean except pre-existing `M docs/build/state.json`) | **PASS** |
+| Test lock | `python3 .agents/scripts/tests_lock.py check` → `OK: 132 locked test file(s) unchanged` | **PASS** |
+| DAG check | `python3 .agents/scripts/check_dag.py` → `OK` (waves 1–13) | **PASS** |
+| Lint / format / types / imports | `make lint` → ruff clean, `641 files already formatted`, mypy `470 source files` clean, `Contracts: 12 kept, 0 broken.` | **PASS** |
+| `conversation-brain` suite + coverage | `unset BRAIN_TEST_DATABASE_URL && uv run pytest services/conversation-brain/tests --cov=conversation_brain.domain --cov=conversation_brain.application --cov-report=term-missing --cov-fail-under=80 -q` → `199 passed, 1 warning in 26.40s`, coverage **91.47%** (`process_turn_use_case.py` 90%, `shadow_trial_runner.py` 92%, `birth_collection_service.py` 79%, `config_rules.py` 73%) | **PASS** |
+| P0–P5 + `infra/` regression | `uv run pytest libs/ tools/ services/media-storage/tests services/llm/tests services/orders-payments/tests services/astrology-kundli/tests services/voice-speech/tests infra/ -q` → `350 passed in 86.04s` | **PASS** |
+| Skip / xfail / test-detection scan | `grep -rn -E "pytest\.mark\.(skip\|xfail)\|PYTEST_CURRENT_TEST" services/conversation-brain/` → `NO_SKIP_XFAIL_OR_TEST_DETECT` | **PASS** |
+| Empty-DB Alembic migration | Fresh temp DB `db_brain_p8_vfy_0ea25cbe`, `alembic upgrade head` (`rc=0`), 15 tables including `shadow_trial_logs` (12 cols), dropped cleanly | **PASS** |
+| Live `orders-payments` contract probe | `POST http://localhost:8006/v1/entitlements/check` with `{"user_id":"usr_vfy_probe","action_type":"paid_probe"}` → **HTTP `422`** (`VALIDATION_ERROR`); `GET /v1/catalog/offers?user_id=usr_vfy_probe` → HTTP `200` (`packs[].id`, `packs[].final_amount.amount_minor` match `_extract_offer_pack_id` / `_extract_offer_price_inr`) | **FAIL (`paid_probe`)** |
+| Docker Compose config & container health | `docker compose config --quiet` OK; `:8002`, `:8004`, `:8005`, `:8006`, `:8007` all `healthy` & HTTP `200` on `/healthz` + `/readyz`; **`llm-1` (`:8003`) is `Restarting (1)` (HTTP `000`)** with `CipherError: Invalid Fernet encryption key` | **FAIL (`llm-1`)** |
+| `:8004` freshness & `/v1/admin/metrics` | Container SHA-256 matches host; `/v1/admin/metrics` HTTP `200` with `shadow_trial_logs` | **PASS** |
 
-*Total automated tests passing:* **530 passed, 0 failed** (`180 + 350`).
+*Total automated tests passing:* **549 passed, 0 failed** (`199 + 350`).
 
 ## Requirement / AT Trace
 
 | Requirement / AT | Test | Result |
-| :--- | :--- | :--- |
-| `REQ-CONV-002` (flow routing precedence) | `test_3_3_01_flow_routing_precedence`, `test_3_3_17_admin_routing_contract` | **PASS** |
-| `REQ-CONV-003`, `REQ-CONV-013` / `conversation-brain#17` (Legacy 6-stage, pre-checks, side-talk, Mind Pass) | `test_3_3_02`..`07`, `test_3_3_20`, `test_3_3_fix1_07`, `test_3_3_fix1_08`, `test_3_3_fix1_15` | **PARTIAL** — Unit/integration pass, but `evaluate_legacy_prechecks` runs before Mind Pass, hardcodes `has_paid_credits=False`, and `resend_payment_link` sends no link (`D-059` deferred `#5`); empathy prefix only wraps `BIRTH_COLLECTION` (`process_turn_use_case.py:1002`); `test_3_3_20` itself remains weak (covered by `3.3-fix1#08`/`#15`). |
-| `REQ-CONV-004` / `conversation-brain#15` (`conv_v2` eligibility, anti-hallucination, estimate skip read-back, stop rules, Legacy fallback) | `test_3_3_08`..`11`, `test_3_3_19`, `test_3_3_fix1_01`, `test_3_3_fix1_05`, `test_3_3_fix1_06`, `test_3_3_fix1_12` | **FAIL (CROSS-SERVICE CONTRACT)** — `output_schema` & 6-field persistence fixed in code, but `time_accuracy` is lowercased (`"exact"`/`"approximate"`), causing HTTP `422` at `astrology-kundli` `POST /v1/kundlis` (and locked into `test_3_3_fix1_05:193`). `skip_readback` and `stop_reason` are write-only in `live_sheet_json` with no stage/confirmation transition consumers (`D-059` deferred `#4`). |
-| `REQ-CONV-005` / `conversation-brain#15` (`agent_trial` `shadow`/`live`/`lead`, guardrails, non-blocking errors) | `test_3_3_12`..`16`, `test_3_3_19`, `test_3_3_fix1_02`, `test_3_3_fix1_03`, `test_3_3_fix1_09`..`13`, `test_3_3_fix1_16` | **PARTIAL (CONTAINER STALE + `D-059` DEFERRALS)** — `output_schema`, out-of-UoW execution, `PROBING`/`conv_v2` gating, error alerts, `estimated_cost_usd_micros`, `save_memory_fact` persistence, and `live`/`lead` fallback text pass. `ProcessTurnUseCase` does not yet forward guardrail context/`mind_pass_fallback_text` or update DB `chat_messages`/`interactive` body after `live`/`lead` replacement (`D-059` deferred `#1`, `#2`). |
-| `conversation-brain#fix3` (`3.3-fix1#01`–`#16`) | `test_3_3_fix1_{contract,unit,integration}.py` | **PASS (16/16 automated; `#17` human pending P9)** |
-| `P8/card.md` Done Criteria (`#1`–`#25` + healthy container) | `conversation-brain` suite + Docker `:8004` | **FAIL (STALE CONTAINER)** — `180/180` pass locally, `:8004` is healthy, **but** `:8004` runs the pre-`3.3-fix1` image (`1e06c9a`). |
+| :--- | :--- | :---: |
+| `REQ-CONV-002` (routing precedence) | `test_3_3_01`, `test_3_3_17` | **PASS** |
+| `REQ-CONV-003`, `REQ-CONV-013` / `conversation-brain#17` (Legacy 6-stage, pre-checks, side-talk, Mind Pass) | `test_3_3_02`..`07`, `test_3_3_20`, `test_3_3_fix1_07/08/15`, `test_3_3_fix2_09/10/11` | **FAIL (CROSS-SERVICE)** — `has_paid_credits` calls `POST /v1/entitlements/check` with invalid `action_type="paid_probe"` (live HTTP `422` at `:8006`, silently caught → always `False`, masked by `FakeOrdersClient` in `test_3_3_fix2_10`). `resend_payment_link` creates a link for `offers[0]` (`pack_1_question`) instead of the prior order's pack. |
+| `REQ-CONV-004` / `conversation-brain#15` (`conv_v2` eligibility, anti-hallucination, estimate skip read-back, stop rules, Legacy fallback) | `test_3_3_08`..`11`, `test_3_3_19`, `test_3_3_fix1_01/05/06/12`, `test_3_3_fix2_01/02/03/04/05` | **PARTIAL** — `output_schema`, `time_accuracy` (`Exact`/`Approximate`), and `skip_readback`/`stop_reason` transitions pass, **but** confirming on `birth_date + birth_time + raw_birthplace` without resolving `latitude`/`longitude` leaves `ReadingOrchestrator._fetch_or_recreate_chart` returning `None`. |
+| `REQ-CONV-005` / `conversation-brain#15` (`agent_trial` `shadow`/`live`/`lead`, guardrails, non-blocking errors) | `test_3_3_12`..`16`, `test_3_3_19`, `test_3_3_fix1_02/03/09/10/11/12/13/16`, `test_3_3_fix2_06/07/08` | **PASS** (minor perf note: `get_catalog_offers` runs inside turn UoW; `city_pick`/`update_live_sheet`/`set_language` safe actions remain logged as `shadow_trial_action_not_applied`). |
+| `conversation-brain#fix3` (`3.3-fix1#01`–`#16`) | `test_3_3_fix1_{contract,unit,integration}.py` | **PASS** |
+| `conversation-brain#fix4` (`3.3-fix2#01`–`#14`) | `test_3_3_fix2_{unit,contract,integration}.py` | **PASS (with `#10` masking live HTTP `422`)** |
+| `P8/card.md` Done Criteria (`#1`–`#25` + healthy container) | `199/199` + `:8004` healthy (**but `llm-1` crash-looping**) | **PARTIAL (`llm-1` unhealthy)** |
 
 ## Integration Findings
 
-1. **HIGH — `conv_v2` persists lowercase `time_accuracy` (`"exact"`/`"approximate"`), causing 100% HTTP `422` against `astrology-kundli` `POST /v1/kundlis`**
+1. **HIGH — Legacy pre-check calls `orders-payments` `POST /v1/entitlements/check` with invalid `action_type="paid_probe"` (100% HTTP `422`)**
    - **Evidence:**
-     - `services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py:197-199`: `profile.time_accuracy = acc_val.strip().lower()`.
-     - Forwarded verbatim by `reading_orchestrator.py:960` and `birth_collection_service.py:651` to `POST /v1/kundlis`.
-     - `docs/tech/contracts/api/astrology-kundli.yaml:62` specifies `enum: [Exact, Approximate]`; `services/astrology-kundli/src/astrology_kundli/api/schemas.py:42` enforces `Literal["Exact", "Approximate"]`; `domain/validation.py:60` raises invalid input; `adapters/db/models.py:41` enforces `CHECK (time_accuracy IN ('Exact', 'Approximate'))`.
-     - `conversation-brain`'s own `domain/birth_rules.py:709` and `adapters/clients/fakes.py:647` also check exact-case `time_accuracy == "Approximate"`, and `conversation-brain.md` §4.2 documents `Exact`, `Approximate`.
-     - Locked test `services/conversation-brain/tests/integration/test_3_3_fix1_integration.py:193` erroneously asserts `assert prof.time_accuracy == "exact"`.
-   - **Suggested fix:** Normalize `time_accuracy` in `_apply_verified_conv_v2_fields` to canonical `"Exact"` / `"Approximate"` (rejecting/ignoring unrecognized values), record a `D-` approval to unlock & update `test_3_3_fix1_05`, and add a contract test verifying the canonical value against `astrology-kundli.yaml`.
+     - `services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py:1154-1161` passes `action_type="paid_probe"`.
+     - `docs/tech/contracts/api/orders-payments.yaml:26`, `services/orders-payments/src/orders_payments/domain/entities.py:29-34` (`ActionType`), and `services/orders-payments/src/orders_payments/api/schemas.py:18` strictly allow only `initial_overview`, `deep_question`, `post_confirm_edit`, `profile_unlock`, `profile_unlock_and_reading`.
+     - Confirmed live: `POST http://localhost:8006/v1/entitlements/check` with `action_type="paid_probe"` returned **HTTP `422`** (`VALIDATION_ERROR`).
+     - Silently caught at `process_turn_use_case.py:1163`, logging `legacy_precheck_entitlement_failed` and forcing `has_paid_credits = False` on every Legacy turn outside `{POST_OVERVIEW, PROBING, AWAITING_PRECAUTIONARY_CONFIRM}`.
+     - `test_3_3_fix2_10` masked it by setting `FakeOrdersClient.default_entitlement.resolved_action_type = "paid_probe"`.
+     - Note also: calling `POST /v1/entitlements/check` during `BIRTH_COLLECTION` (even with a valid enum like `"deep_question"`) lazily creates the wallet and grants welcome credits (`orders-payments.yaml:13`) before birth details are collected.
+   - **Suggested fix:** Remove `check_entitlement` during `BIRTH_COLLECTION` / pre-overview (or add `get_balance_history` calling `GET /v1/users/{user_id}/balance-history`, which returns a virtual 0-balance wallet without granting welcome credits, per `orders-payments.yaml:222`, and/or use `"deep_question"` only when `has_confirmed_profile and has_received_free_overview`). Add a contract test validating every `action_type` sent by `conversation-brain` against `orders-payments.yaml`'s enum, and update `test_3_3_fix2_10` under a new `D-` entry.
 
-2. **HIGH — Running `conversation-brain` Docker container (`:8004`) is stale (built before `3.3-fix1`)**
+2. **HIGH — `llm` container (`:8003`, P2 dependency of `conversation-brain`) is crash-looping in Docker Compose**
    - **Evidence:**
-     - Commit `6e415a0` (`3.3 fix1`) timestamp: `2026-12-27 03:55:22 +0530` (`2026-12-26T22:25:22Z`).
-     - Container `shubhmanglam-start-conversation-brain-1` created: `2026-12-26T21:40:52.83947186Z` (from `1e06c9a`).
-     - Live `GET http://localhost:8004/v1/admin/metrics` returned `{"schema_version":"1.0","status":"Success","data":{"turn_queue":{},"crisis_checkin_jobs":{}},"error":null,"trace_id":"trc_verify_p8_metrics"}` (missing `shadow_trial_logs`).
-   - **Suggested fix:** Rebuild and restart `conversation-brain` (`docker compose build conversation-brain && docker compose up -d --no-build conversation-brain`) and re-probe `/readyz` and `/v1/admin/metrics` to confirm `shadow_trial_logs` is present.
+     - `docker compose ps`: `shubhmanglam-start-llm-1` status `Restarting (1) 32 seconds ago`; `GET http://localhost:8003/healthz` → HTTP `000`.
+     - `docker compose logs llm`: `llm_service.domain.errors.CipherError: Invalid Fernet encryption key` at `bootstrap.py:70`.
+     - Local `.env` has a 27-char placeholder `LLM_KEY_ENCRYPTION_KEY` (`.env.example: LLM_KEY_ENCRYPTION_KEY=change-me-fernet-base64-key`).
+     - Because `conversation-brain` has `depends_on: llm: condition: service_healthy` in `docker-compose.yml:226-227`, a clean `docker compose up` currently fails to bring up `conversation-brain`.
+   - **Suggested fix:** User must set a valid Fernet key (`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`) in local `.env` and restart `llm` (`docker compose up -d llm`), then confirm `http://localhost:8003/readyz` returns HTTP `200`.
 
-3. **MEDIUM — `D-059` deferred runtime gaps & pre-check ordering**
+3. **MEDIUM — `conv_v2` estimate confirm/stop can advance to `PROBING` without resolved `latitude`/`longitude`**
    - **Evidence:**
-     - `process_turn_use_case.py:489-496`: `ProcessTurnUseCase` does not forward `recent_bot_replies`, `known_chart_facts`, `listed_prices`, `allowed_numbers`, or `mind_pass_fallback_text` to `ShadowTrialRunner.run(...)` (`D-059` deferred `#1`).
-     - `process_turn_use_case.py:543-552, 781-795`: `chat_messages` outbound row stores the Legacy reply before `ShadowTrialRunner` replaces `downstream_reply.text` in `live`/`lead` mode; `interactive.body.text` is not updated (`D-059` deferred `#2`).
-     - `process_turn_use_case.py:1280-1297`: `skip_readback` and `stop_reason` are written to `live_sheet_json` with zero consumers in `src/` to transition `profile.confirmation_status = "confirmed"` (`conversation-brain.md` §6.6, §7.2) or advance `state.stage` (`D-059` deferred `#4`).
-     - `process_turn_use_case.py:975-984`: `evaluate_legacy_prechecks` runs before `_maybe_handle_legacy_side_talk_and_mind_pass` (so an angry message matching incomplete-year or resend-link skips Mind Pass anger alert/memory), hardcodes `has_paid_credits=False`, and `resend_payment_link` claims a link is resent without sending one (`D-059` deferred `#5`).
-   - **Suggested fix:** Either include these in `3.3-fix2` now or keep them explicitly gated off (`default_flow="legacy"`, `agent_trial_mode="off"`) until a tracked pre-live task completes them.
+     - `process_turn_use_case.py:1522-1565` transitions `active_prof.confirmation_status = "confirmed"` and `state.stage = FlowStage.PROBING` when `birth_date`, `birth_time`, and `raw_birthplace` are populated, without calling `POST /v1/locations/resolve` or checking `latitude`/`longitude`/`kundli_id`.
+     - `reading_orchestrator.py:949-955` (`_fetch_or_recreate_chart`) returns `None` if `latitude is None or longitude is None`, causing the overview reading to fail and release the hold. (`test_3_3_fix2_04_05` pre-seeded `latitude`/`longitude`.)
+   - **Suggested fix:** Gate `skip_readback` auto-confirm / `BIRTH_COLLECTION → PROBING` transition on resolved `latitude` + `longitude` (or resolve `raw_birthplace` via `astrology-kundli` before confirming), and add a test with `latitude=None, longitude=None`.
 
-4. **LOW — Minor leftovers & hygiene**
-   - `process_turn_use_case.py:1443` retains `not profile_is_confirmed and state.stage == FlowStage.PROBING` (unreachable in real flows; `3.3-fix1/report.md` noted removing it broke 12 P7 tests).
-   - `process_turn_use_case.py:1002` attaches Mind Pass empathy prefix only when `state.stage == FlowStage.BIRTH_COLLECTION`.
-   - `test_3_3_fix1_14` seeds `ShadowTrialLog(id="stl_test_001")` instead of `shd_*` (production uses `shd_`).
-   - `docs/tech/contracts/api/conversation-brain.yaml:231` lists `OperatorIdHeader` (`required: false`) on `/v1/admin/metrics` while `shared.auth.verify_admin_api_key` requires `X-Operator-Id` (`403` when missing).
-   - Other `3` `_SAFE_ACTION_TYPES` (`city_pick`, `update_live_sheet`, `set_language`) are logged as `shadow_trial_action_not_applied`.
+4. **MEDIUM — `resend_payment_link` picks `offers[0]` and executes HTTP inside `FOR UPDATE` turn UoW**
+   - **Evidence:**
+     - `process_turn_use_case.py:1182-1203` ignores `state.pending_payment_order_id`'s original pack and picks the first offer (`pack_1_question`, ₹49), and calls `get_catalog_offers` + `start_payment` (plus `check_entitlement` at `:1154` and `get_catalog_offers` at `:859`) while holding the turn DB UoW transaction.
+   - **Suggested fix:** Move external `orders-payments` calls out of the DB transaction (or cache/reuse pending order's `pack_id` on `conversation_states` / check `orders-payments` for active link reuse before creating a new link for `offers[0]`).
+
+5. **LOW — Minor leftovers & test nits**
+   - `process_turn_use_case.py:1443` retains `not profile_is_confirmed and state.stage == FlowStage.PROBING` (deliberately kept per `3.3-fix2/plan.md`).
+   - `process_turn_use_case.py:891` passes `mind_pass_fallback_text=reply.text` (identical to `live_reply_text`; already Mind-Pass-wrapped when in `BIRTH_COLLECTION`).
+   - `process_turn_use_case.py:1140` attaches Mind Pass empathy prefix only when `state.stage == FlowStage.BIRTH_COLLECTION`.
+   - `test_3_3_fix2_integration.py:290` seeds `ChatMessage(id=generate_id("msg_"))` instead of `cmsg_`.
+   - `ShadowTrialRunner` logs `city_pick`, `update_live_sheet`, and `set_language` as `shadow_trial_action_not_applied` (only `save_memory_fact` is persisted).
+   - `services/conversation-brain/src/conversation_brain/application/birth_collection_service.py` (79%) and `domain/config_rules.py` (73%) are slightly below 80% individually (aggregate is 91.47%).
 
 ## Unapproved Choices
 
-1. **Missing `DECISIONS.md` entry for Task `3.3` Rounds 1–2 locked-test edits:** `docs/build/phases/P8/3.3/report.md` records unlocking, editing, and re-locking `test_3_3_multi_flow_unit.py`, `test_3_3_multi_flow_integration.py`, and `test_3_3_multi_flow_contract.py`, and no `D-` entry exists in `docs/tech/DECISIONS.md` (unlike `D-043`, `D-045`–`D-049`, `D-051`–`D-056`, `D-058`).
-*(No unapproved dependencies or edits outside `3.3`/`3.3-fix1` folders were found.)*
+None. Task `3.3` locked-test edits are now retroactively approved under `D-060`, and `3.3-fix2` edits are recorded under `D-061` and `D-062`.
 
 ## Not Checked
 
-1. **Real-provider `conv_v2` / `agent_trial` end-to-end `llm` calls** — intentionally skipped because running `llm` uses `LLM_PROVIDER_MODE=real`.
-2. **Live `conversation-brain` container running `3.3-fix1` code** — container `:8004` is pre-`3.3-fix1`; verifier does not rebuild/restart containers or edit files.
-3. **Clean-volume full `docker compose up` from scratch** — `postgres` and P1–P5 containers were already running; empty-DB `alembic upgrade head` was verified on a brand-new temp DB (`db_brain_p8_reverify_*`).
-4. **Live `messaging-gateway` & WhatsApp inbound/outbound flow** — out of scope until `P9`.
+1. **Real-provider `conv_v2` / `agent_trial` calls via `llm`** — skipped both because `LLM_PROVIDER_MODE=real` and because `llm-1` is crash-looping on placeholder `.env` Fernet key.
+2. **Clean-volume full `docker compose up` from scratch** — existing stack was already up (and `llm-1` currently blocks a clean `docker compose up` until `.env` is fixed). Empty-DB Alembic migration was verified on a brand-new temp DB (`db_brain_p8_vfy_0ea25cbe`).
+3. **WhatsApp inbound/outbound flow via `messaging-gateway`** — out of scope until `P9`.
 
 ## Human Checks
 
-1. Confirm whether `3.3-fix2` should stay minimal (fix `time_accuracy` casing + `test_3_3_fix1_05` + rebuild `:8004` + retroactive `3.3` `DECISIONS.md` entry) or also pull in the `D-059` deferred runtime items (`#1`, `#2`, `#4` consumers, `#5`).
-2. Retroactively approve and record the Task `3.3` Rounds 1–2 locked-test edits in `docs/tech/DECISIONS.md`.
-3. After `3.3-fix2` and `P9` (`messaging-gateway`) are built, test real-provider `conv_v2` birth collection (confirming `Exact`/`Approximate` succeeds on `POST /v1/kundlis` with no `422` from `llm` or `astrology-kundli`), `agent_trial_mode="shadow"` logging non-zero cost in `shadow_trial_logs`, and Legacy worried side-talk empathy + stage preservation on WhatsApp.
+1. Set a valid Fernet key in local `.env` (`LLM_KEY_ENCRYPTION_KEY`), run `docker compose up -d llm`, and confirm `http://localhost:8003/readyz` returns HTTP `200`.
+2. Decide whether `3.3-fix3` should fix only HIGH #1 (`paid_probe` HTTP `422` + contract test) or also pull in MEDIUM #3 (`conv_v2` birthplace coordinates check before confirming/advancing to `PROBING`) and MEDIUM #4 (`orders-payments` calls outside `FOR UPDATE` UoW + preserving pack on resend).
+3. After `3.3-fix3` and `P9` (`messaging-gateway`), run `3.3-fix2#15` over WhatsApp with real providers: `conv_v2` birth details with exact time → `POST /v1/kundlis` succeeds with `"Exact"` (no `422`); `agent_trial_mode="shadow"` logs cost/latency without altering Legacy reply; `agent_trial_mode="live"` matches `chat_messages.content_text` and `interactive.body_text`.
 
 ## Proposed DAG Changes
 
-- **Add task `3.3-fix2`** in phase **`P8`**:
-  - `depends_on`: `["3.3-fix1"]`
-  - `folders`: `["services/conversation-brain/", "docs/tech/contracts/api/conversation-brain.yaml"]`
-  - Scope (minimum to verify `P8`):
-    1. Canonicalize `time_accuracy` in `_apply_verified_conv_v2_fields` to `"Exact"` / `"Approximate"` (matching `astrology-kundli.yaml:62`, `api/schemas.py:42`, `domain/validation.py:60`, `birth_rules.py:709`), update locked `test_3_3_fix1_05` under a new `D-` entry, and add a contract check against `astrology-kundli`'s enum.
-    2. Rebuild and restart `conversation-brain` (`:8004`) via Docker Compose and confirm `GET /v1/admin/metrics` returns `shadow_trial_logs` alongside `turn_queue` and `crisis_checkin_jobs`.
-    3. Retroactively record the Task `3.3` locked-test edit approval in `docs/tech/DECISIONS.md` (and optionally fix LOW `OperatorIdHeaderRequired` in `conversation-brain.yaml:231` and `stl_test_001` → `shd_test_001` in `test_3_3_fix1_14`).
-    4. *(Optional, per user decision on `D-059`)*: pull in `D-059` deferred items `#1` (guardrail context & fallback forwarding), `#2` (`chat_messages` / `interactive` body update on `live`/`lead`), `#4` (`skip_readback` / `stop_reason` state transitions), and `#5` (pre-check ordering, real `has_paid_credits`, actual payment link resend).
-- **Update task `5.1` (`P10`):** add `"3.3-fix2"` to `depends_on`.
-- **Stale tasks:** None (`P0`–`P7` services are unaffected; `P9` has not started).
-- **Phase state:** Keep `P8` as `in_progress` until `3.3-fix2` is committed, `:8004` is rebuilt, `DECISIONS.md` is updated, and `P8` is re-verified.
+- **Add task `3.3-fix3`** in phase **`P8`**:
+  - `depends_on`: `["3.3-fix2"]`
+  - `folders`: `["services/conversation-brain/"]`
+  - Scope:
+    1. Fix HIGH #1: replace invalid `action_type="paid_probe"` in `process_turn_use_case.py:1154-1161` (stop calling `POST /v1/entitlements/check` during `BIRTH_COLLECTION` / switch to `GET /v1/users/{user_id}/balance-history` via `HttpOrdersClient.get_balance_history` or valid `"deep_question"` post-overview only), add a contract test checking all `action_type` values used by `conversation-brain` against `orders-payments.yaml`, and update `test_3_3_fix2_10` under a new `D-` entry.
+    2. Fix MEDIUM #3 (recommended): do not transition `conv_v2` profile to `confirmed` / `PROBING` without resolved `latitude` + `longitude` (or resolve `raw_birthplace` via `astrology-kundli` first), with a regression test.
+    3. Fix MEDIUM #4 (optional): move `orders-payments` HTTP calls (`get_catalog_offers`, `balance-history`, `start_payment`) outside the `FOR UPDATE` turn UoW and avoid overwriting a pending order's pack with `offers[0]` on resend.
+    4. Rebuild & restart `conversation-brain` (`:8004`) and re-verify `:8003` (`llm`) + `:8004` (`conversation-brain`) once user sets a valid `LLM_KEY_ENCRYPTION_KEY` in `.env`.
+- **Update task `5.1` (`P10`):** add `"3.3-fix3"` to `depends_on`.
+- **Stale tasks:** None (`P0`–`P7` services unaffected; `P9` not started).
+- **Phase state:** Keep `P8` as `in_progress` until `3.3-fix3` is done, `llm-1` is healthy, and `P8` is re-verified.

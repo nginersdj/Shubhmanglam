@@ -43,7 +43,7 @@ from conversation_brain.domain.entities import (
     UserLongTermMemory,
 )
 from conversation_brain.domain.state_machine import ConsentStatus, FlowStage, TurnStatus
-from conversation_brain.ports.clients import EntitlementCheckResult
+from conversation_brain.ports.clients import BalanceHistoryResult
 from conversation_brain.settings import DEFAULT_RUNTIME_CONFIG
 from shared.config_store import PostgresConfigRepository, RuntimeConfigStore
 from shared.ids import generate_id
@@ -671,16 +671,10 @@ async def test_3_3_fix2_10_legacy_prechecks_uses_real_paid_credits() -> None:
             text="Payment link bhejo",
         )
         orders_paid = FakeOrdersClient()
-        orders_paid.default_entitlement = EntitlementCheckResult(
-            eligible=True,
-            credits_required=0,
+        orders_paid.default_balance_history = BalanceHistoryResult(
             available_credits=25,
             held_credits=0,
-            shortfall_credits=0,
-            resolved_action_type="paid_probe",
-            is_free_allowance=False,
-            welcome_just_granted=False,
-            profile_already_unlocked=False,
+            welcome_granted=True,
         )
         seen_has_paid: list[bool] = []
         from conversation_brain.domain.flows.legacy_flow import (
@@ -741,16 +735,10 @@ async def test_3_3_fix2_10_legacy_prechecks_uses_real_paid_credits() -> None:
             text="Payment link bhejo",
         )
         orders_zero = FakeOrdersClient()
-        orders_zero.default_entitlement = EntitlementCheckResult(
-            eligible=False,
-            credits_required=5,
+        orders_zero.default_balance_history = BalanceHistoryResult(
             available_credits=0,
             held_credits=0,
-            shortfall_credits=5,
-            resolved_action_type="paid_probe",
-            is_free_allowance=False,
-            welcome_just_granted=False,
-            profile_already_unlocked=False,
+            welcome_granted=True,
         )
         uc_zero = ProcessTurnUseCase(
             uow_factory=uow_factory,
@@ -767,6 +755,12 @@ async def test_3_3_fix2_10_legacy_prechecks_uses_real_paid_credits() -> None:
             await uc_zero.claim_and_process_next()
 
         assert seen_has_paid == [True, False]
+        assert not any(
+            c.get("action_type") == "paid_probe" for c in orders_paid.entitlement_calls
+        )
+        assert not any(
+            c.get("action_type") == "paid_probe" for c in orders_zero.entitlement_calls
+        )
     finally:
         await engine.dispose()
 

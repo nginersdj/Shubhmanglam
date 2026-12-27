@@ -19,6 +19,7 @@ from conversation_brain.domain.errors import (
     OrdersTransientError,
 )
 from conversation_brain.ports.clients import (
+    BalanceHistoryResult,
     EntitlementCheckResult,
     HoldHeartbeatResult,
     HoldSettlementResult,
@@ -137,6 +138,29 @@ class HttpOrdersClient:
             profile_already_unlocked=bool(
                 data_dict.get("profile_already_unlocked", False)
             ),
+        )
+
+    async def get_balance_history(
+        self,
+        *,
+        user_id: str,
+        limit: int = 1,
+        trace_id: str | None = None,
+    ) -> BalanceHistoryResult:
+        _, payload = await self._request_json(
+            "GET",
+            f"/v1/users/{user_id}/balance-history",
+            params={"limit": str(limit)},
+            trace_id=trace_id,
+        )
+        data = payload.get("data")
+        data_dict = data if isinstance(data, dict) else {}
+        wallet = data_dict.get("wallet")
+        wallet_dict = wallet if isinstance(wallet, dict) else {}
+        return BalanceHistoryResult(
+            available_credits=int(wallet_dict.get("available_credits") or 0),
+            held_credits=int(wallet_dict.get("held_credits") or 0),
+            welcome_granted=bool(wallet_dict.get("welcome_granted", False)),
         )
 
     async def spend_credits(

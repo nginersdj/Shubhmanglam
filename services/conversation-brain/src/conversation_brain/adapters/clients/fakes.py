@@ -31,6 +31,7 @@ from conversation_brain.domain.state_machine import (
     TurnStatus,
 )
 from conversation_brain.ports.clients import (
+    BalanceHistoryResult,
     BatchDeleteResult,
     ChartImageResult,
     EntitlementCheckResult,
@@ -172,12 +173,19 @@ class FakeOrdersClient:
     def __init__(self) -> None:
         self.calls: list[HoldSettlementCall] = []
         self.entitlement_calls: list[dict[str, Any]] = []
+        self.balance_history_calls: list[dict[str, Any]] = []
         self.spend_calls: list[dict[str, Any]] = []
         self.reserve_hold_calls: list[dict[str, Any]] = []
         self.heartbeat_calls: list[dict[str, Any]] = []
         self.errors_by_hold: dict[str, list[Exception | None]] = {}
         self.default_error: Exception | None = None
         self.entitlement_responses: list[EntitlementCheckResult] = []
+        self.balance_history_error: Exception | None = None
+        self.default_balance_history = BalanceHistoryResult(
+            available_credits=0,
+            held_credits=0,
+            welcome_granted=False,
+        )
         self.default_entitlement = EntitlementCheckResult(
             eligible=True,
             credits_required=0,
@@ -227,6 +235,24 @@ class FakeOrdersClient:
         if self.entitlement_responses:
             return self.entitlement_responses.pop(0)
         return self.default_entitlement
+
+    async def get_balance_history(
+        self,
+        *,
+        user_id: str,
+        limit: int = 1,
+        trace_id: str | None = None,
+    ) -> BalanceHistoryResult:
+        self.balance_history_calls.append(
+            {
+                "user_id": user_id,
+                "limit": limit,
+                "trace_id": trace_id,
+            }
+        )
+        if self.balance_history_error is not None:
+            raise self.balance_history_error
+        return self.default_balance_history
 
     async def spend_credits(
         self,
