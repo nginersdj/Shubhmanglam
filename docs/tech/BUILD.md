@@ -99,12 +99,12 @@
 
 ## Phase 4 — Front Door (`messaging-gateway`, `:8001`, `db_gateway`)
 
-- [ ] **Task 4.1 — `messaging-gateway` Webhook Ingest, Gating, Burst Settling & Parallel STT**
+- [x] **Task 4.1 — `messaging-gateway` Webhook Ingest, Gating, Burst Settling & Parallel STT**
   - **Read:** `docs/tech/services/messaging-gateway.md`, `docs/tech/contracts/api/messaging-gateway.yaml`, `docs/tech/contracts/flows.md`
   - **Deliverables:** Alembic migrations (all 10 tables), WhatsApp Cloud API adapter + `FakeWhatsAppAdapter`, HMAC webhook verification, blocklist/allowlist/global pause (15m session), inbound dedup, `Store Media` relay, burst settling worker (`1s` poll) + parallel `POST /v1/stt` (`D-013`) + 6m stuck-voice sweep (`15s` poll), `callback_outbox` worker (`2s` poll), daily `03:00 IST` pruning worker.
   - **Acceptance Tests:** `messaging-gateway.md` §13 Tests #1–#13.
 
-- [ ] **Task 4.2 — `messaging-gateway` Outbound Delivery, 24h Window & Delivery Receipts**
+- [x] **Task 4.2 — `messaging-gateway` Outbound Delivery, 24h Window & Delivery Receipts**
   - **Read:** `docs/tech/services/messaging-gateway.md` (§5.3–5.6, §6.5)
   - **Deliverables:** `POST /v1/messages` (verbatim text, ephemeral voice/image relay + voice fallback, interactive prompts, strict 24h window, zero blind retry on `Uncertain`), `POST /v1/activity/typing`, `GET /v1/users/{channel}/{id}/reachability`, `/v1/admin/*`, `Dockerfile`.
   - **Acceptance Tests:** `messaging-gateway.md` §13 Tests #14–#18.

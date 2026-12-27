@@ -143,6 +143,13 @@
   "services/voice-speech/tests/unit/test_script_prep_and_guard.py": "5401e3ed6093d14747971f661cccb7be3589daa682261e20485e7ad71df9eb83",
   "services/voice-speech/tests/unit/test_stt_core.py": "dee224fec05d27f6d47905dd18d69cbd40864703d73d28774689b03a5b57f9d9",
   "services/voice-speech/tests/unit/test_tts_core.py": "8dcfa3bddd4627510c7bfb03f1f811689d6b403db5cdd2a4f8e087e8b45d3af9",
+  "tests/e2e/__init__.py": "058a18bc30a1080fd7c9e18cd58e5c155f5de6026c9ea303b56e26ec5bc601f2",
+  "tests/e2e/conftest.py": "b1be9ff374f641a81f14f78e6ff08924dc1ce1c536157c55d1346a92d534e978",
+  "tests/e2e/test_e2e_contracts_and_auth.py": "101354e15b792ed35a01c0acb405f88b70b556c82fac45a948d4b2747950d322",
+  "tests/e2e/test_e2e_flow1_voice_crisis.py": "a6f4dee4a6932200e729c2861d552297ea099c42b028cad607910c10f98f3179",
+  "tests/e2e/test_e2e_flow2_onboarding_kundli.py": "d34c15df29b4824e9320ff1bac4b73d20c15173e2eaccff11db3f83a7f5d383c",
+  "tests/e2e/test_e2e_flow3_payments_and_readings.py": "6abed2ef1c6bc0e2263b42597709e2e688e9c74dac75c31a057e29e9b1689ca8",
+  "tests/e2e/test_e2e_flow4_recovery_and_hygiene.py": "70a7fce70cb0241b8cabf131d1fd2bb149c90171edeab8df02bdf9a09b6cad70",
   "tools/eval-cli/tests/contract/test_eval_cli_contract.py": "f00a808caf5829ca3787d0d71369b681a29000a7552e1c051fe54ae4c0625e12",
   "tools/eval-cli/tests/integration/test_eval_cli_llm_integration.py": "186c4cf8d416cc5e283454faa99739f06c3d7e4751857aea946ca323d57def14",
   "tools/eval-cli/tests/unit/test_eval_cli.py": "e3c22028259574f6f54c4dfca6a047c6516b335cbb27a97fe9f581e5bc9a7aef"

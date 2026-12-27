@@ -1,0 +1,31 @@
+# E2E override: forces every external provider to its test double (D-068).
+# Usage: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d
+services:
+  media-storage:
+    environment:
+      MEDIA_ALLOW_PRIVATE_SOURCE_URLS: "true"
+
+  llm:
+    environment:
+      LLM_PROVIDER_MODE: "fake"
+
+  orders-payments:
+    environment:
+      RAZORPAY_MODE: "fake"
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-change-me-razorpay-webhook-secret}
+
+  astrology-kundli:
+    environment:
+      PROKERALA_MODE: "fake"
+
+  voice-speech:
+    environment:
+      NAVANA_MODE: "fake"
+      BOLNA_MODE: "fake"
+      LOCAL_VOICE_MODE: "fake"
+
+  messaging-gateway:
+    environment:
+      WHATSAPP_MODE: "fake"
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-change-me-whatsapp-app-secret}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-change-me-whatsapp-verify-token}
