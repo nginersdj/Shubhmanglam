@@ -277,6 +277,24 @@
       ]
     },
     {
+      "id": "1.2-fix2",
+      "phase": "P1",
+      "title": "media-storage Isolated Test-DB conftest.py Fixture",
+      "depends_on": ["1.2-fix1"],
+      "folders": [
+        "services/media-storage/tests/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/DECISIONS.md",
+        "docs/build/phases/P10/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "media#fix2"
+      ]
+    },
+    {
       "id": "1.3a",
       "phase": "P2",
       "title": "llm Schema, Fernet Keys, 5 Provider Adapters & Core Generation",
@@ -798,6 +816,24 @@
       ]
     },
     {
+      "id": "2.3c-fix1",
+      "phase": "P5",
+      "title": "voice-speech Isolated Test-DB conftest.py Fixture",
+      "depends_on": ["2.3c"],
+      "folders": [
+        "services/voice-speech/tests/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/DECISIONS.md",
+        "docs/build/phases/P10/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "voice-speech#fix1"
+      ]
+    },
+    {
       "id": "3.1a",
       "phase": "P6",
       "title": "conversation-brain Schema, Pre-Queue Crisis Gate, Turn Queue, Outbox & 30m Check-In",
@@ -1245,7 +1281,7 @@
       "id": "5.1",
       "phase": "P10",
       "title": "End-to-End Integration Suite (docker compose up)",
-      "depends_on": ["1.2", "1.4", "1.6b", "2.2", "2.3c", "3.3", "3.3-fix1", "3.3-fix2", "3.3-fix3", "4.2", "4.2-fix1"],
+      "depends_on": ["1.2", "1.2-fix1", "1.4", "1.4-fix1", "1.6b", "1.6-fix1", "2.2", "2.3c", "3.3", "3.3-fix1", "3.3-fix2", "3.3-fix3", "4.2", "4.2-fix1"],
       "folders": [
         "tests/e2e/"
       ],
@@ -1263,6 +1299,32 @@
         "e2e#2",
         "e2e#3",
         "e2e#4"
+      ]
+    },
+    {
+      "id": "5.1-fix1",
+      "phase": "P10",
+      "title": "P10 Full-Stack E2E Gaps, FakeWhatsApp Media URL, Fake JSON & /readyz Healthcheck",
+      "depends_on": ["5.1"],
+      "folders": [
+        "services/messaging-gateway/",
+        "services/llm/",
+        "tests/e2e/",
+        "docker-compose.yml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/contracts/flows.md",
+        "docs/tech/contracts/events.md",
+        "docs/build/phases/P10/card.md",
+        "docs/build/phases/P10/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "e2e#fix1"
       ]
     }
   ],

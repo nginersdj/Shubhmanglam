@@ -18,6 +18,11 @@ Use the acceptance test ids recorded in `dag.json`. Cover every acceptance test 
 
 Level is `unit`, `contract`, `integration` (real local database and services) or `human`. For human cases give numbered steps, the exact command or message to send, and what the user should see.
 
+**Change tasks** (the `read` list has a `change.md`):
+- Cover every `CHG-NNN#n` id of the task. For a bug, the first case reproduces it.
+- Add "still works as before" cases for the `Stays the same` section.
+- List each locked test that the new behaviour breaks, with its old and new assertion. The user's approval of the cases covers exactly that list.
+
 ## Step 2: write tests (`approved` → `tests_written`)
 Only the approved cases, in the service's `tests/unit`, `tests/contract`, `tests/integration`. Put the case ID in each test name or docstring.
 

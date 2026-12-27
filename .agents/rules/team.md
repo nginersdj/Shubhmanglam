@@ -33,6 +33,7 @@ Chats are disposable. Anything the next step needs goes into `docs/build/`:
 | `state.json` | `current_task`; per task `status`, `round`, `base_commit`; per phase `status` |
 | `phases/<phase>/card.md` | Phase scope and done criteria |
 | `phases/<phase>/<task>/cases.md`, `plan.md`, `report.md` | Task artefacts |
+| `changes/CHG-NNN/change.md` | Change PRD and its `Status:` |
 | `test-lock.json` | Hashes of approved tests (written by `tests_lock.py` only) |
 
 Task status order: `todo` → `cases_drafted` → `approved` → `tests_written` → `testing` → `quality` → `awaiting_commit` → `done`. `blocked` and `stale` can apply at any point.

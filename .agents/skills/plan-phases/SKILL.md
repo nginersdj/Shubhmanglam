@@ -10,6 +10,15 @@ description: Turns docs/tech/BUILD.md and the specs into a checked dependency gr
 ## A new or changed PRD
 When a spec has requirements that no task covers, propose new tasks for them in `BUILD.md`'s style, showing where they sit in the order, and add them to `BUILD.md` after approval. When updating an existing `dag.json`, keep task ids and statuses, and propose marking as `stale` any finished task built against something that changed.
 
+## A change request
+For `docs/build/changes/CHG-NNN/change.md` with `Status: specs_updated`, this section replaces the stale rule above.
+- Add one phase `C<number>` (CHG-001 → `C1`) with tasks `C1.1`, `C1.2`..., also listed under a `## Changes` heading in `BUILD.md`. A `Size: Small` change is one task.
+- The phase `depends_on` only the existing phases it builds on.
+- Each task's `read` includes the `change.md`. Its `acceptance_tests` include the `CHG-NNN#n` ids it delivers, and every id lands in some task. A change with no new requirement has `requirements: []`.
+- `folders` includes the folders of approved tests that must change.
+- Finished tasks are not reopened or marked `stale`; the new tasks carry the change.
+- Add the phase to `state.json` as `todo`, with its tasks. Leave existing statuses alone.
+
 ## Read
 `BUILD.md`, the requirements inventory if there is one, `contracts/`, and for each task only the service doc sections needed to list its requirements and acceptance tests.
 

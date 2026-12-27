@@ -15,6 +15,8 @@ Each task passed alone. You check that the system built so far holds together. C
 5. **Decisions:** compare the phase diff with `DECISIONS.md` and the baseline. Flag any dependency, behaviour or design choice with no decision behind it
 6. **Human checks:** collect what the user must try, including anything that needs real providers
 
+For a change phase (`C<number>`), also read its `change.md`: trace every acceptance criterion to a passing test, check the `Stays the same` list, and report any behaviour that changed without being asked for.
+
 ## Report
 ```
 Phase <id>: <VERIFIED | NEEDS FIXES>
