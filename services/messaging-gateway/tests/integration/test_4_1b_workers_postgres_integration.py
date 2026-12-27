@@ -32,7 +32,9 @@ from messaging_gateway.application.ingest_webhook_use_case import (
 )
 from messaging_gateway.ports.clients import (
     BrainDeliveryResult,
+    MediaDownloadResult,
     MediaStoreResult,
+    MediaTempLinkResult,
     SttResult,
 )
 from shared.alerts import AlertPayload
@@ -104,6 +106,24 @@ class _FakeMediaClient:
         )
         self.calls += 1
         return self.result
+
+    async def get_temp_link(
+        self,
+        *,
+        media_id: str,
+        trace_id: str,
+    ) -> MediaTempLinkResult:
+        _ = (media_id, trace_id)
+        return MediaTempLinkResult(status="Storage Unavailable")
+
+    async def download_temp_bytes(
+        self,
+        *,
+        download_url: str,
+        trace_id: str,
+    ) -> MediaDownloadResult:
+        _ = (download_url, trace_id)
+        return MediaDownloadResult(ok=False, error_code="Not Implemented")
 
 
 class _FakeSttClient:

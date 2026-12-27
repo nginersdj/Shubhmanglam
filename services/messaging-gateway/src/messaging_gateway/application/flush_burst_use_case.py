@@ -16,6 +16,7 @@ from messaging_gateway.application._helpers import (
     prepare_cooldown_notice,
     send_notice_best_effort,
 )
+from messaging_gateway.application.metrics import GatewayMetrics
 from messaging_gateway.domain.entities import BurstBuffer, BurstItem, OutboxEvent
 from messaging_gateway.domain.rules import (
     build_user_turn_received_envelope,
@@ -43,6 +44,7 @@ class FlushBurstUseCase:
         *,
         clock: Callable[[], datetime] | None = None,
         config_provider: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+        metrics: GatewayMetrics | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._channel_adapter = channel_adapter
@@ -50,6 +52,7 @@ class FlushBurstUseCase:
         self._alert_sink = alert_sink
         self._clock = clock or (lambda: datetime.now(UTC))
         self._config_provider = config_provider
+        self._metrics = metrics
 
     async def _fail_burst(
         self,
@@ -153,6 +156,12 @@ class FlushBurstUseCase:
                     *(self._transcribe_item(it, buf) for it in pending_stt_items)
                 )
             )
+            if self._metrics is not None:
+                for _, res in stt_updates:
+                    if res.status == "Success":
+                        self._metrics.inc("stt_succeeded")
+                    else:
+                        self._metrics.inc("stt_failed")
             failed_results = [res for _, res in stt_updates if res.status != "Success"]
             if failed_results:
                 first_err = failed_results[0]
@@ -247,6 +256,9 @@ class FlushBurstUseCase:
             buf.updated_at = tx_now
             await uow.bursts.update_buffer(buf)
             await uow.commit()
+
+        if self._metrics is not None:
+            self._metrics.inc("bursts_flushed")
 
         logger.info(
             "burst_flushed",

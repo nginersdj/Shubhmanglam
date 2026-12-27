@@ -75,9 +75,15 @@ def _assert_error_envelope(payload: dict[str, Any]) -> None:
     assert isinstance(err.get("message"), str)
 
 
+@pytest.fixture(autouse=True)
+def _set_shared_auth_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_API_KEY", "internal-secret")
+    monkeypatch.setenv("ADMIN_API_KEY", "admin-secret")
+
+
 @pytest.mark.asyncio
 async def test_4_2_17_internal_and_admin_auth_and_header_validation() -> None:
-    """4.2#17: Missing/invalid keys return 401; missing required headers return 422."""
+    """4.2#17: Missing/invalid keys return 401; missing caller/operator return 403."""
     app = create_app(
         _build_settings(),
         channel_adapter=FakeWhatsAppAdapter(app_secret="app-secret"),
@@ -117,7 +123,7 @@ async def test_4_2_17_internal_and_admin_auth_and_header_validation() -> None:
         assert r.status_code == 401
         _assert_error_envelope(r.json())
 
-        # POST /v1/messages: missing X-Caller-Service -> 422
+        # POST /v1/messages: missing X-Caller-Service -> 403 (shared.auth)
         r = await client.post(
             "/v1/messages",
             headers={
@@ -131,7 +137,7 @@ async def test_4_2_17_internal_and_admin_auth_and_header_validation() -> None:
                 "text": "hello",
             },
         )
-        assert r.status_code == 422
+        assert r.status_code == 403
         _assert_error_envelope(r.json())
 
         # POST /v1/messages: missing X-Idempotency-Key -> 422
@@ -160,13 +166,13 @@ async def test_4_2_17_internal_and_admin_auth_and_header_validation() -> None:
         assert r.status_code == 401
         _assert_error_envelope(r.json())
 
-        # POST /v1/activity/typing: missing X-Caller-Service -> 422
+        # POST /v1/activity/typing: missing X-Caller-Service -> 403 (shared.auth)
         r = await client.post(
             "/v1/activity/typing",
             headers={"X-Internal-Api-Key": "internal-secret"},
             json={"channel": "whatsapp", "channel_user_id": "919876543210"},
         )
-        assert r.status_code == 422
+        assert r.status_code == 403
         _assert_error_envelope(r.json())
 
         # GET /v1/users/whatsapp/{id}/reachability: missing key -> 401
@@ -177,12 +183,12 @@ async def test_4_2_17_internal_and_admin_auth_and_header_validation() -> None:
         assert r.status_code == 401
         _assert_error_envelope(r.json())
 
-        # GET /v1/users/whatsapp/{id}/reachability: missing X-Caller-Service -> 422
+        # GET /v1/users/whatsapp/{id}/reachability: missing X-Caller-Service -> 403
         r = await client.get(
             "/v1/users/whatsapp/919876543210/reachability",
             headers={"X-Internal-Api-Key": "internal-secret"},
         )
-        assert r.status_code == 422
+        assert r.status_code == 403
         _assert_error_envelope(r.json())
 
         # GET /v1/admin/metrics: missing/invalid admin key -> 401
@@ -200,12 +206,12 @@ async def test_4_2_17_internal_and_admin_auth_and_header_validation() -> None:
         assert r.status_code == 401
         _assert_error_envelope(r.json())
 
-        # GET /v1/admin/metrics: missing X-Operator-Id -> 422
+        # GET /v1/admin/metrics: missing X-Operator-Id -> 403 (shared.auth)
         r = await client.get(
             "/v1/admin/metrics",
             headers={"X-Admin-Api-Key": "admin-secret"},
         )
-        assert r.status_code == 422
+        assert r.status_code == 403
         _assert_error_envelope(r.json())
 
 

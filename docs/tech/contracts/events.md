@@ -48,10 +48,10 @@
     ]
   }
   ```
-- **Interactive Item Mapping (`D-025`):** When `original_modality == "interactive"`, `text` is derived deterministically (`button_reply` → `title`, `list_reply` → `title`, `flow_reply` → JSON string of `data`) and `interactive_reply` carries a typed discriminated object:
-  - `{"subtype": "button_reply", "id": "<btn_id>", "title": "<btn_title>"}`
-  - `{"subtype": "list_reply", "id": "<row_id>", "title": "<row_title>", "description": "<optional>"}`
-  - `{"subtype": "flow_reply", "name": "<flow_name>", "body": "<optional>", "data": { ... }}`
+- **Interactive Item Mapping (`D-025`, `D-065`):** When `original_modality == "interactive"`, `text` is derived deterministically (`button_reply` → `title`, `list_reply` → `title`, `flow_response` → `body` or JSON string of `response_json`) and `interactive_reply` carries the canonical `conversation-brain.yaml` typed object:
+  - `{"reply_type": "button_reply", "id": "<btn_id>", "title": "<btn_title>"}`
+  - `{"reply_type": "list_reply", "id": "<row_id>", "title": "<row_title>", "description": "<optional>"}`
+  - `{"reply_type": "flow_response", "flow_token": "<optional>", "response_json": { ... }}`
 
 ### 2. `message.delivery.updated`
 - **Producer:** `messaging-gateway` (triggered by WhatsApp delivery status webhook)

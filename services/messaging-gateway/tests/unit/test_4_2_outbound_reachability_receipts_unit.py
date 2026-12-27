@@ -41,6 +41,7 @@ from messaging_gateway.domain.state_machine import (
 )
 from messaging_gateway.main import create_app
 from messaging_gateway.settings import GatewaySettings
+from shared.alerts import AlertPayload
 
 INTERNAL_HEADERS = {
     "X-Internal-Api-Key": "internal-secret",
@@ -157,7 +158,8 @@ def _start_fake_media_server(
         def do_POST(self) -> None:
             requests_seen.append(f"POST {self.path}")
             if self.path.endswith("/temp-link"):
-                port = self.server.server_address[1]  # type: ignore[union-attr]
+                assert isinstance(self.server.server_address, tuple)
+                port = self.server.server_address[1]
                 if temp_link_status == "Success":
                     payload = {
                         "schema_version": "1.0",
@@ -314,6 +316,10 @@ class _FakeDedupRepo:
         self.seen.add(key)
         return True
 
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
+
 
 class _FakeBurstRepo:
     def __init__(self) -> None:
@@ -346,6 +352,10 @@ class _FakeBurstRepo:
     async def add_item(self, item: BurstItem) -> BurstItem:
         self.items.append(item)
         return item
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
 
 
 class _FakeCooldownRepo:
@@ -420,7 +430,7 @@ class _FakeOutboundRepo:
 
     async def get_by_provider_message_id(
         self, channel: str, provider_message_id: str
-    ) -> _FakeOutboundRecord | None:
+    ) -> Any:
         return self.records.get((channel, provider_message_id))
 
     async def update_delivery_status(
@@ -437,6 +447,10 @@ class _FakeOutboundRepo:
                 rec.failure_reason = failure_reason
                 rec.updated_at = updated_at
                 return
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
 
 
 class _FakeOutboxRepo:
@@ -467,6 +481,10 @@ class _FakeOutboxRepo:
 
     async def count_by_status(self) -> dict[str, int]:
         return {}
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
 
 
 class _FakeReceiptUoW:
@@ -531,6 +549,12 @@ def _status_webhook_payload(
             }
         ],
     }
+
+
+@pytest.fixture(autouse=True)
+def _set_shared_auth_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_API_KEY", "internal-secret")
+    monkeypatch.setenv("ADMIN_API_KEY", "admin-secret")
 
 
 @pytest.mark.asyncio
@@ -810,6 +834,55 @@ async def test_4_2_09_media_download_retries_once_on_transient_failure() -> None
         get_calls = [s for s in seen if s.startswith("GET /v1/internal/download/")]
         assert len(get_calls) == 2
         assert adapter.sent_voices == [("919876543210", b"OggS-retry-ok", "audio/ogg")]
+    finally:
+        stop.set()
+
+
+class _RecordingAlertSink:
+    def __init__(self) -> None:
+        self.alerts: list[AlertPayload] = []
+
+    async def emit(self, alert: AlertPayload) -> None:
+        self.alerts.append(alert)
+
+
+@pytest.mark.asyncio
+async def test_4_2_09_media_download_two_failures_emits_alert() -> None:
+    """4.2#09 / 4.2-fix1#09: Two failed download attempts emit an AlertSink alert."""
+    base_url, seen, stop = _start_fake_media_server(
+        download_bytes=b"OggS-never",
+        download_failures_before_ok=5,
+    )
+    try:
+        adapter = _ConfigurableFakeWhatsAppAdapter()
+        alert_sink = _RecordingAlertSink()
+        app = create_app(
+            _build_settings(media_storage_url=base_url),
+            channel_adapter=adapter,
+        )
+        app.state.container.alert_sink = alert_sink
+        _wire_fake_send_message(app)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            r = await client.post(
+                "/v1/messages",
+                headers={**INTERNAL_HEADERS, "X-Idempotency-Key": "k-retry-fail-2"},
+                json={
+                    "channel": "whatsapp",
+                    "channel_user_id": "919876543210",
+                    "message_type": "voice",
+                    "media_id": "med_02",
+                    "fallback_text": "fallback after 2 fails",
+                },
+            )
+        assert r.status_code == 200
+        assert r.json()["data"]["used_text_fallback"] is True
+        get_calls = [s for s in seen if s.startswith("GET /v1/internal/download/")]
+        assert len(get_calls) == 2
+        assert len(alert_sink.alerts) >= 1
+        assert alert_sink.alerts[0].severity in {"warning", "error", "critical"}
+        assert alert_sink.alerts[0].category
     finally:
         stop.set()
 

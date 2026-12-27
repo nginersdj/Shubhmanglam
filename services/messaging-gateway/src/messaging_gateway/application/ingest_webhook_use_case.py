@@ -14,6 +14,7 @@ from messaging_gateway.application._helpers import (
     prepare_cooldown_notice,
     send_notice_best_effort,
 )
+from messaging_gateway.application.metrics import GatewayMetrics
 from messaging_gateway.domain.entities import (
     BurstBuffer,
     BurstItem,
@@ -52,11 +53,13 @@ class IngestWebhookUseCase:
         *,
         clock: Callable[[], datetime] | None = None,
         config_provider: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+        metrics: GatewayMetrics | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._channel_adapter = channel_adapter
         self._clock = clock or (lambda: datetime.now(UTC))
         self._config_provider = config_provider
+        self._metrics = metrics
 
     async def execute(
         self,
@@ -232,6 +235,8 @@ class IngestWebhookUseCase:
             )
             if not is_new:
                 await uow.commit()
+                if self._metrics is not None:
+                    self._metrics.inc("inbound_deduped")
                 logger.info(
                     "inbound_deduped",
                     trace_id=trace_id,
@@ -266,6 +271,8 @@ class IngestWebhookUseCase:
                     else "dropped_disallowed"
                 )
                 await uow.commit()
+                if self._metrics is not None and decision == "drop_blocked":
+                    self._metrics.inc("inbound_blocked")
                 logger.info(
                     "inbound_dropped",
                     trace_id=trace_id,
@@ -291,6 +298,8 @@ class IngestWebhookUseCase:
 
             if decision == "pause_notice":
                 await uow.sessions.upsert(updated_session)
+                if self._metrics is not None:
+                    self._metrics.inc("inbound_paused")
                 notice_to_send, log_status = await prepare_cooldown_notice(
                     uow,
                     channel=event.channel,
@@ -361,6 +370,9 @@ class IngestWebhookUseCase:
                 trace_id=trace_id,
                 turn_id=log_turn_id,
             )
+
+        if self._metrics is not None:
+            self._metrics.inc("inbound_received")
 
         logger.info(
             "inbound_received",

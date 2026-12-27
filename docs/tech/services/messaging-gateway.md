@@ -264,7 +264,7 @@ Ordered items inside a burst (`REQ-MSG-005`, `REQ-MSG-020`).
 | `fetch_locked_until` | `TIMESTAMPTZ` | `NULL` | Worker lease (`now() + 45s`) for `1s` async voice-fetch worker |
 | `audio_duration_sec` | `DOUBLE PRECISION` | `NULL` | Returned by `voice-speech` |
 | `detected_language` | `VARCHAR(32)` | `NULL` | Returned by `voice-speech` |
-| `interactive_reply_json` | `JSONB` | `NULL` | Typed structured interactive selection (`button_reply \| list_reply \| flow_reply`) |
+| `interactive_reply_json` | `JSONB` | `NULL` | Typed structured interactive selection (`button_reply \| list_reply \| flow_response`) |
 | `arrived_at` | `TIMESTAMPTZ` | `NOT NULL` | |
 - **Constraints & Indexes:**
   - `UNIQUE (burst_id, item_index)`.
@@ -443,9 +443,9 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
      - `image` / `document` / `video` / `location` (unsupported v1): send rate-limited `unsupported_media` polite notice (5m cooldown) and stop.
      - `text` with `len(text) > max_inbound_text_chars (3000)`: send rate-limited `text_too_long` polite notice (5m cooldown) and stop.
      - `interactive`: derive `text` and typed `interactive_reply_json` explicitly:
-       - `button_reply`: `text = title`, `interactive_reply_json = {"type": "button_reply", "id": id, "title": title}`.
-       - `list_reply`: `text = title`, `interactive_reply_json = {"type": "list_reply", "id": id, "title": title, "description": description}`.
-       - `nfm_reply` (WhatsApp Flow): `text = body` if non-empty else canonical JSON string of `response_json`; `interactive_reply_json = {"type": "flow_reply", "name": name, "body": body, "response_json": parsed_json}`.
+       - `button_reply`: `text = title`, `interactive_reply_json = {"reply_type": "button_reply", "id": id, "title": title}`.
+       - `list_reply`: `text = title`, `interactive_reply_json = {"reply_type": "list_reply", "id": id, "title": title, "description": description}`.
+       - `nfm_reply` (WhatsApp Flow): `text = body` if non-empty else canonical JSON string of `response_json`; `interactive_reply_json = {"reply_type": "flow_response", "flow_token": flow_token, "response_json": parsed_json}`.
      - `voice`: insert immediately into `burst_items` with `media_fetch_status = 'pending'` (storing `provider_media_id`) so `POST /v1/webhooks/whatsapp` returns HTTP `200` within `<500ms` (`02-orchestration.md` §1). The `1s` `worker/` claims rows where `media_fetch_status = 'pending' AND (fetch_locked_until IS NULL OR fetch_locked_until <= now())` (`FOR UPDATE SKIP LOCKED`, setting `fetch_locked_until = now() + 45s`), resolves the WhatsApp download URL via `ChannelAdapter.resolve_media_download()`, calls `media-storage` `POST /v1/media` (`category="user_voice_notes"`, `source_url`, `source_auth_header`, `X-Idempotency-Key: wa-voice:<provider_message_id>`, timeout `35s`), and updates `audio_media_id` (`media_fetch_status = 'stored'`, `fetch_locked_until = NULL`). If `media-storage` returns non-`Success` or times out, the worker marks `burst_items.media_fetch_status = 'failed'`, marks the parent `burst_buffers.status = 'failed'` (`failure_reason = 'voice_store_error'`, never forwarding a partial burst per `D-024`), sends a rate-limited `voice_store_error` notice (5m cooldown), and emits `AlertSink` (`severity="error"`, `category="media_storage_inbound_error"`) on `Service Disabled`/`Storage Unavailable`/timeout. A burst waits for all `pending` voice fetches to finish before entering `transcribing`.
    - **Burst enqueue (`REQ-MSG-020`):**
      - Acquire `pg_advisory_xact_lock(hashtext(channel || ':' || channel_user_id))` inside `UnitOfWork`.
@@ -591,7 +591,7 @@ Per [events.md](../contracts/events.md):
 ## 10. Security and privacy
 
 - **Webhook Integrity (`D-007`):** Mandatory `X-Hub-Signature-256` HMAC-SHA256 verification on `POST /v1/webhooks/whatsapp` using `hmac.compare_digest`.
-- **Service & Admin Auth (`D-007`):** Internal routes require `X-Internal-Api-Key` + `X-Caller-Service`; `/v1/admin/...` requires separate `X-Admin-Api-Key` (and `X-Operator-Id` on all mutations for audit trail).
+- **Service & Admin Auth (`D-007`, `D-065`):** Internal routes require `X-Internal-Api-Key` (`401`) + `X-Caller-Service` (`403`) via `shared.auth.verify_internal_api_key`; `/v1/admin/...` requires separate `X-Admin-Api-Key` (`401`) + `X-Operator-Id` (`403`) via `shared.auth.verify_admin_api_key`.
 - **Ephemeral Media Hygiene (`REQ-MSG-022`, `REQ-MSG-023`, `F-023`):** `media-storage` temporary links are strictly internal and **never** sent to WhatsApp or end users. Downloaded bytes stay strictly in RAM for the duration of the WhatsApp Media API upload and are discarded immediately in a `finally` block (never written to disk or logged).
 - **Zero Message-Body Leakage in Logs:** `structlog` logs record `trace_id`, `turn_id`, `message_id`, `channel`, hashed/masked `channel_user_id` (last 4 digits in info logs), `modality`, `latency_ms`, and `status` — never raw message text or WhatsApp access tokens.
 - **Secrets:** `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `INTERNAL_API_KEY`, `ADMIN_API_KEY` loaded from `.env` (gitignored).

@@ -8,11 +8,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
+from shared.auth import verify_internal_api_key
 from shared.envelope import ApiResponse
 
 from messaging_gateway.api.dependencies import (
     require_idempotency_key,
-    require_internal_auth,
     resolve_trace_id,
 )
 from messaging_gateway.api.schemas import SendMessageRequest, TypingRequest
@@ -73,7 +73,7 @@ async def receive_whatsapp_webhook(request: Request) -> dict[str, str]:
 async def send_message(
     request: Request,
     payload: SendMessageRequest,
-    caller_service: str = Depends(require_internal_auth),
+    caller_service: str = Depends(verify_internal_api_key),
     idempotency_key: str = Depends(require_idempotency_key),
     x_turn_id: str | None = Header(default=None, alias="X-Turn-Id"),
 ) -> JSONResponse:
@@ -102,7 +102,7 @@ async def send_message(
 async def show_typing(
     request: Request,
     payload: TypingRequest,
-    caller_service: str = Depends(require_internal_auth),
+    caller_service: str = Depends(verify_internal_api_key),
 ) -> ApiResponse[dict[str, bool]]:
     """Best-effort read receipt and typing indicator."""
     _ = caller_service
@@ -125,7 +125,7 @@ async def check_reachability(
     request: Request,
     channel: str,
     channel_user_id: str,
-    caller_service: str = Depends(require_internal_auth),
+    caller_service: str = Depends(verify_internal_api_key),
 ) -> ApiResponse[dict[str, Any]]:
     """Check whether a user is reachable in strict D-024 priority order."""
     _ = caller_service

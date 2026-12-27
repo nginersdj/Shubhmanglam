@@ -18,6 +18,7 @@ from messaging_gateway.domain.entities import (
     NormalizedInboundEvent,
     ProviderSendResult,
 )
+from messaging_gateway.domain.errors import InvalidGatewayInputError
 
 logger = get_logger("messaging_gateway.whatsapp_adapter")
 
@@ -531,19 +532,43 @@ class WhatsAppAdapter:
                     },
                 },
             }
-        else:
+        elif subtype == "flow_form":
+            flow_params: dict[str, Any] = {
+                "flow_message_version": "3",
+                "flow_id": str(interactive.get("flow_id") or ""),
+                "flow_cta": str(interactive.get("flow_cta") or "Open"),
+            }
+            flow_token = interactive.get("flow_token")
+            if flow_token is not None:
+                flow_params["flow_token"] = str(flow_token)
+            flow_screen = interactive.get("flow_screen")
+            flow_data = interactive.get("flow_data")
+            if flow_screen is not None or flow_data is not None:
+                flow_action_payload: dict[str, Any] = {}
+                if flow_screen is not None:
+                    flow_action_payload["screen"] = str(flow_screen)
+                if flow_data is not None:
+                    flow_action_payload["data"] = flow_data
+                flow_params["flow_action_payload"] = flow_action_payload
             wa_interactive = {
                 "type": "flow",
                 "body": {"text": body_text},
                 "action": {
                     "name": "flow",
-                    "parameters": {
-                        "flow_message_version": "3",
-                        "flow_id": str(interactive.get("flow_id") or ""),
-                        "flow_cta": str(interactive.get("flow_cta") or "Open"),
-                    },
+                    "parameters": flow_params,
                 },
             }
+        else:
+            raise InvalidGatewayInputError(
+                f"Unsupported interactive subtype: {subtype!r}"
+            )
+
+        header_text = interactive.get("header_text")
+        if header_text:
+            wa_interactive["header"] = {"type": "text", "text": str(header_text)}
+        footer_text = interactive.get("footer_text")
+        if footer_text:
+            wa_interactive["footer"] = {"text": str(footer_text)}
 
         body: dict[str, Any] = {
             "messaging_product": "whatsapp",

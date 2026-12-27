@@ -92,6 +92,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Forbidden (missing X-Caller-Service)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: Concurrent duplicate request with same X-Idempotency-Key is still Pending
           content:
@@ -134,6 +140,12 @@ paths:
                 $ref: "#/components/schemas/TypingEnvelope"
         "401":
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Forbidden (missing X-Caller-Service)
           content:
             application/json:
               schema:
@@ -181,6 +193,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Forbidden (missing X-Caller-Service)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/admin/config:
     get:
       summary: Read gateway runtime configuration
@@ -196,6 +214,12 @@ paths:
                 $ref: "#/components/schemas/AdminEnvelope"
         "401":
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Forbidden (missing X-Operator-Id)
           content:
             application/json:
               schema:
@@ -226,6 +250,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Forbidden (missing X-Operator-Id)
           content:
             application/json:
               schema:
@@ -261,6 +291,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Forbidden (missing X-Operator-Id)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Schema Validation Error
           content:
@@ -292,6 +328,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Forbidden (missing X-Operator-Id)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: Schema Validation Error
           content:
@@ -313,6 +355,12 @@ paths:
                 $ref: "#/components/schemas/AdminMetricsEnvelope"
         "401":
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Forbidden (missing X-Operator-Id)
           content:
             application/json:
               schema:
@@ -354,7 +402,7 @@ components:
       required: [schema_version, status, error, trace_id]
       properties:
         schema_version: { type: string, example: "1.0" }
-        status: { type: string, enum: [Invalid Input, Unauthorized, Conflict, Validation Error, Service Unavailable] }
+        status: { type: string, enum: [Invalid Input, Unauthorized, Forbidden, Conflict, Validation Error, Service Unavailable] }
         data: { type: object, nullable: true }
         error: { $ref: "#/components/schemas/ErrorDetail" }
         trace_id: { type: string }
@@ -424,27 +472,26 @@ components:
     InboundInteractiveReply:
       oneOf:
         - type: object
-          required: [type, id, title]
+          required: [reply_type, id, title]
           properties:
-            type: { type: string, const: button_reply }
+            reply_type: { type: string, const: button_reply }
             id: { type: string }
             title: { type: string }
         - type: object
-          required: [type, id, title]
+          required: [reply_type, id, title]
           properties:
-            type: { type: string, const: list_reply }
+            reply_type: { type: string, const: list_reply }
             id: { type: string }
             title: { type: string }
             description: { type: string, nullable: true }
         - type: object
-          required: [type, response_json]
+          required: [reply_type, response_json]
           properties:
-            type: { type: string, const: flow_reply }
-            name: { type: string, nullable: true }
-            body: { type: string, nullable: true }
+            reply_type: { type: string, const: flow_response }
+            flow_token: { type: string, nullable: true }
             response_json: { type: object, additionalProperties: true }
       discriminator:
-        propertyName: type
+        propertyName: reply_type
     SendMessageEnvelope:
       type: object
       properties:

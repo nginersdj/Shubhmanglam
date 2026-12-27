@@ -184,6 +184,10 @@ class _FakeDedupRepo:
         self._state.dedup.add(key)
         return True
 
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
+
 
 class _FakeBurstRepo:
     def __init__(self, state: FakeGatewayState) -> None:
@@ -219,6 +223,10 @@ class _FakeBurstRepo:
     async def add_item(self, item: BurstItem) -> BurstItem:
         self._state.items.append(item)
         return item
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
 
 
 class _FakeCooldownRepo:
@@ -257,6 +265,88 @@ class _FakeConfigRepo:
         return dict(self._state.config)
 
 
+class _FakeOutboundRepoStub:
+    async def try_reserve_pending(self, record: Any) -> bool:
+        _ = record
+        return True
+
+    async def get_by_idempotency_key(self, idempotency_key: str) -> Any:
+        _ = idempotency_key
+        return None
+
+    async def update_outcome(
+        self,
+        message_id: str,
+        *,
+        status: str,
+        provider_message_id: str | None,
+        used_text_fallback: bool,
+        failure_reason: str | None,
+        response_json: dict[str, Any],
+        updated_at: datetime,
+    ) -> None:
+        _ = (
+            message_id,
+            status,
+            provider_message_id,
+            used_text_fallback,
+            failure_reason,
+            response_json,
+            updated_at,
+        )
+
+    async def get_by_provider_message_id(
+        self, channel: str, provider_message_id: str
+    ) -> Any:
+        _ = (channel, provider_message_id)
+        return None
+
+    async def update_delivery_status(
+        self,
+        message_id: str,
+        *,
+        status: str,
+        failure_reason: str | None,
+        updated_at: datetime,
+    ) -> None:
+        _ = (message_id, status, failure_reason, updated_at)
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
+
+
+class _FakeOutboxRepoStub:
+    async def enqueue(self, event: Any) -> Any:
+        return event
+
+    async def claim_due(
+        self, *, now: datetime, lease_until: datetime, limit: int
+    ) -> list[Any]:
+        _ = (now, lease_until, limit)
+        return []
+
+    async def mark_delivered(self, event_id: str) -> None:
+        _ = event_id
+
+    async def mark_retry(
+        self, event_id: str, *, attempts: int, run_at: datetime, last_error: str
+    ) -> None:
+        _ = (event_id, attempts, run_at, last_error)
+
+    async def mark_dead_letter(
+        self, event_id: str, *, attempts: int, last_error: str
+    ) -> None:
+        _ = (event_id, attempts, last_error)
+
+    async def count_by_status(self) -> dict[str, int]:
+        return {}
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
+
+
 class FakeGatewayUnitOfWork:
     """In-memory UnitOfWork implementing GatewayUnitOfWork."""
 
@@ -265,6 +355,8 @@ class FakeGatewayUnitOfWork:
     sessions: SessionStateRepository
     dedup: InboundDedupRepository
     bursts: BurstRepository
+    outbound: Any
+    outbox: Any
     cooldowns: NoticeCooldownRepository
     config: ConfigRepository
 
@@ -274,6 +366,8 @@ class FakeGatewayUnitOfWork:
         self.sessions = _FakeSessionRepo(state)
         self.dedup = _FakeDedupRepo(state)
         self.bursts = _FakeBurstRepo(state)
+        self.outbound = _FakeOutboundRepoStub()
+        self.outbox = _FakeOutboxRepoStub()
         self.cooldowns = _FakeCooldownRepo(state)
         self.config = _FakeConfigRepo(state)
         self.committed = False

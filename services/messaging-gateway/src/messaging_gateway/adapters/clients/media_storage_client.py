@@ -138,7 +138,11 @@ class HttpMediaStorageClient:
         download_url: str,
         trace_id: str,
     ) -> MediaDownloadResult:
-        headers = {"X-Trace-Id": trace_id}
+        headers = {
+            "X-Internal-Api-Key": self._internal_api_key,
+            "X-Caller-Service": self._caller_service,
+            "X-Trace-Id": trace_id,
+        }
         owns_client = self._http_client is None
         client = self._http_client or httpx.AsyncClient(timeout=3.0)
         last_error = "download_failed"

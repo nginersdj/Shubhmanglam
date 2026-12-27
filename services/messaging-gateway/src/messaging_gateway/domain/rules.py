@@ -269,29 +269,31 @@ _format_utc_iso = format_utc_iso
 def map_interactive_reply_for_signal(
     stored: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """Map stored §6.1 interactive_reply_json to events.md §1 wire schema."""
+    """Map stored §6.1 interactive_reply_json to canonical conversation-brain schema."""
     if stored is None:
         return None
-    subtype = stored.get("subtype") or stored.get("type")
-    if subtype == "button_reply":
+    reply_type = stored.get("reply_type") or stored.get("subtype") or stored.get("type")
+    if reply_type == "button_reply":
         return {
-            "subtype": "button_reply",
+            "reply_type": "button_reply",
             "id": stored.get("id", ""),
             "title": stored.get("title", ""),
         }
-    if subtype == "list_reply":
+    if reply_type == "list_reply":
         return {
-            "subtype": "list_reply",
+            "reply_type": "list_reply",
             "id": stored.get("id", ""),
             "title": stored.get("title", ""),
             "description": stored.get("description"),
         }
-    if subtype == "flow_reply":
+    if reply_type in {"flow_reply", "flow_response"}:
+        response_json = stored.get("response_json")
+        if response_json is None:
+            response_json = stored.get("data", {})
         return {
-            "subtype": "flow_reply",
-            "name": stored.get("name", ""),
-            "body": stored.get("body"),
-            "data": stored.get("data", stored.get("response_json", {})),
+            "reply_type": "flow_response",
+            "flow_token": stored.get("flow_token"),
+            "response_json": response_json,
         }
     return dict(stored)
 
@@ -402,9 +404,37 @@ def validate_outbound_message_limits(
                 raise InvalidGatewayInputError(
                     f"buttons must contain between 1 and {MAX_OUTBOUND_BUTTONS} items"
                 )
+            for idx, btn in enumerate(buttons):
+                if not isinstance(btn, dict):
+                    raise InvalidGatewayInputError(f"buttons[{idx}] must be an object")
+                btn_id = btn.get("id")
+                btn_title = btn.get("title")
+                if (
+                    not isinstance(btn_id, str)
+                    or not btn_id.strip()
+                    or len(btn_id) > 256
+                ):
+                    raise InvalidGatewayInputError(
+                        f"buttons[{idx}].id must be 1..256 chars"
+                    )
+                if (
+                    not isinstance(btn_title, str)
+                    or not btn_title.strip()
+                    or len(btn_title) > 20
+                ):
+                    raise InvalidGatewayInputError(
+                        f"buttons[{idx}].title must be 1..20 chars"
+                    )
             return
 
         if subtype == "list":
+            list_button_text = interactive.get("list_button_text")
+            if (
+                not isinstance(list_button_text, str)
+                or not list_button_text.strip()
+                or len(list_button_text) > 20
+            ):
+                raise InvalidGatewayInputError("list_button_text must be 1..20 chars")
             list_items = interactive.get("list_items")
             if not isinstance(list_items, list) or not (
                 1 <= len(list_items) <= MAX_OUTBOUND_LIST_ITEMS
@@ -413,9 +443,39 @@ def validate_outbound_message_limits(
                     f"list_items must contain between 1 and "
                     f"{MAX_OUTBOUND_LIST_ITEMS} items"
                 )
+            for idx, item in enumerate(list_items):
+                if not isinstance(item, dict):
+                    raise InvalidGatewayInputError(
+                        f"list_items[{idx}] must be an object"
+                    )
+                item_id = item.get("id")
+                item_title = item.get("title")
+                if (
+                    not isinstance(item_id, str)
+                    or not item_id.strip()
+                    or len(item_id) > 200
+                ):
+                    raise InvalidGatewayInputError(
+                        f"list_items[{idx}].id must be 1..200 chars"
+                    )
+                if (
+                    not isinstance(item_title, str)
+                    or not item_title.strip()
+                    or len(item_title) > 24
+                ):
+                    raise InvalidGatewayInputError(
+                        f"list_items[{idx}].title must be 1..24 chars"
+                    )
             return
 
         if subtype == "cta_url":
+            cta_display_text = interactive.get("cta_display_text")
+            if (
+                not isinstance(cta_display_text, str)
+                or not cta_display_text.strip()
+                or len(cta_display_text) > 20
+            ):
+                raise InvalidGatewayInputError("cta_display_text must be 1..20 chars")
             cta_url = interactive.get("cta_url")
             if not isinstance(cta_url, str) or not cta_url.strip().startswith(
                 "https://"

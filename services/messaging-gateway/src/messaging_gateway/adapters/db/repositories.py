@@ -414,6 +414,10 @@ class SqlAlchemyBurstRepository:
         collecting_due = and_(
             BurstBufferModel.status == BurstStatus.COLLECTING,
             BurstBufferModel.run_at <= now,
+            or_(
+                BurstBufferModel.locked_until.is_(None),
+                BurstBufferModel.locked_until <= now,
+            ),
             no_pending_items,
         )
         stale_cutoff = now - timedelta(seconds=stuck_timeout_sec)
@@ -455,8 +459,8 @@ class SqlAlchemyBurstRepository:
                 if row.voice_count > 0:
                     row.status = BurstStatus.TRANSCRIBING
                     row.stt_started_at = now
-                    row.locked_until = stt_lease_until
-                    row.updated_at = now
+                row.locked_until = stt_lease_until
+                row.updated_at = now
             elif row.status == BurstStatus.COLLECTING and has_failed_fetch:
                 row.status = BurstStatus.FAILED
                 row.failure_reason = "voice_store_error"

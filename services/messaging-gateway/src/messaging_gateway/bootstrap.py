@@ -134,7 +134,7 @@ def build_container(
     engine = create_async_engine(
         settings.database_url,
         pool_pre_ping=True,
-        connect_args={"timeout": 2},
+        connect_args={"timeout": 5},
     )
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -190,6 +190,7 @@ def build_container(
         resolved_voice,
         resolved_alerts,
         config_provider=config_store.get_all,
+        metrics=metrics,
     )
     dispatch_outbox = DispatchOutboxUseCase(
         uow_factory,
@@ -218,6 +219,7 @@ def build_container(
             uow_factory,
             adapter,
             config_provider=config_store.get_all,
+            metrics=metrics,
         ),
         send_message=send_message,
         show_activity=show_activity,

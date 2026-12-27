@@ -26,11 +26,19 @@ from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
 from messaging_gateway.domain.entities import ProviderSendResult
 from messaging_gateway.main import create_app
 from messaging_gateway.settings import GatewaySettings
+from shared.alerts import AlertPayload
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 SERVICE_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = SERVICE_DIR.parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _set_shared_auth_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_API_KEY", "internal-secret")
+    monkeypatch.setenv("ADMIN_API_KEY", "admin-secret")
+
 
 INTERNAL_HEADERS = {
     "X-Internal-Api-Key": "internal-secret",
@@ -162,7 +170,8 @@ def _make_media_handler(
             return
 
         def do_POST(self) -> None:
-            port = self.server.server_address[1]  # type: ignore[union-attr]
+            assert isinstance(self.server.server_address, tuple)
+            port = self.server.server_address[1]
             if temp_link_status == "Success":
                 payload = {
                     "schema_version": "1.0",
@@ -419,6 +428,43 @@ async def test_4_2_05_06_07_08_voice_fallback_and_image_ephemeral_relay(
     finally:
         stop_exp.set()
 
+    # 4.2#06 / 4.2-fix1#09: Storage Unavailable -> AlertSink emitted
+    unavail_url, stop_unavail = _start_stub_server(
+        _make_media_handler(temp_link_status="Storage Unavailable")
+    )
+    try:
+        adapter3 = _ConfigurableFakeAdapter()
+        unavail_alerts = _RecordingAlertSink()
+        app3 = create_app(
+            _build_settings(
+                isolated_gateway_test_database, media_storage_url=unavail_url
+            ),
+            channel_adapter=adapter3,
+        )
+        app3.state.container.alert_sink = unavail_alerts
+        app3.state.container.send_message._alert_sink = unavail_alerts
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app3), base_url="http://test"
+        ) as client:
+            runavail = await client.post(
+                "/v1/messages",
+                headers={**INTERNAL_HEADERS, "X-Idempotency-Key": "k-voice-unavail"},
+                json={
+                    "channel": "whatsapp",
+                    "channel_user_id": "919800000002",
+                    "message_type": "voice",
+                    "media_id": "med_unavail",
+                    "fallback_text": "Storage unavailable fallback",
+                },
+            )
+        assert runavail.status_code == 200
+        assert runavail.json()["data"]["used_text_fallback"] is True
+        assert len(unavail_alerts.alerts) >= 1
+        assert unavail_alerts.alerts[0].severity in {"warning", "error", "critical"}
+        assert unavail_alerts.alerts[0].category
+    finally:
+        stop_unavail.set()
+
 
 @pytest.mark.asyncio
 async def test_4_2_10_11_12_13_typing_reachability_window_pause_and_blocklist(
@@ -578,6 +624,14 @@ async def test_4_2_10_11_12_13_typing_reachability_window_pause_and_blocklist(
     assert adapter.sent_texts == [("919844444444", "allowed during pause")]
 
 
+class _RecordingAlertSink:
+    def __init__(self) -> None:
+        self.alerts: list[AlertPayload] = []
+
+    async def emit(self, alert: AlertPayload) -> None:
+        self.alerts.append(alert)
+
+
 @pytest.mark.asyncio
 async def test_4_2_14_and_16_uncertain_zero_retry_and_idempotency(
     isolated_gateway_test_database: str,
@@ -588,9 +642,13 @@ async def test_4_2_14_and_16_uncertain_zero_retry_and_idempotency(
 
     adapter = _ConfigurableFakeAdapter()
     adapter.text_outcome = TimeoutError("socket dropped after write")
+    uncertain_alerts = _RecordingAlertSink()
     app = create_app(
-        _build_settings(isolated_gateway_test_database), channel_adapter=adapter
+        _build_settings(isolated_gateway_test_database),
+        channel_adapter=adapter,
     )
+    app.state.container.alert_sink = uncertain_alerts
+    app.state.container.send_message._alert_sink = uncertain_alerts
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -609,6 +667,9 @@ async def test_4_2_14_and_16_uncertain_zero_retry_and_idempotency(
         assert ru.status_code == 200
         assert ru.json()["status"] == "Uncertain"
         assert len(adapter.sent_texts) == 1
+        assert len(uncertain_alerts.alerts) >= 1
+        assert uncertain_alerts.alerts[0].severity in {"warning", "error", "critical"}
+        assert uncertain_alerts.alerts[0].category
 
         # 4.2#16: Settled idempotent replay does not call adapter again
         rdup = await client.post(

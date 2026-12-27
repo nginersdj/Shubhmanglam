@@ -42,7 +42,9 @@ from messaging_gateway.domain.rules import (
 )
 from messaging_gateway.ports.clients import (
     BrainDeliveryResult,
+    MediaDownloadResult,
     MediaStoreResult,
+    MediaTempLinkResult,
     SttResult,
 )
 from shared.alerts import AlertPayload
@@ -99,6 +101,24 @@ class FakeMediaStorageClient:
             }
         )
         return self.result
+
+    async def get_temp_link(
+        self,
+        *,
+        media_id: str,
+        trace_id: str,
+    ) -> MediaTempLinkResult:
+        _ = (media_id, trace_id)
+        return MediaTempLinkResult(status="Storage Unavailable")
+
+    async def download_temp_bytes(
+        self,
+        *,
+        download_url: str,
+        trace_id: str,
+    ) -> MediaDownloadResult:
+        _ = (download_url, trace_id)
+        return MediaDownloadResult(ok=False, error_code="Not Implemented")
 
 
 class FakeVoiceSpeechClient:
@@ -275,6 +295,10 @@ class _FakeDedupRepo:
         self._state.dedup.add(key)
         return True
 
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
+
 
 class _FakeBurstRepo:
     def __init__(self, state: FakeGatewayState) -> None:
@@ -310,6 +334,10 @@ class _FakeBurstRepo:
     async def add_item(self, item: BurstItem) -> BurstItem:
         self._state.items.append(item)
         return item
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
 
     async def claim_pending_voice_items(
         self, *, now: datetime, lease_until: datetime, limit: int
@@ -521,6 +549,67 @@ class _FakeOutboxRepo:
                 e.last_error = last_error
                 return
 
+    async def count_by_status(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for e in self._state.outbox:
+            counts[e.status] = counts.get(e.status, 0) + 1
+        return counts
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
+
+
+class _FakeOutboundRepoStub:
+    async def try_reserve_pending(self, record: Any) -> bool:
+        _ = record
+        return True
+
+    async def get_by_idempotency_key(self, idempotency_key: str) -> Any:
+        _ = idempotency_key
+        return None
+
+    async def update_outcome(
+        self,
+        message_id: str,
+        *,
+        status: str,
+        provider_message_id: str | None,
+        used_text_fallback: bool,
+        failure_reason: str | None,
+        response_json: dict[str, Any],
+        updated_at: datetime,
+    ) -> None:
+        _ = (
+            message_id,
+            status,
+            provider_message_id,
+            used_text_fallback,
+            failure_reason,
+            response_json,
+            updated_at,
+        )
+
+    async def get_by_provider_message_id(
+        self, channel: str, provider_message_id: str
+    ) -> Any:
+        _ = (channel, provider_message_id)
+        return None
+
+    async def update_delivery_status(
+        self,
+        message_id: str,
+        *,
+        status: str,
+        failure_reason: str | None,
+        updated_at: datetime,
+    ) -> None:
+        _ = (message_id, status, failure_reason, updated_at)
+
+    async def prune_older_than(self, cutoff: datetime) -> int:
+        _ = cutoff
+        return 0
+
 
 class _FakeCooldownRepo:
     def __init__(self, state: FakeGatewayState) -> None:
@@ -565,6 +654,7 @@ class FakeGatewayUnitOfWork:
         self.sessions = _FakeSessionRepo(state)
         self.dedup = _FakeDedupRepo(state)
         self.bursts = _FakeBurstRepo(state)
+        self.outbound = _FakeOutboundRepoStub()
         self.outbox = _FakeOutboxRepo(state)
         self.cooldowns = _FakeCooldownRepo(state)
         self.config = _FakeConfigRepo(state)
