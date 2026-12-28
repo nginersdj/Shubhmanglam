@@ -6,13 +6,15 @@ PRD-style documents reverse-engineered from the code. Every statement cites the 
 **Do not read this folder wholesale.** Retrieve instead:
 
 ```bash
-python .codebase-kb/tools/search.py "your question"          # pointers to PRD sections + symbols + files
-python .codebase-kb/tools/span.py kb:modules/x.md 30 58      # read a PRD section (line range from search)
-python .codebase-kb/tools/span.py src/a.py 42 77             # read exact code lines (capped)
-python .codebase-kb/tools/outline.py src/pkg/               # structure of files without bodies
-python .codebase-kb/tools/grep.py "pattern" --path src/      # capped search; proves absence
-python .codebase-kb/tools/deps.py src/pkg --in               # who imports this (heuristic)
-python .codebase-kb/tools/stale.py                           # is the KB still in sync with the code?
+python3 .codebase-kb/tools/search.py "your question"          # pointers to PRD sections + symbols + files
+python3 .codebase-kb/tools/span.py kb:modules/x.md 30 58      # read a PRD section (line range from search)
+python3 .codebase-kb/tools/span.py src/a.py 42 77             # read exact code lines (capped)
+python3 .codebase-kb/tools/outline.py src/pkg/               # structure of files without bodies
+python3 .codebase-kb/tools/grep.py "pattern" --path src/      # capped search; proves absence
+python3 .codebase-kb/tools/deps.py src/pkg --in               # who imports this (heuristic)
+python3 .codebase-kb/tools/wiring.py holds                  # which service call lands on which endpoint
+python3 .codebase-kb/tools/pending.py                        # shards still to document
+python3 .codebase-kb/tools/stale.py                           # is the KB still in sync with the code?
 ```
 
 Layout: `00-overview.md` (system map) · `modules/*.md` (one PRD per code area) · `cross-cutting/*.md`

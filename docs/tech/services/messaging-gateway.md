@@ -42,6 +42,7 @@ Covers **`REQ-MSG-001` through `REQ-MSG-027`** from [inventory.md](../inventory.
 | `REQ-MSG-014`, `REQ-MSG-015`, `REQ-MSG-017`, `REQ-MSG-018`, `REQ-MSG-019` | Inbound text ≤3,000 chars, immediate voice `Store Media` (5m cooldown notice + alert on error), interactive replies, polite notice for unsupported media, silent ignore for stickers/reactions, inbound provider message dedup |
 | `REQ-MSG-020` | Per-user burst settling (`6s`/`12s`/`18s`/`34s`, max `60s` or `5` items, toggleable) |
 | `REQ-MSG-027` | Runtime configurable controls with safe standalone defaults and `/v1/admin/...` APIs |
+| `REQ-MSG-028` | **Provider isolation (`CHG-001`, `D-077`):** `ChannelAdapterRegistry` keyed by channel; direct cutover to `/v1/webhooks/{channel}` (`404` unknown, `405` no GET challenge, `403` wrong verify token on `GET`, `401` invalid signature on `POST`); provider policies (`normalize_user_id`, `session_window_hours`, `validate_outbound`, `flow_reply` mapping) live on `ChannelAdapter`; `{channel}-voice:` idempotency prefix; structured `MediaResolveResult` on `resolve_media_download`; best-effort typing; typed `interactive` Pydantic models matching `messaging-gateway.yaml`; `DEFAULT_CHANNEL` in `GatewaySettings`; `WhatsAppSettings` in `adapters/providers/whatsapp/settings.py` loaded via `GATEWAY_WHATSAPP__*` in `build_whatsapp_adapter()`; zero imports or `"whatsapp"` channel literals outside `adapters/providers/whatsapp/` and registration in `bootstrap.py` |
 
 ---
 
@@ -74,7 +75,7 @@ services/messaging-gateway/
 │   ├── bootstrap.py                     # Composition root wiring DB, adapters, use cases
 │   ├── settings.py                      # pydantic-settings env vars + safe defaults
 │   ├── api/                             # CONTROLLER LAYER (HTTP only)
-│   │   ├── router.py                    # /v1/webhooks/whatsapp, /v1/messages, /v1/activity/typing, /v1/users/.../reachability
+│   │   ├── router.py                    # /v1/webhooks/{channel}, /v1/messages, /v1/activity/typing, /v1/users/.../reachability
 │   │   ├── admin_router.py              # /v1/admin/config, /blocklist, /allowlist, /metrics
 │   │   ├── health_router.py             # /healthz, /readyz
 │   │   └── schemas.py                   # Pydantic DTOs (ConfigDict(extra="ignore"))
@@ -106,8 +107,15 @@ services/messaging-gateway/
 │   │   │   ├── voice_speech_client.py   # httpx client -> http://voice-speech:8002
 │   │   │   └── brain_client.py          # httpx client -> http://conversation-brain:8004
 │   │   └── providers/
-│   │       ├── whatsapp_adapter.py      # Real WhatsApp Cloud API adapter
-│   │       └── fake_whatsapp_adapter.py # Deterministic test/local fake adapter
+│   │       ├── registry.py              # ChannelAdapterRegistry (channel -> ChannelAdapter)
+│   │       └── whatsapp/                # All WhatsApp-specific code lives here only
+│   │           ├── __init__.py          # Exports WhatsAppAdapter + build_whatsapp_adapter()
+│   │           ├── adapter.py           # ChannelAdapter impl + consistent error mapping
+│   │           ├── settings.py          # WhatsAppSettings (env_prefix="GATEWAY_WHATSAPP__")
+│   │           ├── webhook.py           # Challenge verification, X-Hub-Signature-256, parsing & flow_reply mapping
+│   │           ├── payloads.py          # Outbound text/voice/image/interactive builders + limits
+│   │           ├── media.py             # Graph API media download/upload
+│   │           └── fake.py              # FakeWhatsAppAdapter
 │   └── worker/                          # WORKER LAYER
 │       ├── runner.py                    # Async loop polling bursts (1s), stuck-voice (15s), outbox (2s)
 │       └── tasks.py                     # Thin handlers invoking application/ use cases
@@ -119,15 +127,20 @@ services/messaging-gateway/
 
 ### Key Interfaces (`ports/`)
 - **`ChannelAdapter` (`ports/providers.py`):**
-  - `channel_name: str` (`"whatsapp"`)
-  - `verify_webhook_signature(raw_body: bytes, signature_header: str) -> bool`
-  - `parse_webhook(payload: dict) -> list[NormalizedInboundEvent | NormalizedDeliveryEvent]`
-  - `resolve_media_download(provider_media_id: str) -> MediaSourceInfo` (`source_url`, `auth_header`, `mime_type`)
-  - `send_text(channel_user_id: str, text: str) -> ProviderSendResult`
-  - `send_voice(channel_user_id: str, audio_bytes: bytes, mime_type: str) -> ProviderSendResult`
-  - `send_image(channel_user_id: str, image_bytes: bytes, mime_type: str, caption: str | None) -> ProviderSendResult`
-  - `send_interactive(channel_user_id: str, interactive: InteractivePayload) -> ProviderSendResult`
-  - `mark_read_and_typing(channel_user_id: str, provider_message_id: str) -> None`
+  - Channel-neutral DTOs (`InteractivePayload` discriminated union, `SendMessageCommand`, `MediaResolveResult`, `MediaSourceInfo`) live in `domain/` (zero I/O) so `ports/`, `api/`, `application/`, and `adapters/` depend strictly inward (`D-011`).
+  - `channel_name: str` (e.g. `"whatsapp"`)
+  - `session_window_hours: int | None` (e.g. `24` for WhatsApp; `None` for channels without a window)
+  - `normalize_user_id(raw_id: str) -> str` *(sync)*
+  - `validate_outbound(command: SendMessageCommand) -> None` *(sync; raises `InvalidGatewayInputError` → `400 Invalid Input` on provider limits such as text/caption/title lengths, button/list counts, or HTTPS-only `cta_url`)*
+  - `verify_challenge(query_params: Mapping[str, str]) -> str` *(sync; returns challenge string on match; raises typed `DomainError` subclasses: `403 Forbidden` on wrong verify token, `405 Method Not Allowed` if channel does not support GET challenge verification)*
+  - `verify_webhook_signature(headers: Mapping[str, str], raw_body: bytes) -> bool` *(sync)*
+  - `parse_webhook(payload: dict) -> list[NormalizedInboundEvent | NormalizedDeliveryEvent]` *(sync; normalizes provider quirks such as WhatsApp `flow_reply`)*
+  - `async resolve_media_download(provider_media_id: str) -> MediaResolveResult` *(`ok: bool`, `retryable: bool`, `error_code: str | None`, `source: MediaSourceInfo | None`; never raises uncaught HTTP/parse exceptions)*
+  - `async send_text(channel_user_id: str, text: str) -> ProviderSendResult`
+  - `async send_voice(channel_user_id: str, audio_bytes: bytes, mime_type: str) -> ProviderSendResult`
+  - `async send_image(channel_user_id: str, image_bytes: bytes, mime_type: str, caption: str | None) -> ProviderSendResult`
+  - `async send_interactive(channel_user_id: str, interactive: InteractivePayload) -> ProviderSendResult`
+  - `async mark_read_and_typing(channel_user_id: str, provider_message_id: str) -> None` *(best-effort; failures tolerated and logged)*
 - **`MediaStorageClient` (`ports/clients.py`):** `store_media_from_url(...)`, `get_temp_link(media_id)`, `download_temp_bytes(download_url)`.
 - **`VoiceSpeechClient` (`ports/clients.py`):** `transcribe(audio_media_id, turn_id, part_index)`.
 - **`ConversationBrainClient` (`ports/clients.py`):** `deliver_turn(payload)`, `deliver_status(payload)`.
@@ -328,14 +341,14 @@ Durable Postgres outbox for at-least-once callbacks to `conversation-brain` (`D-
 Authoritative OpenAPI 3.1 contract: [messaging-gateway.yaml](../contracts/api/messaging-gateway.yaml).  
 All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{schema_version, status, data, error, trace_id}`.
 
-### 5.1 `GET /v1/webhooks/whatsapp`
-- **Auth:** None (public webhook verification challenge).
-- **Query Params:** `hub.mode` (required), `hub.verify_token` (required), `hub.challenge` (required).
-- **Response:** `200 text/plain` echoing `hub.challenge` if `hub.mode == "subscribe"` and constant-time match on `WHATSAPP_VERIFY_TOKEN`; else `403`.
+### 5.1 `GET /v1/webhooks/{channel}`
+- **Auth:** None (public webhook verification challenge delegated to `ChannelAdapter.verify_challenge(query_params)`).
+- **Query Params:** Optional provider-specific params (for WhatsApp: `hub.mode`, `hub.verify_token`, `hub.challenge`).
+- **Response:** `200 text/plain` echoing the returned challenge string; `404` (`ErrorEnvelope`) for unknown channel; `405` (`ErrorEnvelope`) if channel does not support GET challenge verification; `403` (`ErrorEnvelope`) on invalid verify token.
 
-### 5.2 `POST /v1/webhooks/whatsapp`
-- **Auth:** `X-Hub-Signature-256` HMAC-SHA256 verified against `WHATSAPP_APP_SECRET` using constant-time comparison (`D-007`). Invalid/missing signature → `401`.
-- **Request:** Raw WhatsApp Cloud API webhook JSON (`entry[].changes[].value.{messages, statuses}`).
+### 5.2 `POST /v1/webhooks/{channel}`
+- **Auth:** Delegated to `ChannelAdapter.verify_webhook_signature(headers, raw_body)` (`D-007`, `D-077`). For WhatsApp, `X-Hub-Signature-256` HMAC-SHA256 verified against `GATEWAY_WHATSAPP__APP_SECRET` using constant-time comparison. Unknown channel → `404` (`ErrorEnvelope`); invalid/missing signature → `401` (`ErrorEnvelope`).
+- **Request:** Raw provider webhook JSON.
 - **Response:** `200 OK` `{ "status": "Success" }` once events are verified and persisted.
 
 ### 5.3 `POST /v1/messages`
@@ -370,11 +383,11 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
   }
   ```
   *(Typed discriminated union on `subtype` in [messaging-gateway.yaml](../contracts/api/messaging-gateway.yaml): `buttons`, `list`, `cta_url`, `flow_form`.)*
-- **Validation (`400 Invalid Input` via `ErrorEnvelope` for domain limits; `422` via `ErrorEnvelope` for schema/type errors):**
-  - `message_type == "text"`: `text` required, non-empty, `len(text) <= 4096` (`REQ-MSG-021`).
-  - `message_type == "voice"`: `media_id` required; if `fallback_text` provided, `len(fallback_text) <= 4096`.
-  - `message_type == "image"`: `media_id` required; if `caption` provided, `len(caption) <= 1024` (`REQ-MSG-023`).
-  - `message_type == "interactive"`: `interactive` required; `buttons`: `1..3` items; `list`: `1..10` items; `cta_url`: valid HTTPS URL; `flow_form`: `flow_id` and `flow_cta` required (`REQ-MSG-024`).
+- **Validation (`404 Not Found` for unknown `channel`; `400 Invalid Input` via `ErrorEnvelope` for provider limits in `ChannelAdapter.validate_outbound`; `422` via `ErrorEnvelope` for schema/type errors):**
+  - `message_type == "text"`: `text` required, non-empty, provider max length (e.g., `len(text) <= 4096` for WhatsApp, `REQ-MSG-021`).
+  - `message_type == "voice"`: `media_id` required; if `fallback_text` provided, provider max length (e.g., `<= 4096` for WhatsApp).
+  - `message_type == "image"`: `media_id` required; if `caption` provided, provider max length (e.g., `<= 1024` for WhatsApp, `REQ-MSG-023`).
+  - `message_type == "interactive"`: `interactive` required (discriminated union on `subtype`); provider limits enforced in `ChannelAdapter.validate_outbound` (`400 Invalid Input`, e.g., WhatsApp `buttons`: `1..3` items; `list`: `1..10` items; `cta_url`: valid HTTPS URL; `flow_form`: `flow_id` and `flow_cta` required, `REQ-MSG-024`).
 - **Concurrency Conflict (`409` via `ErrorEnvelope`):** Returned if an identical `X-Idempotency-Key` is currently in-flight (`status == "Pending"`).
 - **Response (`200 OK`):** `SendMessageEnvelope`:
   - `status`: `"Accepted" | "Window Closed" | "Failed" | "Uncertain"`
@@ -411,8 +424,8 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
 ### 5.6 Admin & Health Endpoints
 - `GET /v1/admin/config` (`X-Admin-Api-Key` + `X-Operator-Id`) → returns effective runtime config map.
 - `PATCH /v1/admin/config` (`X-Admin-Api-Key` + `X-Operator-Id`) → validates and updates `service_config` keys; invalidates 30s cache immediately (`D-009`).
-- `POST /v1/admin/blocklist` (`X-Admin-Api-Key` + `X-Operator-Id`) → `{ "action": "add | remove", "channel_user_id": "...", "reason": "..." }` (normalizes WhatsApp `channel_user_id` to digits-only E.164 without `+`).
-- `POST /v1/admin/allowlist` (`X-Admin-Api-Key` + `X-Operator-Id`) → `{ "action": "add | remove", "channel_user_id": "...", "is_tester": false, "note": "..." }` (normalizes WhatsApp `channel_user_id` to digits-only E.164 without `+`).
+- `POST /v1/admin/blocklist` (`X-Admin-Api-Key` + `X-Operator-Id`) → `{ "action": "add | remove", "channel_user_id": "...", "channel": "optional", "reason": "..." }` (uses `channel` or `DEFAULT_CHANNEL` solely to pick `ChannelAdapter.normalize_user_id`; returns `404` if unknown `channel` is provided).
+- `POST /v1/admin/allowlist` (`X-Admin-Api-Key` + `X-Operator-Id`) → `{ "action": "add | remove", "channel_user_id": "...", "channel": "optional", "is_tester": false, "note": "..." }` (uses `channel` or `DEFAULT_CHANNEL` solely to pick `ChannelAdapter.normalize_user_id`; returns `404` if unknown `channel` is provided).
 - `GET /v1/admin/metrics` (`X-Admin-Api-Key` + `X-Operator-Id`) → counters (`inbound_received`, `inbound_deduped`, `inbound_blocked`, `inbound_paused`, `bursts_flushed`, `stt_succeeded`, `stt_failed`, `outbound_accepted`, `outbound_window_closed`, `outbound_failed`, `outbound_uncertain`) are process-local in-memory counters (reset on restart); `outbox_pending` and `outbox_dead_letter` are live DB-queried gauges from `callback_outbox`.
 - `GET /healthz` → `200 { "status": "ok" }`.
 - `GET /readyz` → executes `SELECT 1` on `db_gateway`; `200` or `503`.
@@ -422,7 +435,7 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
 ## 6. Logic
 
 ### 6.1 Inbound Webhook Ingestion (`IngestWebhookUseCase`)
-1. Verify `X-Hub-Signature-256` against raw body; reject with `401` on mismatch.
+1. Resolve `ChannelAdapter` by `channel` (`404` if unknown), then verify webhook via `adapter.verify_webhook_signature(headers, raw_body)`; reject with `401` on mismatch.
 2. Parse payload via `ChannelAdapter.parse_webhook()` into normalized inbound messages and delivery status events.
 3. For each **delivery status event**:
    - Open `UnitOfWork`: look up `outbound_messages` by `(channel, provider_message_id)`. If not found, ignore.
@@ -446,7 +459,7 @@ All internal/admin responses use the uniform envelope (`D-006`, `D-008`): `{sche
        - `button_reply`: `text = title`, `interactive_reply_json = {"reply_type": "button_reply", "id": id, "title": title}`.
        - `list_reply`: `text = title`, `interactive_reply_json = {"reply_type": "list_reply", "id": id, "title": title, "description": description}`.
        - `nfm_reply` (WhatsApp Flow): `text = body` if non-empty else canonical JSON string of `response_json`; `interactive_reply_json = {"reply_type": "flow_response", "flow_token": flow_token, "response_json": parsed_json}`.
-     - `voice`: insert immediately into `burst_items` with `media_fetch_status = 'pending'` (storing `provider_media_id`) so `POST /v1/webhooks/whatsapp` returns HTTP `200` within `<500ms` (`02-orchestration.md` §1). The `1s` `worker/` claims rows where `media_fetch_status = 'pending' AND (fetch_locked_until IS NULL OR fetch_locked_until <= now())` (`FOR UPDATE SKIP LOCKED`, setting `fetch_locked_until = now() + 45s`), resolves the WhatsApp download URL via `ChannelAdapter.resolve_media_download()`, calls `media-storage` `POST /v1/media` (`category="user_voice_notes"`, `source_url`, `source_auth_header`, `X-Idempotency-Key: wa-voice:<provider_message_id>`, timeout `35s`), and updates `audio_media_id` (`media_fetch_status = 'stored'`, `fetch_locked_until = NULL`). If `media-storage` returns non-`Success` or times out, the worker marks `burst_items.media_fetch_status = 'failed'`, marks the parent `burst_buffers.status = 'failed'` (`failure_reason = 'voice_store_error'`, never forwarding a partial burst per `D-024`), sends a rate-limited `voice_store_error` notice (5m cooldown), and emits `AlertSink` (`severity="error"`, `category="media_storage_inbound_error"`) on `Service Disabled`/`Storage Unavailable`/timeout. A burst waits for all `pending` voice fetches to finish before entering `transcribing`.
+     - `voice`: insert immediately into `burst_items` with `media_fetch_status = 'pending'` (storing `provider_media_id`) so `POST /v1/webhooks/{channel}` returns HTTP `200` within `<500ms` (`02-orchestration.md` §1). The `1s` `worker/` claims rows where `media_fetch_status = 'pending' AND (fetch_locked_until IS NULL OR fetch_locked_until <= now())` (`FOR UPDATE SKIP LOCKED`, setting `fetch_locked_until = now() + 45s`), resolves the provider download URL via `ChannelAdapter.resolve_media_download()` (which returns `MediaResolveResult` with `ok`, `retryable`, `error_code`, `source`; gateway does **not** retry inline — `retryable` is logged/recorded for ops visibility), calls `media-storage` `POST /v1/media` (`category="user_voice_notes"`, `source_url`, `source_auth_header`, `X-Idempotency-Key: <channel>-voice:<provider_message_id>`, timeout `35s`), and updates `audio_media_id` (`media_fetch_status = 'stored'`, `fetch_locked_until = NULL`). If `resolve_media_download()` returns `ok=False`, or `media-storage` returns non-`Success` or times out, the worker marks `burst_items.media_fetch_status = 'failed'`, marks the parent `burst_buffers.status = 'failed'` (`failure_reason = 'voice_store_error'`, never forwarding a partial burst per `D-024`), sends a rate-limited `voice_store_error` notice (5m cooldown), and emits `AlertSink` (`severity="error"`, `category="media_storage_inbound_error"`). A burst waits for all `pending` voice fetches to finish before entering `transcribing`.
    - **Burst enqueue (`REQ-MSG-020`):**
      - Acquire `pg_advisory_xact_lock(hashtext(channel || ':' || channel_user_id))` inside `UnitOfWork`.
      - Fetch or create `burst_buffers` row where `status = 'collecting'`.
@@ -571,7 +584,7 @@ Per [events.md](../contracts/events.md):
 | `user.turn.received` | **Published** | `callback_outbox` → `POST conversation-brain/v1/turns` | `conversation-brain` deduplicates by `turn_id` | Exponential backoff up to 10 attempts → `dead_letter` + critical Ops alert |
 | `message.delivery.updated` | **Published** | `callback_outbox` → `POST conversation-brain/v1/callbacks/delivery-status` | `conversation-brain` deduplicates by `event_id` & monotonic status | Exponential backoff up to 10 attempts → `dead_letter` + critical Ops alert |
 | `ops.alert.emitted` | **Published** | `libs/shared/alerts.py` (`StdoutJsonAlertSink` + optional `WebhookAlertSink`) | N/A | Always logged to `stdout`; webhook is best-effort |
-| WhatsApp Inbound & Status Webhooks | **Consumed** | `POST /v1/webhooks/whatsapp` | `inbound_dedup_records` (PK `(channel, provider_message_id)`) ignores duplicates; delivery statuses enforce monotonic transitions | Invalid HMAC → `401`; internal error → `500` so WhatsApp retries delivery |
+| Channel Inbound & Status Webhooks | **Consumed** | `POST /v1/webhooks/{channel}` | `inbound_dedup_records` (PK `(channel, provider_message_id)`) ignores duplicates; delivery statuses enforce monotonic transitions | Unknown channel → `404`; invalid signature → `401`; internal error → `500` so provider retries delivery |
 
 ---
 
@@ -590,11 +603,11 @@ Per [events.md](../contracts/events.md):
 
 ## 10. Security and privacy
 
-- **Webhook Integrity (`D-007`):** Mandatory `X-Hub-Signature-256` HMAC-SHA256 verification on `POST /v1/webhooks/whatsapp` using `hmac.compare_digest`.
+- **Webhook Integrity (`D-007`, `D-077`):** `GET/POST /v1/webhooks/{channel}` delegates challenge and signature verification to the registered `ChannelAdapter` (`404` unknown channel, `405` unsupported GET challenge, `403` wrong verify token on `GET`, `401` invalid signature on `POST`). WhatsApp uses HMAC-SHA256 (`X-Hub-Signature-256`) with `hmac.compare_digest` inside `adapters/providers/whatsapp/webhook.py`.
 - **Service & Admin Auth (`D-007`, `D-065`):** Internal routes require `X-Internal-Api-Key` (`401`) + `X-Caller-Service` (`403`) via `shared.auth.verify_internal_api_key`; `/v1/admin/...` requires separate `X-Admin-Api-Key` (`401`) + `X-Operator-Id` (`403`) via `shared.auth.verify_admin_api_key`.
 - **Ephemeral Media Hygiene (`REQ-MSG-022`, `REQ-MSG-023`, `F-023`):** `media-storage` temporary links are strictly internal and **never** sent to WhatsApp or end users. Downloaded bytes stay strictly in RAM for the duration of the WhatsApp Media API upload and are discarded immediately in a `finally` block (never written to disk or logged).
 - **Zero Message-Body Leakage in Logs:** `structlog` logs record `trace_id`, `turn_id`, `message_id`, `channel`, hashed/masked `channel_user_id` (last 4 digits in info logs), `modality`, `latency_ms`, and `status` — never raw message text or WhatsApp access tokens.
-- **Secrets:** `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `INTERNAL_API_KEY`, `ADMIN_API_KEY` loaded from `.env` (gitignored).
+- **Secrets:** `GATEWAY_WHATSAPP__ACCESS_TOKEN`, `GATEWAY_WHATSAPP__APP_SECRET`, `GATEWAY_WHATSAPP__VERIFY_TOKEN`, `INTERNAL_API_KEY`, `ADMIN_API_KEY` loaded from `.env` (gitignored).
 
 ---
 
@@ -603,7 +616,7 @@ Per [events.md](../contracts/events.md):
 - **Scale Target (`D-001`):** v1 ~10 users / 2–3 concurrent chats; designed to scale horizontally via Postgres `FOR UPDATE SKIP LOCKED` and per-user advisory locks.
 - **Latency Targets:**
   - `GET /v1/users/.../reachability`: `< 20ms` p95
-  - `POST /v1/webhooks/whatsapp` (text/status): `< 100ms` p95
+  - `POST /v1/webhooks/{channel}` (text/status): `< 100ms` p95
   - `POST /v1/messages` (text): `< 500ms` p95 (excluding external WhatsApp RTT)
 - **Caching:** Runtime `service_config` cached in memory for `30s` (`libs/shared/config_store.py`), invalidated immediately on `PATCH /v1/admin/config`.
 - **Observability (`D-010`):**
@@ -621,13 +634,15 @@ Per [events.md](../contracts/events.md):
 | `DATABASE_URL` | Yes | — | `postgresql+asyncpg://.../db_gateway` |
 | `INTERNAL_API_KEY` | Yes | — | Shared internal service key (`D-007`) |
 | `ADMIN_API_KEY` | Yes | — | Admin-ready endpoint key (`D-007`) |
-| `WHATSAPP_MODE` | No | `real` | `real \| fake` (`D-009`) |
-| `WHATSAPP_API_BASE_URL` | No | `https://graph.facebook.com` | WhatsApp Cloud API base URL |
-| `WHATSAPP_API_VERSION` | No | `v21.0` | Graph API version |
-| `WHATSAPP_PHONE_NUMBER_ID` | If `real` | `""` | WhatsApp sender phone number ID |
-| `WHATSAPP_ACCESS_TOKEN` | If `real` | `""` | Bearer token for Graph API & media download |
-| `WHATSAPP_APP_SECRET` | If `real` | `""` | HMAC-SHA256 webhook signature secret |
-| `WHATSAPP_VERIFY_TOKEN` | If `real` | `""` | Webhook GET verification token |
+| `DEFAULT_CHANNEL` | Yes | `whatsapp` | Default channel on `GatewaySettings.default_channel` (`settings.py`), used only as fallback for admin blocklist/allowlist ID normalization; validated at startup to exist in `ChannelAdapterRegistry` |
+| `GATEWAY_WHATSAPP__MODE` | No | `real` | `real \| fake` (`D-009`) — loaded by `WhatsAppSettings` in `adapters/providers/whatsapp/settings.py` |
+| `GATEWAY_WHATSAPP__API_BASE_URL` | No | `https://graph.facebook.com` | WhatsApp Cloud API base URL (`WhatsAppSettings`) |
+| `GATEWAY_WHATSAPP__API_VERSION` | No | `v21.0` | Graph API version (`WhatsAppSettings`) |
+| `GATEWAY_WHATSAPP__PHONE_NUMBER_ID` | If `real` | `""` | WhatsApp sender phone number ID (`WhatsAppSettings`) |
+| `GATEWAY_WHATSAPP__ACCESS_TOKEN` | If `real` | `""` | Bearer token for Graph API & media download (`WhatsAppSettings`) |
+| `GATEWAY_WHATSAPP__APP_SECRET` | If `real` | `""` | HMAC-SHA256 webhook signature secret (`WhatsAppSettings`) |
+| `GATEWAY_WHATSAPP__VERIFY_TOKEN` | If `real` | `""` | Webhook GET verification token (`WhatsAppSettings`) |
+| `GATEWAY_WHATSAPP__FAKE_MEDIA_BASE_URL` | No | `""` | Base URL for `FakeWhatsAppAdapter` voice downloads in E2E/local fake mode (`WhatsAppSettings`) |
 | `MEDIA_STORAGE_URL` | No | `http://media-storage:8007` | Internal URL |
 | `VOICE_SPEECH_URL` | No | `http://voice-speech:8002` | Internal URL |
 | `CONVERSATION_BRAIN_URL` | No | `http://conversation-brain:8004` | Internal URL |
@@ -661,7 +676,7 @@ Per [events.md](../contracts/events.md):
 ## 13. Acceptance tests (Given / When / Then)
 
 1. **`REQ-MSG-001`, `REQ-MSG-004` — Channel-Neutral Inbound & Outbound Contract:**
-   - **Given** `WHATSAPP_MODE=fake` and valid internal headers, **When** a WhatsApp text webhook arrives and `conversation-brain` replies via `POST /v1/messages`, **Then** `conversation-brain` receives a channel-neutral `user.turn.received` payload with `turn_id` and sends a reply without any WhatsApp-specific fields.
+   - **Given** `GATEWAY_WHATSAPP__MODE=fake` and valid internal headers, **When** a WhatsApp text webhook arrives and `conversation-brain` replies via `POST /v1/messages`, **Then** `conversation-brain` receives a channel-neutral `user.turn.received` payload with `turn_id` and sends a reply without any WhatsApp-specific fields.
 2. **`REQ-MSG-002` — Zero Keyword Scanning:**
    - **Given** a user sends `"STOP"` or `"human"`, **When** ingested by `messaging-gateway`, **Then** the message undergoes normal burst settling and is forwarded unchanged to `conversation-brain` with no gateway-side interception.
 3. **`REQ-MSG-003`, `REQ-MSG-027` — Standalone Defaults & Runtime Config Update:**
@@ -687,7 +702,7 @@ Per [events.md](../contracts/events.md):
 13. **`REQ-MSG-019` — Inbound Deduplication:**
     - **Given** WhatsApp delivers the same `wamid` twice, **Then** the second delivery is ignored and only one burst item is created.
 14. **`REQ-MSG-006`, `REQ-MSG-021`, `REQ-MSG-024` — Outbound Text & Interactive Validation:**
-    - **Given** `POST /v1/messages` with 4,097-char text or 4 quick-reply buttons, **Then** gateway returns `400 Invalid Input` without truncating or calling WhatsApp.
+    - **Given** `POST /v1/messages` with 4,097-char text or 4 quick-reply buttons (exceeding WhatsApp's adapter limit), **Then** gateway returns `400 Invalid Input` without truncating or calling WhatsApp; malformed payload shapes/missing required fields return `422`.
 15. **`REQ-MSG-022`, `REQ-MSG-023` — Outbound Voice (+ Fallback) & Image Ephemeral Relay:**
     - **Given** `POST /v1/messages` (`voice`, `media_id`, `fallback_text`), **When** `media-storage` returns `Expired / Deleted`, **Then** gateway sends `fallback_text` and returns `status="Accepted", used_text_fallback=true`; **When** `media-storage` succeeds, **Then** gateway downloads via internal temp link, uploads to WhatsApp, discards bytes, and never exposes the temp link.
 16. **`REQ-MSG-007` — Typing & Read Receipt:**
@@ -696,6 +711,13 @@ Per [events.md](../contracts/events.md):
     - **Given** `last_inbound_at` is 24h01m ago, **When** `GET /v1/users/whatsapp/{id}/reachability` is called, **Then** `reachable=false, reason="Window Closed"`; **When** `POST /v1/messages` is called, **Then** gateway returns `status="Window Closed"` without calling WhatsApp.
 18. **`REQ-MSG-009`, `REQ-MSG-025` — Delivery Receipts & No Blind Retry on `Uncertain`:**
     - **Given** WhatsApp times out after a send request leaves gateway, **Then** gateway persists `Uncertain`, emits a critical Ops alert, does **not** retry, and returns `Uncertain`; **Given** WhatsApp later delivers `delivered` and `read` webhooks for an `Accepted` message, **Then** `outbound_messages` advances monotonically and `message.delivery.updated` is delivered to `conversation-brain`.
+19. **`REQ-MSG-028` — Provider Isolation & Multi-Channel Registry (`CHG-001`, `D-077`):**
+    - **Given** `ChannelAdapterRegistry` registers `whatsapp` plus a mock second `ChannelAdapter` (with custom normalization, outbound limits, `session_window_hours`, and webhook verifier), **When** requests hit `/v1/webhooks/{channel}`, `/v1/messages`, `/v1/activity/typing`, and `/v1/users/{channel}/{id}/reachability`, **Then**:
+      - unknown channel returns `404`; channel without GET challenge returns `405`; wrong verify token on `GET` returns `403`; invalid signature on `POST` returns `401`;
+      - the mock second provider works end-to-end with zero edits to `api/router.py`, `domain/`, or `application/`;
+      - `resolve_media_download` failure returns a structured `MediaResolveResult(ok=False, retryable=..., error_code=...)` without raising uncaught exceptions;
+      - `mark_read_and_typing` failure is tolerated (best-effort);
+      - `DEFAULT_CHANNEL` is validated against `ChannelAdapterRegistry` at startup (fail fast with `ValueError` if unregistered), `GATEWAY_WHATSAPP__MODE=real` fails fast if required secrets are empty, `WhatsAppSettings` loads `GATEWAY_WHATSAPP__*` (including `GATEWAY_WHATSAPP__FAKE_MEDIA_BASE_URL`) inside `adapters/providers/whatsapp/settings.py`, and static boundary checks find zero imports or `"whatsapp"` channel literals outside `adapters/providers/whatsapp/` and registration in `bootstrap.py`.
 
 ---
 

@@ -1,0 +1,17 @@
+{
+  "ignore_globs": ["prds/**", "**/data/**"],
+  "map_kinds": ["src", "config"],
+  "spec_dirs": ["docs/tech/"],
+  "units": ["services/*"],
+  "layers": {
+    "entry": ["*", "src/*/*.py", "src/*/api/**", "src/*/worker/**"],
+    "application": ["src/*/application/**"],
+    "domain": ["src/*/domain/**", "src/*/ports/**"],
+    "adapters": ["src/*/adapters/**", "alembic/**"]
+  },
+  "extra_groups": {
+    "shared": ["libs/**"],
+    "eval-cli": ["tools/**"],
+    "platform": ["*", "infra/**", ".github/**"]
+  }
+}

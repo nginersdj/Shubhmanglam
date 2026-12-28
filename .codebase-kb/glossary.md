@@ -1,0 +1,16 @@
+- kundli, birth chart, meri kundli, kundli bhej => kundli_id, kundli_snapshots, create_or_get_kundli, build_d1_chart
+- dasha, mahadasha, antardasha, vimshottari => compute_vimshottari_dasha, active_mahadasha, active_antardasha, next_antardashas
+- lagna, ascendant => lagna_longitude, house_from_lagna
+- transits, marriage windows => daily_transit_cache, get_transits, build_marriage_windows_from_ticks
+- pandit, virtual pandit, real pandit, ai ya real => conversation_brain, shadow_reply_text, agent_trial_flow
+- hinglish, language auto-switch => language, non_hinglish_streak, last_detected_non_hinglish
+- utr, manual payment claim, upi claim => pending_utr_claim, manual_payment_claims, submit_manual_claim, approve_manual_claim
+- hold, credit hold, reserve, commit, release => credit_holds, active_hold_id, reserve_hold, heartbeat_hold, commit_hold, release_hold
+- paywall, pitch cap, anti-spam => paywall_daily_cap, paywall_min_gap_hours, paywall_pitches_today, last_paywall_pitch_at
+- crisis, self-harm, helpline => classify_crisis, crisis_helplines, crisis_checkin_jobs, build_crisis_helpline_message
+- shadow trial, trial mode => agent_trial_mode, shadow_trial_logs, shadow_reply_text, shadow_actions_json
+- burst buffer, message burst => burst_buffers, burst_items
+- compaction, memory summary => compaction_rules, compacted_summaries, context_compaction_threshold_pct
+- birth form, readback => in_chat_birth_form_enabled, auto_confirm_readback_count, birth_profiles
+- voice note, speech to text, text to speech => transcribe_voice, generate_voice, stt_transcript_cache, voice_usage_logs
+- temp link, download link => temp_access_links, issue_temp_link, download_media

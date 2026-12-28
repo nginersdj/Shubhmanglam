@@ -46,7 +46,8 @@ def main():
         elif not d.get("verified"):
             stale.append((doc, [], [], []))
     uncovered = sorted(f for f in cur if f not in covered)
-    code_uncovered = [f for f in uncovered if next((r["kind"] for r in recs if r["path"] == f), "") in ("src", "test")]
+    code_uncovered = [f for f in uncovered if next((r["kind"] for r in recs if r["path"] == f), "") in load_kb_config(repo).get("map_kinds", ["src", "test"])
+                      and next((r["kind"] for r in recs if r["path"] == f), "") != "config"]
     head, dirty = git_head(repo)
     if head and manifest.get("repo_commit") and head != manifest["repo_commit"]:
         print(f"git HEAD moved: indexed at {manifest['repo_commit'][:10]}, now {head[:10]}")

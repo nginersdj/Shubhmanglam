@@ -31,6 +31,9 @@ def main():
         full, label = kb_dir(repo) / path[3:], path
     else:
         full, label = Path(repo) / path, path
+    if full.name.startswith(".env") and full.name != ".env.example":
+        print("ERROR: secrets files are never read")
+        return 1
     if not full.is_file():
         print(f"ERROR: file not found: {path}")
         return 1

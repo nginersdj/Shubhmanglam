@@ -1,0 +1,132 @@
+---
+doc: modules/conversation-brain-domain-1-rules-flows
+title: Conversation Brain Domain — Birth, Language, Paywall, Probing Rules & Flows
+kind: module
+covers:
+  - services/conversation-brain/src/conversation_brain/domain/birth_rules.py
+  - services/conversation-brain/src/conversation_brain/domain/language_rules.py
+  - services/conversation-brain/src/conversation_brain/domain/paywall_rules.py
+  - services/conversation-brain/src/conversation_brain/domain/probing_rules.py
+  - services/conversation-brain/src/conversation_brain/domain/flows/__init__.py
+  - services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py
+  - services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py
+  - services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py
+verified: true
+---
+
+# Conversation Brain Domain — Birth, Language, Paywall, Probing Rules & Flows
+
+## 1. Purpose
+This subset of the conversation-brain domain layer provides pure rules for birth-detail extraction and age guards, language detection and switching, paywall anti-spam cadence and UTR parsing, probing/precautionary helpers, and the three flow engines (Legacy, Conv v2, Agent Trial). [services/conversation-brain/src/conversation_brain/domain/flows/__init__.py:1-1]
+
+## 2. Responsibilities and behaviour
+- `evaluate_age_guard` checks completed age against `underage_cutoff_years` (`18`) and `child_safe_cutoff_years` (`12`), asking for parent clarification when `age < 10` without child context or relationship (`child`, `daughter`, `son`). [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:270-324]
+- `extract_birth_details` delegates `flow_response` payloads to `_extract_from_flow_response`; otherwise extracts name, time, birthplace, and date with partial-DOB stitching. [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:412-458]
+- `format_readback_summary` formats date, time (marking `Approximate`), and resolved place without exposing `boundary_caution`. [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:705-718]
+- `detect_language` returns `hindi` if Devanagari characters are present, `hinglish` if any `_HINGLISH_MARKERS` hit, `english` when `english_hits >= 2` or `(len(words) >= 3 and english_hits >= 1)`, else `hinglish`. [services/conversation-brain/src/conversation_brain/domain/language_rules.py:181-202]
+- `evaluate_language_turn` locks language on interactive button tap or explicit request, ignores auto-switching when locked, and offers switch buttons once `new_streak >= auto_switch_streak` (`2`). [services/conversation-brain/src/conversation_brain/domain/language_rules.py:213-299]
+- `evaluate_paywall_pitch` resets daily counts by IST date, allows immediate pitches on explicit payment requests, suppresses simple acknowledgements, and enforces `paywall_daily_cap` (`3`), `paywall_min_gap_hours` (`6`), and `new_non_ack < 3`. [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:114-189]
+- `extract_utr` extracts a 12-22 character alphanumeric UTR candidate (requiring a digit when scanned per token); `is_cancel_utr` checks normalized text against `_UTR_CANCEL_TERMS`. [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:192-210]
+- `evaluate_probing_turn` tracks `probe_count`, `asked_questions`, `answers`, `topic`, and `worry`, clamping `max_free_probes` to `0..3` and stopping early on `is_hurried_or_detailed`. [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:140-218]
+- `evaluate_legacy_prechecks` detects incomplete 3-digit years, pending payment-link resends, and paid question acknowledgements; `evaluate_side_talk` matches static rules or signals `needs_llm_companion=True`. [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:129-202]
+- `evaluate_mind_pass` skips `structured_probe` and `full_reading`, emits an angry alert on `ANGRY_ALERT_COOLDOWN_HOURS` cooldown, chooses angry/worried empathy prefixes, and merges memory facts. [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:101-101] [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:205-290]
+- `verify_extracted_fields` discards Conv v2 `birth_date`, `birth_time`, or other extracted fields not grounded in `user_text`; `evaluate_conv_v2_stop_condition` stops on `probe_count >= 2`, `latest_answer_word_count >= 40`, `is_hurried_or_irritated`, or `exchange_count >= 4`. [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:60-118]
+- `resolve_agent_trial_outcome` never serves trial replies in `off` or `shadow` mode, serves `candidate_reply_text` in `live` or `lead` only when valid (no `llm_failed`, non-empty, no `guardrail_flags`, `judge_passed`), and otherwise falls back to `mind_pass_fallback_text` or `live_reply_text`. [services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py:20-77]
+
+## 3. Public interface
+| Symbol | Kind | Signature | Behaviour | Source |
+|---|---|---|---|---|
+| `AgeGuardResult` | class | `@dataclass(frozen=True)` | Outcome of age-guard evaluation | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:179-187] |
+| `BirthUncertaintyDefaults` | class | `@dataclass(frozen=True)` | Midpoint defaults with `from_config(raw)` classmethod | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:190-221] |
+| `ExtractedBirthDetails` | class | `@dataclass(frozen=True)` | Normalized birth details from text or interactive form | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:224-236] |
+| `has_child_context` | function | `(text: str) -> bool` | Checks `_CHILD_CONTEXT_MARKERS` | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:264-267] |
+| `evaluate_age_guard` | function | `(*, birth_date, reference_date, relationship="self", child_context_mentioned=False, underage_cutoff_years=18, child_safe_cutoff_years=12) -> AgeGuardResult` | Evaluates 18+ and <12 age rules | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:270-324] |
+| `filter_child_safe_topics` | function | `(topics: list[str]) -> list[str]` | Filters out `_CHILD_UNSAFE_TOPICS` | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:327-329] |
+| `validate_birth_date` | function | `(birth_date: date, reference_date: date) -> str | None` | Rejects dates `< 1900-01-01` or `> reference_date` | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:332-338] |
+| `detect_family_relationship` | function | `(text: str) -> str | None` | Matches `_RELATIONSHIP_KEYWORDS` | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:341-347] |
+| `is_post_confirm_edit_request` | function | `(text: str) -> bool` | Matches both edit verb and edit field markers | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:350-359] |
+| `is_birth_fix_intent` | function | `(text, interactive_reply=None) -> bool` | Checks fix button IDs or correction words | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:362-375] |
+| `is_chart_request` | function | `(text: str) -> bool` | Checks `_CHART_REQUEST_MARKERS` | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:378-381] |
+| `parse_city_choice` | function | `(text, interactive_reply, num_candidates) -> int | None` | Parses 1-based choice to 0-based index | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:384-409] |
+| `extract_birth_details` | function | `(*, text, interactive_reply, reference_date, defaults, existing_partial_dob=None) -> ExtractedBirthDetails` | Extracts birth details from flow response or text | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:412-458] |
+| `format_readback_summary` | function | `(profile: BirthProfile) -> str` | Builds read-back summary string | [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:705-718] |
+| `LanguageTurnDecision` | class | `@dataclass(frozen=True)` | Outcome of language turn evaluation | [services/conversation-brain/src/conversation_brain/domain/language_rules.py:169-178] |
+| `detect_language` | function | `(text: str) -> str` | Returns `hindi`, `english`, or `hinglish` | [services/conversation-brain/src/conversation_brain/domain/language_rules.py:181-202] |
+| `detect_explicit_language_request` | function | `(text: str) -> str | None` | Matches `_EXPLICIT_SWITCH_PATTERNS` | [services/conversation-brain/src/conversation_brain/domain/language_rules.py:205-210] |
+| `evaluate_language_turn` | function | `(*, text, current_language="hinglish", language_locked=False, non_hinglish_streak=0, last_detected_non_hinglish=None, interactive_reply_id=None, auto_switch_streak=2) -> LanguageTurnDecision` | Evaluates switch/lock/streak rules | [services/conversation-brain/src/conversation_brain/domain/language_rules.py:213-299] |
+| `PaywallDecision` | class | `@dataclass(frozen=True)` | Outcome of paywall cadence check | [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:77-85] |
+| `is_simple_ack` | function | `(text: str) -> bool` | Returns `True` for empty text or `_SIMPLE_ACKS` | [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:99-104] |
+| `is_explicit_payment_request` | function | `(text: str) -> bool` | Matches `_EXPLICIT_PAYMENT_PATTERNS` | [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:107-111] |
+| `evaluate_paywall_pitch` | function | `(*, text, now, paywall_pitches_today, paywall_pitch_date_ist, last_paywall_pitch_at, non_ack_turns_since_pitch, paywall_daily_cap=3, paywall_min_gap_hours=6) -> PaywallDecision` | Evaluates paywall pitch eligibility | [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:114-189] |
+| `extract_utr` | function | `(text: str) -> str | None` | Extracts 12-22 char alphanumeric UTR | [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:192-204] |
+| `is_cancel_utr` | function | `(text: str) -> bool` | Checks `_UTR_CANCEL_TERMS` | [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:207-210] |
+| `ProbingDecision` | class | `@dataclass(frozen=True)` | Outcome of probing turn | [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:110-118] |
+| `detect_topic` | function | `(text: str) -> str` | Returns matched topic or `general` | [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:121-127] |
+| `is_hurried_or_detailed` | function | `(text: str) -> bool` | Checks `_HURRIED_MARKERS`, `>= 15` words, or `>= 100` chars | [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:130-137] |
+| `evaluate_probing_turn` | function | `(probing_state, *, text, max_free_probes=2) -> ProbingDecision` | Advances probing state and picks next question or stops | [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:140-218] |
+| `is_repeat_last_reading_request` | function | `(text: str) -> bool` | Checks `_REPEAT_MARKERS` | [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:221-224] |
+| `build_interactive_buttons` | function | `(body_text, buttons) -> dict[str, Any]` | Builds `buttons` subtype payload | [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:227-236] |
+| `precautionary_buttons` | function | `(body_text: str) -> dict[str, Any]` | Builds `precautionary_confirm` / `precautionary_cancel` buttons | [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:239-247] |
+| `parse_precautionary_choice` | function | `(text, interactive_reply) -> str | None` | Returns `confirm`, `cancel`, or `None` | [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:250-272] |
+| `AgentTrialDecision` | class | `@dataclass(frozen=True)` | Outcome of Agent Trial resolution | [services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py:9-17] |
+| `resolve_agent_trial_outcome` | function | `(*, trial_mode, live_reply_text, candidate_reply_text, candidate_actions=(), guardrail_flags=(), judge_passed=True, llm_failed=False, mind_pass_fallback_text=None, reasoning_summary=None) -> AgentTrialDecision` | Picks live, trial, or fallback reply | [services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py:20-77] |
+| `ConvV2VerificationResult` | class | `@dataclass(frozen=True)` | Holds `verified_fields` and `discarded_fields` | [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:12-15] |
+| `ConvV2StopDecision` | class | `@dataclass(frozen=True)` | Holds `should_stop` and `reason` | [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:18-21] |
+| `is_conv_v2_eligible` | function | `(*, consent_accepted, has_received_free_overview) -> bool` | True only post-consent and pre-free-overview | [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:24-30] |
+| `verify_extracted_fields` | function | `(*, user_text, extracted, existing_fields=None) -> ConvV2VerificationResult` | Grounds extracted fields against `user_text` | [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:60-94] |
+| `should_skip_readback_on_estimate` | function | `(*, estimate_applied: bool) -> bool` | Returns `bool(estimate_applied)` | [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:97-99] |
+| `evaluate_conv_v2_stop_condition` | function | `(*, probe_count, latest_answer_word_count, is_hurried_or_irritated, exchange_count) -> ConvV2StopDecision` | Checks Conv v2 stop thresholds | [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:102-118] |
+| `LegacyPrecheckResult` | class | `@dataclass(frozen=True)` | Precheck result `kind` and `reply_text` | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:104-109] |
+| `SideTalkResult` | class | `@dataclass(frozen=True)` | Side-talk match result and `needs_llm_companion` | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:112-117] |
+| `MindPassDecision` | class | `@dataclass(frozen=True)` | Mind Pass skip flag, prefix, merged facts, anger alert | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:120-126] |
+| `evaluate_legacy_prechecks` | function | `(text, *, has_confirmed_profile, has_received_free_overview, has_paid_credits, has_pending_payment_link=False) -> LegacyPrecheckResult` | Runs Legacy deterministic prechecks | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:129-173] |
+| `evaluate_side_talk` | function | `(text, *, stage, language="hinglish") -> SideTalkResult` | Matches static side-talk rules or flags LLM companion | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:176-202] |
+| `should_skip_mind_pass` | function | `(*, turn_kind: str) -> bool` | Checks `_SKIP_MIND_PASS_KINDS` | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:205-207] |
+| `merge_memory_facts` | function | `(existing_facts, new_facts, *, max_facts=14) -> tuple[str, ...]` | Deduplicates and keeps newest `max_facts` | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:210-230] |
+| `evaluate_mind_pass` | function | `(*, text, turn_kind, now, last_angry_alert_at=None, existing_facts=(), extracted_facts=(), angry_cooldown_hours=ANGRY_ALERT_COOLDOWN_HOURS, max_facts=MAX_LONG_TERM_MEMORY_FACTS, context_empathy_json=None) -> MindPassDecision` | Computes empathy prefix, merged facts, and anger alert | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:233-290] |
+| `apply_mind_pass_to_reply` | function | `(reply_text: str, decision: MindPassDecision) -> str` | Prepends `empathy_prefix` unless skipped or already prefixed | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:293-305] |
+
+## 4. Data and state
+- `BirthUncertaintyDefaults` defaults: `morning` `09:00`, `afternoon` `14:00`, `evening` `19:00`, `night` `22:00`, `unknown` `12:00`, `month_only_day = 15`, `year_only_month = 7`, `year_only_day = 1`. [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:194-201]
+- `_BUTTON_TO_LANG` maps `lang_switch_english`, `lang_switch_hindi`, and `lang_switch_hinglish` to `english`, `hindi`, and `hinglish`. [services/conversation-brain/src/conversation_brain/domain/language_rules.py:162-166]
+- `evaluate_probing_turn` stores durable keys `probe_count`, `asked_questions`, `answers`, `topic`, and `worry`. [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:185-191] [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:205-211]
+
+## 5. Key flows
+### Paywall pitch cadence
+1. Compute `ist_today` and reset `pitches_today` if `paywall_pitch_date_ist != ist_today`. [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:126-127]
+2. Allow immediately with `reason="explicit_request"` if `is_explicit_payment_request(text)` matches. [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:129-136]
+3. Suppress with `reason="simple_ack"` without incrementing `non_ack_turns_since_pitch` if `is_simple_ack(text)` is true. [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:138-145]
+4. Block if `pitches_today >= paywall_daily_cap`, `min_gap_not_elapsed`, or `new_non_ack < 3`; otherwise allow with `reason="allowed"`. [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:147-189]
+
+### Language auto-switch
+1. Interactive switch button ID or explicit switch pattern immediately returns `language_locked=True`. [services/conversation-brain/src/conversation_brain/domain/language_rules.py:225-247]
+2. When already locked, return `current_language` unchanged with no buttons. [services/conversation-brain/src/conversation_brain/domain/language_rules.py:250-258]
+3. On consecutive non-Hinglish turns matching `last_detected_non_hinglish`, increment streak and emit switch buttons at `auto_switch_streak`. [services/conversation-brain/src/conversation_brain/domain/language_rules.py:261-299]
+
+## 6. Dependencies
+- Internal: legacy_flow.py imports `MAX_LONG_TERM_MEMORY_FACTS` from `compaction_rules` and `ANGRY_ALERT_COOLDOWN_HOURS` from `priority_gates`. [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:10-11]
+- External: Python standard library only (`dataclasses`, `datetime`, `re`, `typing`). [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:5-8]
+
+## 7. Configuration
+- `BirthUncertaintyDefaults.from_config` reads `morning`, `afternoon`, `evening`, `night`, `unknown`, `month_only_day`, and `year_only_month_day` (`"07-01"` default) from `raw` dict. [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:204-221]
+- `evaluate_paywall_pitch` defaults: `paywall_daily_cap = 3`, `paywall_min_gap_hours = 6`. [services/conversation-brain/src/conversation_brain/domain/paywall_rules.py:122-123]
+- `evaluate_language_turn` default: `auto_switch_streak = 2`. [services/conversation-brain/src/conversation_brain/domain/language_rules.py:221-221]
+- `evaluate_probing_turn` default: `max_free_probes = 2`. [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:144-144]
+- NOT_IN_CODE: no environment variables are read directly in these files. searched: `grep "os\.environ|getenv|Settings" --path services/conversation-brain/src/conversation_brain/domain` (0 matches).
+
+## 8. Errors and edge cases handled
+- `resolve_agent_trial_outcome` coerces unknown `trial_mode` values to `"off"`. [services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py:33-35]
+- `parse_city_choice` returns `None` when `num_candidates <= 0` or parsed index is out of bounds. [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:390-409]
+- `evaluate_mind_pass` ignores `context_empathy_json` (`del context_empathy_json`); `evaluate_side_talk` ignores `stage` and `language`. [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:183-183] [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:246-246]
+- `verify_extracted_fields` ignores `existing_fields` (`del existing_fields`) and skips `None` or empty strings. [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:67-77]
+
+## 9. Tests
+- `test_3_1b_10_age_guard_rules_and_child_safe_filter`. [services/conversation-brain/tests/unit/test_priority_gates_and_admin_unit.py:480-480]
+- `test_3_2a_8_smart_language_switching_and_locking`. [services/conversation-brain/tests/unit/test_language_chart_compaction_unit.py:132-132]
+- `test_3_2c_06_paywall_daily_cap_6h_gap_and_ist_reset`, `test_3_2c_07_paywall_simple_ack_cadence_and_explicit_bypass`. [services/conversation-brain/tests/unit/test_paywall_and_utr_unit.py:214-277]
+- `test_3_2b_1_durable_probing_zero_hold_and_hurried_stop`, `test_3_2b_3_precautionary_confirm_cancel_and_overview_skip`. [services/conversation-brain/tests/unit/test_probing_followup_and_precautionary_unit.py:164-164] [services/conversation-brain/tests/unit/test_probing_followup_and_precautionary_unit.py:434-434]
+- `test_3_3_02_legacy_prechecks`, `test_3_3_03_legacy_static_side_talk_preserves_birth_stage`, `test_3_3_05_mind_pass_skipped_on_structured_probe_and_full_reading`, `test_3_3_08_conv_v2_entry_check_consented_pre_overview_only`, `test_3_3_09_conv_v2_anti_hallucination_verifier`, `test_3_3_10_conv_v2_estimate_and_stop_conditions`, `test_3_3_15_agent_trial_live_pass_and_fallback`, `test_3_3_16_agent_trial_lead_pass_and_safety_fallback`. [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:201-201] [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:233-233] [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:284-284] [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:363-398] [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:576-616]
+
+## 10. Unknowns and gaps
+- UNKNOWN: Internal date/time/place regex helper bodies in `birth_rules.py:461-702` (`_extract_from_flow_response`, `_parse_exact_date`, `_extract_date_with_stitch`, `_extract_time`, `_extract_birthplace`, `_is_plausible_place`) were not read line by line.
+- UNKNOWN: Full keyword tuples in `_SIDE_TALK_RULES` (`legacy_flow.py:20-89`), `_HINGLISH_MARKERS`/`_ENGLISH_COMMON_WORDS` (`language_rules.py:11-160`), and `_TOPIC_KEYWORDS`/`_PROBE_QUESTIONS_BY_TOPIC` (`probing_rules.py:35-107`) were not enumerated individually.

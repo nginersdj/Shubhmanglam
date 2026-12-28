@@ -54,6 +54,11 @@
       "id": "P10",
       "title": "Full-Stack Docker Compose E2E Verification",
       "depends_on": ["P1", "P2", "P3", "P4", "P5", "P8", "P9"]
+    },
+    {
+      "id": "C1",
+      "title": "CHG-001: Messaging Gateway Provider Isolation",
+      "depends_on": ["P9", "P10"]
     }
   ],
   "tasks": [
@@ -834,6 +839,24 @@
       ]
     },
     {
+      "id": "2.3c-fix2",
+      "phase": "P5",
+      "title": "Update voice-speech Compose Healthcheck Contract Test to /readyz",
+      "depends_on": ["2.3c-fix1", "5.1-fix1"],
+      "folders": [
+        "services/voice-speech/tests/contract/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/DECISIONS.md",
+        "docs/build/phases/P10/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "voice-speech#fix2"
+      ]
+    },
+    {
       "id": "3.1a",
       "phase": "P6",
       "title": "conversation-brain Schema, Pre-Queue Crisis Gate, Turn Queue, Outbox & 30m Check-In",
@@ -1327,6 +1350,84 @@
       "requirements": [],
       "acceptance_tests": [
         "e2e#fix1"
+      ]
+    },
+    {
+      "id": "5.1-fix2",
+      "phase": "P10",
+      "title": "Exclude .codebase-kb from Ruff, Close E2E Scope/Assertion Drift & Re-Run Fake-Mode E2E",
+      "depends_on": ["5.1-fix1"],
+      "folders": [
+        "tests/e2e/",
+        "pyproject.toml",
+        "docs/build/phases/P10/5.1-fix1/cases.md"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/DECISIONS.md",
+        "docs/build/phases/P10/card.md",
+        "docs/build/phases/P10/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "e2e#fix2"
+      ]
+    },
+    {
+      "id": "C1.1",
+      "phase": "C1",
+      "title": "Add domain DTOs, ChannelAdapterRegistry & adapters/providers/whatsapp/ subpackage",
+      "depends_on": ["5.1-fix1"],
+      "folders": [
+        "services/messaging-gateway/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/tech/contracts/api/messaging-gateway.yaml",
+        "docs/build/changes/CHG-001/change.md"
+      ],
+      "requirements": ["REQ-MSG-028"],
+      "acceptance_tests": [
+        "CHG-001#6",
+        "CHG-001#7",
+        "CHG-001#8"
+      ]
+    },
+    {
+      "id": "C1.2",
+      "phase": "C1",
+      "title": "Cut over gateway wiring, /v1/webhooks/{channel}, GATEWAY_WHATSAPP__* env & tests",
+      "depends_on": ["C1.1"],
+      "folders": [
+        "services/messaging-gateway/",
+        "pyproject.toml",
+        ".env.example",
+        "docker-compose.yml",
+        "tests/e2e/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/tech/contracts/api/messaging-gateway.yaml",
+        "docs/build/changes/CHG-001/change.md"
+      ],
+      "requirements": ["REQ-MSG-028"],
+      "acceptance_tests": [
+        "CHG-001#1",
+        "CHG-001#2",
+        "CHG-001#3",
+        "CHG-001#4",
+        "CHG-001#5",
+        "CHG-001#9",
+        "CHG-001#10",
+        "messaging-gateway#19"
       ]
     }
   ],

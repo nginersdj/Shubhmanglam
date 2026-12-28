@@ -4,7 +4,8 @@ Then read only what you need with span.py. Output is capped so it can't flood th
 
     python search.py "how are refresh tokens validated" [--k 6] [--scope all|docs|symbols|files]
 """
-import argparse, json, os, re, sqlite3, sys
+import argparse, json, os, re, sqlite3, subprocess, sys
+from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 
@@ -46,6 +47,35 @@ def stale_flag(manifest, repo, doc_id):
     return f" [STALE: {changed} covered file(s) changed since this doc was written]" if changed else ""
 
 
+def refresh(repo, kb):
+    """Re-index symbols when code changed since the last index, so line numbers are current."""
+    known = {r["path"]: r["sha1"] for r in load_jsonl(kb / "index" / "files.jsonl")}
+    now = {}
+    for rel in list_repo_files(repo):
+        r = file_record(repo, rel)
+        if r:
+            now[rel] = r["sha1"]
+    if now == known:
+        return
+    for cmd in (["scan.py", "--list-only"], ["symbols.py", "build"], ["index.py"]):
+        subprocess.run([sys.executable, str(Path(__file__).parent / cmd[0]), *cmd[1:], "--repo", str(repo)],
+                       check=True, stdout=subprocess.DEVNULL)
+    print("(code changed: index refreshed)")
+
+
+def glossary_terms(kb, question):
+    """Lines '- user word, other => code words' add the right-hand words to the search."""
+    p = kb / "glossary.md"
+    extra = []
+    if p.is_file():
+        low = f" {' '.join(terms(question))} "
+        for line in p.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"- (.+?) => (.+)$", line)
+            if m and any(terms(a) and f" {' '.join(terms(a))} " in low for a in m.group(1).split(",")):
+                extra += terms(m.group(2))
+    return extra
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("query")
@@ -59,7 +89,8 @@ def main():
     if not dbp.exists():
         print("No index yet. Run: python .codebase-kb/tools/index.py")
         return 1
-    ts = terms(a.query)
+    refresh(repo, kb)
+    ts = list(dict.fromkeys(terms(a.query) + glossary_terms(kb, a.query)))[:24]
     if not ts:
         print("query has no searchable terms")
         return 1
@@ -81,6 +112,12 @@ def main():
             print(f"  kb:{doc}:{st}-{en}  § {head}{flagged[did]}")
             flat = re.sub(r"\s+", " ", snip)
             print(f"      {flat[:150]}")
+    if a.scope in ("all", "docs"):
+        rows = db.execute("SELECT path, heading, start, end, bm25(spec, 0, 6, 0, 0, 1, 0.6) r FROM spec "
+                          "WHERE spec MATCH ? ORDER BY r LIMIT ?", (q, min(k, 4))).fetchall()
+        print("\nSPEC SECTIONS (what should happen; read with: span.py PATH START END)")
+        for path, head, st, en, _ in rows:
+            print(f"  {path}:{st}-{en}  § {head}")
     if a.scope in ("all", "symbols"):
         rows = db.execute("SELECT kind, qname, path, start, end, sig, bm25(sym, 8, 6, 0, 0, 0, 0, 2, 2, 1) r FROM sym WHERE sym MATCH ? "
                           "ORDER BY r LIMIT ?", (q, k * 6)).fetchall()

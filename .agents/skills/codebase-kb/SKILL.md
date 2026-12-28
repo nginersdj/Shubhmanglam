@@ -1,138 +1,90 @@
 ---
 name: codebase-kb
-description: Builds and queries a citation-backed knowledge base of a codebase (PRD-style docs plus a symbol/search index in .codebase-kb/) so questions about the code are answered from small retrieved pieces instead of loading source into context. Subagents read the code in isolation and write PRDs where every claim cites exact file:line ranges; a verifier rejects anything the code doesn't support. Use whenever the user wants to understand, document, onboard onto, map, audit, or ask questions about a repository; asks to create PRDs from the code, reverse-engineer requirements, index the repo, or build a knowledge base/RAG for code; asks how something works, where something is defined or used, or what breaks if it changes; or whenever a .codebase-kb/ folder exists. Trigger even if the user never says "knowledge base". Don't use for writing new code, fixing a specific failing test, or general programming questions not about this repo.
+description: >-
+  Builds a citation-backed knowledge base of this repository once, keeps it current, and answers questions from it
+  so source files are not loaded wholesale. Use this skill whenever the user asks to index, document, map or
+  understand the codebase, to build or refresh the knowledge base, or asks how something works, where something is
+  defined or used, how services call each other, why something happens, or what a change would break - even if they
+  never say "knowledge base", and whenever a .codebase-kb/ folder exists. Do not use it to write or fix code.
 ---
 
 # codebase-kb
 
-Turns a repository into a small, verified, searchable knowledge base, then answers questions by retrieving only
-the few lines that matter. Two goals drive every design choice:
+Turns the repository into small, verified, searchable documents in `.codebase-kb/`, then answers by retrieving only
+the lines that matter. Two goals drive every choice:
 
-1. **Context stays small.** Source code is read by scripts and isolated subagents, never pasted wholesale into the main
-   conversation. Questions are answered by *retrieval* (search → read a PRD section → confirm a code span).
-2. **Answers contain only what the code supports.** Every statement in the KB cites `[path:START-END]`; a script
-   rejects uncited claims, bad line ranges and invented names; an independent verifier agent checks meaning.
-   When the code doesn't say, the answer says so.
+1. **Context stays small.** Code is read by scripts and isolated subagents, never pasted into this conversation.
+2. **Answers contain only what the code supports.** Claims cite `[path:START-END]`; a script rejects bad citations
+   and invented names; a second agent checks meaning; unknowns are stated as unknown.
 
-## What gets created (inside the target repo)
+Run commands from the repo root. `<skill>` is `.agents/skills/codebase-kb`.
 
-```
-.codebase-kb/
-├── README.md · PRD-TEMPLATE.md        how to use / how PRDs are written
-├── 00-overview.md                     system map: purpose, modules, flows, stack, how to run
-├── modules/<shard>.md                 one PRD per code area (≤ ~300 lines each)
-├── cross-cutting/*.md                 data-model, api-surface, config-env, build-test-deploy, auth ... (only if present)
-├── gaps.md                            what the code does NOT reveal
-├── manifest.json                      per-doc hashes of the source files it was written from
-├── index/ files.jsonl symbols.jsonl imports.jsonl shards.json kb.sqlite   (generated, FTS5 search)
-└── tools/*.py                         the scripts below, copied in so the KB works without this skill
-```
-
-## Tools (all print capped output; run from the repo root as `python3 .codebase-kb/tools/<tool>.py`)
-
-| Tool | Purpose |
+## Pick the mode
+| Situation | Mode |
 |---|---|
-| `scan.py` | Inventory files, plan shards sized to fit an agent's context. Prints a summary only. |
-| `symbols.py build` | Symbols with exact line ranges + imports (Python via AST: exact; other languages: regex, approximate). |
-| `outline.py PATH...` | Structure of files/dirs without bodies. Use before reading anything. |
-| `span.py PATH S [E]` / `--symbol Q.name` / `kb:doc.md S E` | Read an exact, line-numbered, size-capped span (default cap 120 lines). |
-| `grep.py PATTERN --path P` | Capped search; also how absence is proven. |
-| `deps.py PATH --in/--out` | Import graph (heuristic; confirm key edges). |
-| `search.py "question"` | Pointers to matching PRD sections, symbols, files; flags STALE docs. |
-| `verify.py DOC [--stamp]` | Mechanical anti-hallucination gate for a PRD. |
-| `index.py` | Rebuild search index + manifest after docs change. |
-| `stale.py` | Which docs no longer match the code; which source files are uncovered. |
-
-Subagent definitions live in `agents/` (`kb-mapper`, `kb-verifier`, `kb-synthesizer`, `kb-retriever`). They are
-written once in Claude Code subagent format; `init_kb.py` converts them to Antigravity CLI's format when installing
-them there. They also serve as role instructions when subagents are unavailable.
-
-## Decide the mode
-
-- No `.codebase-kb/` yet (or user asks to index/document the repo) → **BUILD**
-- `.codebase-kb/` exists and the user asks about the code → **ASK** (never rebuild just to answer)
-- `stale.py` shows stale/uncovered files, or the user changed code/pulled → **UPDATE**
-
-Ask the user before BUILD only for what you can't infer: the repo path, and whether to install the subagents into
-the repo (`.claude/agents/` for Claude Code, `.agents/agents/` for Antigravity CLI) so future sessions can call
-`kb-retriever`. You know which tool you are running in, so name it; don't ask about that. Don't ask about anything else.
-
----
-
-## Running in Claude Code vs Antigravity CLI
-
-The tools and the contract are identical; only how subagents are launched differs.
-
-- **Claude Code:** call `kb-mapper` / `kb-verifier` / `kb-synthesizer` / `kb-retriever` as subagents (installed in `.claude/agents/`).
-- **Antigravity CLI (`agy`):** the same four agents are installed in `.agents/agents/` as custom subagents; start them
-  with the `invoke_subagent` tool, naming the agent. Three things differ from what you may expect:
-  1. A subagent starts with a **clean context** and does not see this conversation, so put everything it needs in the
-     task text (the exact task strings below are written to be self-contained; add nothing else, and never paste code).
-  2. Subagents run **asynchronously**: launch the batch, then wait for each one's result message before the next phase.
-     Don't start verifiers on a doc whose mapper hasn't reported back.
-  3. The user is prompted to approve shell commands unless they've allowed them; if the subagents stall waiting on
-     approval, tell the user (`Alt+J` in the CLI jumps to the subagent that is waiting).
-- If a `kb-*` agent isn't found after installing, ask the user to restart `agy`. If a subagent hangs on start, re-run the
-  installer with `--no-tool-restrictions` (Antigravity can hang on a tool name it doesn't recognise).
-- Use `python` instead of `python3` on Windows.
-
-Details and the verified Antigravity facts this relies on are in `references/antigravity.md`.
-
----
+| No `.codebase-kb/manifest.json` (never built, or interrupted) | BUILD |
+| The user asks about the code and the knowledge base exists | ASK (never rebuild just to answer) |
+| The user asks to refresh, or `stale.py` / `pending.py` list work | BUILD again: it only redoes what is pending |
+| The user wants it to update itself on push | STAY CURRENT |
 
 ## BUILD
+1. Prepare (no model cost, safe to repeat):
+   ```bash
+   python3 <skill>/scripts/init_kb.py .
+   python3 .codebase-kb/tools/symbols.py build
+   python3 .codebase-kb/tools/index.py
+   python3 .codebase-kb/tools/pending.py
+   ```
+2. Tell the user how many shards are pending, that each takes a writer and a checker agent, and that the checker may
+   send work back. A measured 1,400-line shard cost about 170k new tokens
+   plus 1M cached, and most shards are larger, so ask the user to check `agy usage`. Ask before starting, and offer a trial on one small shard first (`only`: `["shared"]`).
+3. Start the workflow with `run_workflow`, passing the **absolute** path of
+   [build_workflow.py](./scripts/build_workflow.py):
+   `run_workflow(ScriptPath=..., Description="Build codebase knowledge base", Args={"parallel": 4})`
+   It maps and verifies every pending shard, retries rejections, then writes the overview, cross-cutting docs, gaps
+   and glossary. It resumes: after an interruption, run it again. For a trial add `"only": ["shared"]`; to spend less,
+   add `"model": "flash"` (cheaper, and likely less accurate).
+4. Report in at most 10 lines: docs verified, shards still pending and why, top gaps, and how to ask a question.
+   Never hide pending or unverified shards.
 
-Run these steps in order. After each phase print one status line for the user; don't narrate details.
+If `run_workflow` is unavailable, do the same by hand: for each id from `pending.py`, `invoke_subagent` `kb-mapper`
+("Document shard <id> following .codebase-kb/PRD-TEMPLATE.md."), then `kb-verifier` on its doc, 3-4 shards at a time,
+running `index.py` after each batch; finish with `kb-synthesizer` and verify its docs. Workflows and permissions:
+[antigravity.md](./references/antigravity.md).
 
-1. **Init + scan.** `python3 <skill>/scripts/init_kb.py <repo> --install-agents <claude|antigravity>` (omit the flag if the
-   user declined). `<skill>` is the folder containing this SKILL.md.
-   This copies the tools into `.codebase-kb/`, scans, and prints the shard plan. Then
-   `python3 .codebase-kb/tools/symbols.py build`.
-   Large repos: lower `--budget` (e.g. 2000) so each shard fits comfortably; check that no shard is flagged OVERSIZE
-   without a plan to split it.
-2. **Map every shard** with `kb-mapper` — one subagent per shard, as many in parallel as the environment allows
-   (typically 3-5 at once). Task text: `Document shard <id> following .codebase-kb/PRD-TEMPLATE.md.` Each returns ≤12 lines;
-   keep only those summaries. Do not read what the mappers read — that is the point.
-3. **Verify every module doc** with `kb-verifier` (one per doc, parallel). On REJECTED, send the failure list back to a
-   fresh `kb-mapper` for that shard (give it the list), then re-verify. Maximum 3 rounds per doc; after that leave
-   the doc unstamped and record why in `gaps.md`.
-4. **Synthesize** with `kb-synthesizer` (overview, cross-cutting docs, gaps), then verify those with `kb-verifier` too.
-5. **Index + health check.** `python3 .codebase-kb/tools/index.py` then `python3 .codebase-kb/tools/stale.py`.
-   Anything uncovered or unstamped is reported to the user rather than hidden.
-6. **Report** to the user in ≤10 lines: docs created, how many claims verified, files/areas not covered, top gaps, and
-   the one-liner for asking questions. Offer to append `assets/instructions-snippet.md` to the repo's `CLAUDE.md` (Claude Code) or `AGENTS.md`
-   (Antigravity CLI); it makes every future session route code questions through `kb-retriever`; do it only if they agree.
-
-**If subagents are not available** (e.g. a plain chat with a code sandbox): perform the same roles one shard at a time
-yourself, reading each `agents/kb-*.md` as your instructions for that role. Be honest with the user that
-context isolation is weaker here — the code read for a shard stays in this conversation — and reduce the damage:
-use `--budget 1500`, rely on `outline.py` + targeted `span.py` instead of whole-file reads, write each PRD to disk
-immediately, and never restate code in your messages. For the strongest isolation recommend running the BUILD in
-Claude Code or Antigravity CLI, where each shard's reading stays in the subagent's own context. Do the verifier role as a separate
-pass with a fresh look at the cited lines, not by trusting your own memory of the code.
+## STAY CURRENT (after every git push)
+`python3 <skill>/scripts/init_kb.py . && python3 <skill>/scripts/install_hook.py .` adds a `pre-push` hook; `--uninstall`
+removes it. After a push, [on_push.py](./scripts/on_push.py) runs in the background without delaying it: records the
+commits in `history.md`, has `kb-updater` (`kb-mapper` for new code) rewrite the docs the push made stale, then has
+`kb-verifier` check them. It does nothing until the knowledge base is built.
+- At most 3 shards per push; the rest wait for the next one. `config.json` `"on_push": {"max_shards": 5, "model": "flash"}`.
+- Log: `.codebase-kb/index/push.log`. Skip one push: `KB_ON_PUSH=0 git push`. Preview without model calls:
+  `python3 .codebase-kb/tools/on_push.py --dry-run --run <old-sha> <new-sha>`.
+- It reads the working tree, spends Antigravity quota, and leaves `.codebase-kb/` changes uncommitted. Overview and
+  cross-cutting docs are not refreshed this way: run BUILD for those.
 
 ## ASK
+Invoke the `kb-retriever` subagent with the user's question verbatim and relay its answer, citations included.
+If it cannot be invoked, follow [kb-retriever.md](./agents/kb-retriever.md) yourself. For impact, cross-module or
+"why" questions see [answering-protocol.md](./references/answering-protocol.md). Questions work before the build too
+(symbols and specs are searchable after step 1), but say that no verified documents exist yet.
 
-1. `python3 .codebase-kb/tools/search.py "<question using the code's own vocabulary>"`
-2. Delegate to `kb-retriever` if available, passing the user's question verbatim; relay its answer. Otherwise do its
-   procedure yourself (read `agents/kb-retriever.md`): PRD section via `span.py kb:...`, then confirm in code with
-   `span.py`, never reading more than ~500 lines total.
-3. Answer in this shape: direct answer → cited evidence → what the code doesn't show. Cite `[path:start-end]`.
-4. If the answer relies on a STALE doc, re-check the code lines and tell the user the doc is out of date; offer UPDATE.
-5. If nothing relevant is found after search + two grep phrasings, say so and name what was searched. Do not fall back
-   on general knowledge about the framework or project to fill the gap.
+## How this repository is mapped
+[project-config.json](./assets/project-config.json) is copied to `.codebase-kb/config.json`:
+- one shard per service and layer (`entry`, `application`, `domain`, `adapters`), plus `shared`, `eval-cli`,
+  `platform`; large layers are split by file;
+- `prds/`, `docs/build/` and `data/` are ignored; tests are searchable but not documented;
+- `docs/tech/` is searched directly as SPEC SECTIONS rather than re-summarised.
 
-Question types and the fastest route are in `references/answering-protocol.md` (read it when the question is
-about impact analysis, behaviour across modules, or "why" questions).
-
-## UPDATE
-
-`python3 .codebase-kb/tools/stale.py --rescan` lists stale docs and uncovered files. For each stale doc: re-run
-`kb-mapper` on its shard (it rewrites the doc from the current code) → `kb-verifier` → `index.py`. New directories mean
-re-running `scan.py` (it re-plans shards; keep existing shard ids where `covers` are unchanged). Re-synthesize the
-overview only if module responsibilities changed. Never hand-edit a PRD claim without re-reading its cited lines.
-
----
+## Tools (`python3 .codebase-kb/tools/<name>`; output is capped)
+| Tool | Purpose |
+|---|---|
+| `search.py "question"` | Pointers to PRD sections, specs, symbols, files; refreshes the index after code changes |
+| `span.py PATH S E` / `--symbol Name` / `kb:doc.md S E` | Read an exact line-numbered span |
+| `wiring.py [word]` | Which internal client call lands on which service endpoint |
+| `outline.py`, `grep.py`, `deps.py` | Structure without bodies; capped search and proof of absence; imports |
+| `verify.py`, `index.py` | Citation gate; rebuild search index and manifest (one process at a time) |
+| `pending.py`, `stale.py` | Shards still to do; docs that no longer match the code |
 
 ## The anti-hallucination contract (applies to every agent and to you)
 

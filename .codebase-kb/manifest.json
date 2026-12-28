@@ -1,0 +1,1176 @@
+{
+ "created": "2026-12-28T17:24:30",
+ "docs": {
+  "00-overview": {
+   "title": "Shubhmanglam v1 System Overview",
+   "kind": "overview",
+   "covers": [
+    "pyproject.toml",
+    "Makefile",
+    "docker-compose.yml",
+    ".github/workflows/ci.yml",
+    "infra/postgres/init-dbs.sql"
+   ],
+   "files": {
+    ".github/workflows/ci.yml": "07582f49ce8639b779b129bcafce89a70ccf43d2",
+    "Makefile": "ae025e6b257b26e24b205d9902dd4ca428c34cd6",
+    "docker-compose.yml": "79b28c8a8b942f947404870cea87e1111306bc5a",
+    "infra/postgres/init-dbs.sql": "3765d46734e5da7534b8ecad2624a119113c6436",
+    "pyproject.toml": "53c8ff6dd77c20740ffed71b8a7588d50f9bfa8a"
+   },
+   "verified": true,
+   "doc_sha1": "52a79577f4be313c507d69ffccce2a60de72c6f8"
+  },
+  "cross-cutting/api-surface": {
+   "title": "Cross-Cutting HTTP API Surface",
+   "kind": "cross-cutting",
+   "covers": [
+    "services/*/src/*/api/*.py"
+   ],
+   "files": {
+    "services/astrology-kundli/src/astrology_kundli/api/__init__.py": "f3720b51cca4201f39aef0270c296abfb7715bf5",
+    "services/astrology-kundli/src/astrology_kundli/api/admin_router.py": "36bf96bb7140f3bc1e3a640ba74f2a1365331aad",
+    "services/astrology-kundli/src/astrology_kundli/api/health_router.py": "da24916c1c3c5352dced1792d8f68f03d8cd0953",
+    "services/astrology-kundli/src/astrology_kundli/api/router.py": "fc60914c6a9be49608a33a967791d23d79f8d38c",
+    "services/astrology-kundli/src/astrology_kundli/api/schemas.py": "5d09eb50636e30f28bf7d7245224f8e69dc45dac",
+    "services/conversation-brain/src/conversation_brain/api/__init__.py": "703031d84097439a769871005c263dc04779c4ee",
+    "services/conversation-brain/src/conversation_brain/api/admin_router.py": "7dfd1004251870b95e3ab879729bf29edb27af42",
+    "services/conversation-brain/src/conversation_brain/api/health_router.py": "0d1898dd21aa0ad26d7b6e2052cda9da2a34962b",
+    "services/conversation-brain/src/conversation_brain/api/router.py": "f889a7a473a0d07d7e0308f335fbfd010e4e7626",
+    "services/conversation-brain/src/conversation_brain/api/schemas.py": "f8da5d8f6ebfe2d641b6b1ddd8413584e6aeccea",
+    "services/llm/src/llm_service/api/__init__.py": "d1f50655995050bfb021337fac06d9d9b17d0ef0",
+    "services/llm/src/llm_service/api/admin_router.py": "55169495c7dccbe888a844ec21b4db7d252cdd19",
+    "services/llm/src/llm_service/api/health_router.py": "898b3130b1ed983a13aeee3714ddfe6011267360",
+    "services/llm/src/llm_service/api/router.py": "97bc8d4d4dabad4d929befcd1bdbebff945da67c",
+    "services/llm/src/llm_service/api/schemas.py": "c9bde557425b6986ed58fa8f9fc646a57e486cc5",
+    "services/media-storage/src/media_storage/api/__init__.py": "884a6be9bb5440b1f78c338f9adb88496538f2b3",
+    "services/media-storage/src/media_storage/api/admin_router.py": "544dc2d4a1104c7b0942306d6107c7d4fe925d73",
+    "services/media-storage/src/media_storage/api/health_router.py": "7c8d0dff1b3f8877eb5b4a4f2093f8173b3adf6f",
+    "services/media-storage/src/media_storage/api/router.py": "4405e66983d02c96397e541557f13bcb2a109b7b",
+    "services/media-storage/src/media_storage/api/schemas.py": "6c430f5dd706c6cb7ad25b08f0a4a0ecd4ac33d7",
+    "services/messaging-gateway/src/messaging_gateway/api/__init__.py": "5733f0a27f5e9bb1064ce9fa79b1ec0117174601",
+    "services/messaging-gateway/src/messaging_gateway/api/admin_router.py": "93f966b9875b9d65e463b9b33660c9457cc670ea",
+    "services/messaging-gateway/src/messaging_gateway/api/dependencies.py": "8431709b55855bea65f4defcd50a7a654dbf8620",
+    "services/messaging-gateway/src/messaging_gateway/api/health_router.py": "b9ce34a4a35f555704143e9a15cd7bd8572fa93f",
+    "services/messaging-gateway/src/messaging_gateway/api/router.py": "df01776f916e66a8c0f99847874981ec2abecbf5",
+    "services/messaging-gateway/src/messaging_gateway/api/schemas.py": "ec581bb5315e05a135dfb59d5db37c05d9698317",
+    "services/orders-payments/src/orders_payments/api/__init__.py": "f7a042cc2faee9396dd3f96ff5360a213629c330",
+    "services/orders-payments/src/orders_payments/api/_deps.py": "f999c192ad16dc6a8dd7e933acfe00310ab751f2",
+    "services/orders-payments/src/orders_payments/api/admin_router.py": "eeb34332c1ae0feff5d5542c286df548e52d689b",
+    "services/orders-payments/src/orders_payments/api/health_router.py": "97e9f85d3a59ebc4a348c9d4c0cf1e6270b13234",
+    "services/orders-payments/src/orders_payments/api/router.py": "135c08e8a9e9b0bdf012bcc86fb1b5061789a213",
+    "services/orders-payments/src/orders_payments/api/schemas.py": "0f6f7b0fa5cfe2ac6afefc41ce39e3af5e7b7063",
+    "services/orders-payments/src/orders_payments/api/webhook_router.py": "12585f9991e48f23d6b24865890b7f83c557381d",
+    "services/voice-speech/src/voice_speech/api/__init__.py": "d71fec537b74204e2afaca98dc96879e23cdda98",
+    "services/voice-speech/src/voice_speech/api/admin_router.py": "7df4e6f0f286ef088a9bdf7a4032de9ebf45efb0",
+    "services/voice-speech/src/voice_speech/api/health_router.py": "4a6435a984c70cb542c46636109d36c1e878546e",
+    "services/voice-speech/src/voice_speech/api/router.py": "afc79c247a88de5da20ef827115540a8af7ae451",
+    "services/voice-speech/src/voice_speech/api/schemas.py": "fe6e58699f637aef1afce128ba5e14f0a7624aab"
+   },
+   "verified": true,
+   "doc_sha1": "cdf16d3072b0e493b1202014faf080b32b0e669c"
+  },
+  "cross-cutting/auth": {
+   "title": "Cross-Cutting Authentication and Security",
+   "kind": "cross-cutting",
+   "covers": [
+    "libs/shared/src/shared/auth.py",
+    "libs/shared/src/shared/http_client.py"
+   ],
+   "files": {
+    "libs/shared/src/shared/auth.py": "1caa058a8ffdf140acebb5622d1c55cfafd28c01",
+    "libs/shared/src/shared/http_client.py": "95b7861cb418bd79f213d0916cbc71d3f9409a21"
+   },
+   "verified": true,
+   "doc_sha1": "60163d8596b05e31c4ac7120860a1a1ed1c1bd21"
+  },
+  "cross-cutting/build-test-deploy": {
+   "title": "Build, Test, Lint, and Local Deployment",
+   "kind": "cross-cutting",
+   "covers": [
+    "pyproject.toml",
+    "Makefile",
+    "docker-compose.yml",
+    ".github/workflows/ci.yml"
+   ],
+   "files": {
+    ".github/workflows/ci.yml": "07582f49ce8639b779b129bcafce89a70ccf43d2",
+    "Makefile": "ae025e6b257b26e24b205d9902dd4ca428c34cd6",
+    "docker-compose.yml": "79b28c8a8b942f947404870cea87e1111306bc5a",
+    "pyproject.toml": "53c8ff6dd77c20740ffed71b8a7588d50f9bfa8a"
+   },
+   "verified": true,
+   "doc_sha1": "6867c8b296730085d657accacc5d387aa8617b33"
+  },
+  "cross-cutting/config-env": {
+   "title": "Cross-Cutting Configuration and Environment Variables",
+   "kind": "cross-cutting",
+   "covers": [
+    ".env.example",
+    "docker-compose.yml",
+    "libs/shared/src/shared/auth.py",
+    "libs/shared/src/shared/alerts.py",
+    "services/*/src/*/settings.py"
+   ],
+   "files": {
+    "docker-compose.yml": "79b28c8a8b942f947404870cea87e1111306bc5a",
+    "libs/shared/src/shared/alerts.py": "306080adf310f9095aadf46502ebcfd9a518268e",
+    "libs/shared/src/shared/auth.py": "1caa058a8ffdf140acebb5622d1c55cfafd28c01",
+    "services/astrology-kundli/src/astrology_kundli/settings.py": "3d657b177b2def331d5d6dd50b44144e08266957",
+    "services/conversation-brain/src/conversation_brain/settings.py": "a48136c8ac112d44c6ecef871a4f3d6c90f12062",
+    "services/llm/src/llm_service/settings.py": "c40b9869ace9d0e9b49862d1b9d0b4f04388199d",
+    "services/media-storage/src/media_storage/settings.py": "41f4216b1f219a8f59673b25d9eb92918d31113f",
+    "services/messaging-gateway/src/messaging_gateway/settings.py": "ec72cee722adbaa376178681f46f869d210708a3",
+    "services/orders-payments/src/orders_payments/settings.py": "1319e8fb197c6a3859d59cedb363db3ebc0e3de3",
+    "services/voice-speech/src/voice_speech/settings.py": "6bff44a0588104552949cccf9bff5e4c358601cb"
+   },
+   "verified": true,
+   "doc_sha1": "4cbd1914ff26661e24953ab7bf7cc123f2ddf0d9"
+  },
+  "cross-cutting/data-model": {
+   "title": "Cross-Cutting Data Model",
+   "kind": "cross-cutting",
+   "covers": [
+    "infra/postgres/init-dbs.sql",
+    "services/*/src/*/adapters/db/models.py",
+    "libs/shared/src/shared/kv_store.py",
+    "libs/shared/src/shared/config_store.py"
+   ],
+   "files": {
+    "infra/postgres/init-dbs.sql": "3765d46734e5da7534b8ecad2624a119113c6436",
+    "libs/shared/src/shared/config_store.py": "475fc27d10820d387de04177715bcb90533a60f2",
+    "libs/shared/src/shared/kv_store.py": "3929cd291df4704b3690f20b869271368ac6bcb8",
+    "services/astrology-kundli/src/astrology_kundli/adapters/db/models.py": "31826f02992b1fe6a28b28828437f60a0f1c26c0",
+    "services/conversation-brain/src/conversation_brain/adapters/db/models.py": "87ee3f7a7a7dba37bb3288c6a4726cc5061d6e95",
+    "services/llm/src/llm_service/adapters/db/models.py": "53aa517ef4e62157e5e66c740cb438e72564dc16",
+    "services/media-storage/src/media_storage/adapters/db/models.py": "af92d6c73f580c074a61b6f5b56cd20adea0e6e6",
+    "services/messaging-gateway/src/messaging_gateway/adapters/db/models.py": "184e55eb5e606aad9ac18b22d87cbbdf00c73b2c",
+    "services/orders-payments/src/orders_payments/adapters/db/models.py": "ce3f7240f8803215441a80ef893612198b26065e",
+    "services/voice-speech/src/voice_speech/adapters/db/models.py": "bf324386a364e8c2da3b60fd65571aa7b7c0b904"
+   },
+   "verified": true,
+   "doc_sha1": "14a5d949916cabe4e140a60c705b6443c0059325"
+  },
+  "cross-cutting/errors-logging": {
+   "title": "Cross-Cutting Errors, Logging, and Alerts",
+   "kind": "cross-cutting",
+   "covers": [
+    "libs/shared/src/shared/errors.py",
+    "libs/shared/src/shared/envelope.py",
+    "libs/shared/src/shared/logging.py",
+    "libs/shared/src/shared/alerts.py"
+   ],
+   "files": {
+    "libs/shared/src/shared/alerts.py": "306080adf310f9095aadf46502ebcfd9a518268e",
+    "libs/shared/src/shared/envelope.py": "549f66f31d473a3ede893c77222740c2b53e087c",
+    "libs/shared/src/shared/errors.py": "ae63abe202a82d2d081490958092e68a91fac3c1",
+    "libs/shared/src/shared/logging.py": "d1167c5b73a6afc5600ae16372fb3c3c18f203ff"
+   },
+   "verified": true,
+   "doc_sha1": "3d51038db46bcc92ff8c2f358e70c1627cbb7159"
+  },
+  "gaps": {
+   "title": "Known Gaps, Unknowns, and Cross-Module Open Questions",
+   "kind": "gaps",
+   "covers": [
+    "pyproject.toml"
+   ],
+   "files": {
+    "pyproject.toml": "53c8ff6dd77c20740ffed71b8a7588d50f9bfa8a"
+   },
+   "verified": true,
+   "doc_sha1": "3516c52d5fc9bccd3ab2ce94218f4a196673d504"
+  },
+  "modules/astrology-kundli-adapters": {
+   "title": "Astrology & Kundli Adapters and Migrations",
+   "kind": "module",
+   "covers": [
+    "services/astrology-kundli/src/*/adapters/**",
+    "services/astrology-kundli/alembic/**"
+   ],
+   "files": {
+    "services/astrology-kundli/alembic/env.py": "351cf8a4cfb0d78fd94f33888c76bf636eb2c0c9",
+    "services/astrology-kundli/alembic/versions/0001_initial_astrology_schema.py": "4148c65fa0620b47a801a071596d35936e74580e",
+    "services/astrology-kundli/src/astrology_kundli/adapters/__init__.py": "926290837d1b6bf0e65c6698b005853ddae47897",
+    "services/astrology-kundli/src/astrology_kundli/adapters/clients/__init__.py": "e490a0e53f1f8e99035d19a3fd220b5736960de0",
+    "services/astrology-kundli/src/astrology_kundli/adapters/clients/fake_media_storage_client.py": "397cee4406993bb1d67b1851463fe84cac7a108d",
+    "services/astrology-kundli/src/astrology_kundli/adapters/clients/media_storage_client.py": "0e509a1c00b2de266220e0029440c8d33454b4e6",
+    "services/astrology-kundli/src/astrology_kundli/adapters/db/__init__.py": "c87abde5e052ba70215d7cfbf038665353394944",
+    "services/astrology-kundli/src/astrology_kundli/adapters/db/models.py": "31826f02992b1fe6a28b28828437f60a0f1c26c0",
+    "services/astrology-kundli/src/astrology_kundli/adapters/db/repositories.py": "9ab7f35459f5451fe557117fffbac7e7a6c6126b",
+    "services/astrology-kundli/src/astrology_kundli/adapters/db/uow.py": "9e3f6bd170da07d03551dd6910aa9154692980e5",
+    "services/astrology-kundli/src/astrology_kundli/adapters/providers/__init__.py": "9afd127065afe4658b488a93ef0281fa5b8b6d58",
+    "services/astrology-kundli/src/astrology_kundli/adapters/providers/fake_engine.py": "45efbcd87aec0478238d1d2af2d8131c52ef09c4",
+    "services/astrology-kundli/src/astrology_kundli/adapters/providers/fake_renderer.py": "638760ab15b75639fd8033ce8b3aa184dfdfecee",
+    "services/astrology-kundli/src/astrology_kundli/adapters/providers/json_gazetteer.py": "49a3bf40668ba39982a5f3468de16067e7ce53c6",
+    "services/astrology-kundli/src/astrology_kundli/adapters/providers/pillow_renderer.py": "7f53adaebecd98b928489576887dfa90e8bef9fb",
+    "services/astrology-kundli/src/astrology_kundli/adapters/providers/prokerala_engine.py": "65b672467015a2f08b20077e03c634624f627231",
+    "services/astrology-kundli/src/astrology_kundli/adapters/providers/swisseph_engine.py": "edc5ca9b1fabcb2789a3682448cc5c38efcde6ec"
+   },
+   "verified": true,
+   "doc_sha1": "956eea7e89786e1f09e8027bd38b0cd116bd5c07"
+  },
+  "modules/astrology-kundli-application": {
+   "title": "Astrology Kundli Application Layer",
+   "kind": "module",
+   "covers": [
+    "services/astrology-kundli/src/*/application/**"
+   ],
+   "files": {
+    "services/astrology-kundli/src/astrology_kundli/application/__init__.py": "9899f6d9298d7ca78b77f9bf281e3a14809aa406",
+    "services/astrology-kundli/src/astrology_kundli/application/admin_use_case.py": "535118ac450a0e5686cd59e4855131024fda6a48",
+    "services/astrology-kundli/src/astrology_kundli/application/dto.py": "e8f42e7290eb40ed206e3bcbac08a4142b874ca2",
+    "services/astrology-kundli/src/astrology_kundli/application/generate_chart_image_use_case.py": "0c360b74a125e2d36c561c4e0506597b6734b315",
+    "services/astrology-kundli/src/astrology_kundli/application/get_kundli_use_case.py": "396398685d1dc5345aa8d7deb66ddbdd68f6a4d8",
+    "services/astrology-kundli/src/astrology_kundli/application/get_or_create_kundli_use_case.py": "737addb3299eeeeaae66ff4ca7a8e8bffe207fcb",
+    "services/astrology-kundli/src/astrology_kundli/application/get_transits_use_case.py": "f929bb0a0dd7bc5786decd8e16695e7df9d1e1a5",
+    "services/astrology-kundli/src/astrology_kundli/application/quota_and_fallback.py": "71b37c75edc65a26824d89e5d8d3b9709f18f9db",
+    "services/astrology-kundli/src/astrology_kundli/application/refresh_daily_transits_use_case.py": "32d99084178690a09a5cd584c394881302c73541",
+    "services/astrology-kundli/src/astrology_kundli/application/resolve_location_use_case.py": "abbb35889e8edafec46e065ba3b8f778d5ff5969",
+    "services/astrology-kundli/src/astrology_kundli/application/saturn_transit.py": "a42144c9642760c23f98fe267751d4283edb4b48"
+   },
+   "verified": true,
+   "doc_sha1": "6d07dcf62a10633945acfe61717369b90084ec5b"
+  },
+  "modules/astrology-kundli-domain": {
+   "title": "Astrology Kundli Domain and Ports",
+   "kind": "module",
+   "covers": [
+    "services/astrology-kundli/src/*/domain/**",
+    "services/astrology-kundli/src/*/ports/**"
+   ],
+   "files": {
+    "services/astrology-kundli/src/astrology_kundli/domain/__init__.py": "11bf2fc1b32a4ddf1056d4561c18752eed7af4fb",
+    "services/astrology-kundli/src/astrology_kundli/domain/chart_assembly.py": "ce6c2061ba854fec7bd425f3febb3bf4c45b2fdb",
+    "services/astrology-kundli/src/astrology_kundli/domain/dasha.py": "a43737471468d09c02a43c4c0b6001618d01acfc",
+    "services/astrology-kundli/src/astrology_kundli/domain/entities.py": "d015ca3e9b16112dab5771949a61edc51d1d14dd",
+    "services/astrology-kundli/src/astrology_kundli/domain/errors.py": "32c659e731cdc26e2d781b7cbd43f9c951617463",
+    "services/astrology-kundli/src/astrology_kundli/domain/fingerprint.py": "1ad942f1bb3575a7d4460b80b434256c0c5fbbe8",
+    "services/astrology-kundli/src/astrology_kundli/domain/transits.py": "b95bf0be1bf3e7d3c63cba907641888c1f554b68",
+    "services/astrology-kundli/src/astrology_kundli/domain/validation.py": "b9f7215e571685685b6892eb1db431a73c8f9514",
+    "services/astrology-kundli/src/astrology_kundli/domain/vedic_rules.py": "43745a645632054c95e3aedf8a8754743024fcf6",
+    "services/astrology-kundli/src/astrology_kundli/domain/yogas.py": "f38376d4745aa5c166b5fcb047299d7ac27697a1",
+    "services/astrology-kundli/src/astrology_kundli/ports/__init__.py": "282b34478c745765270ff80dff299bc5fd2337e9",
+    "services/astrology-kundli/src/astrology_kundli/ports/calculation_engine.py": "949a0c0b4b418b21c9fe9572d478708bfeb67ce3",
+    "services/astrology-kundli/src/astrology_kundli/ports/chart_renderer.py": "6a727474867fdc941989538ad8e4c554e80b731d",
+    "services/astrology-kundli/src/astrology_kundli/ports/clients.py": "fd6af379a1f14ce5ee682efeeec41fd5525b1b09",
+    "services/astrology-kundli/src/astrology_kundli/ports/gazetteer.py": "e222a66ee3be3b464e922d668b282d1a7a92de8b",
+    "services/astrology-kundli/src/astrology_kundli/ports/repositories.py": "bd967a2d3f2556f89c6a6a42b1d17ac9bbb37ef2"
+   },
+   "verified": true,
+   "doc_sha1": "f3d9251b1499d5d2f8585037760d4c006b6db6b1"
+  },
+  "modules/astrology-kundli-entry": {
+   "title": "Astrology & Kundli Service \u2014 Entry, API, Worker & Config",
+   "kind": "module",
+   "covers": [
+    "services/astrology-kundli/*",
+    "services/astrology-kundli/src/*/*.py",
+    "services/astrology-kundli/src/*/api/**",
+    "services/astrology-kundli/src/*/worker/**"
+   ],
+   "files": {
+    "services/astrology-kundli/Dockerfile": "86b4fc10ef62628933ebea566ed15509173528c8",
+    "services/astrology-kundli/README.md": "cea9bbc09ff8dc9855f2f2b10c64f196ad0a25d2",
+    "services/astrology-kundli/alembic.ini": "4fb494448a1b253ae4d7f783fba518fe5466ada8",
+    "services/astrology-kundli/pyproject.toml": "c4ff4923f3663914a6a26dc15c122fd7fe3c7f26",
+    "services/astrology-kundli/src/astrology_kundli/__init__.py": "a415607009a1eb25c07a844cb82f5d2202509eed",
+    "services/astrology-kundli/src/astrology_kundli/api/__init__.py": "f3720b51cca4201f39aef0270c296abfb7715bf5",
+    "services/astrology-kundli/src/astrology_kundli/api/admin_router.py": "36bf96bb7140f3bc1e3a640ba74f2a1365331aad",
+    "services/astrology-kundli/src/astrology_kundli/api/health_router.py": "da24916c1c3c5352dced1792d8f68f03d8cd0953",
+    "services/astrology-kundli/src/astrology_kundli/api/router.py": "fc60914c6a9be49608a33a967791d23d79f8d38c",
+    "services/astrology-kundli/src/astrology_kundli/api/schemas.py": "5d09eb50636e30f28bf7d7245224f8e69dc45dac",
+    "services/astrology-kundli/src/astrology_kundli/bootstrap.py": "2d25145d15a44b0af803162db9f676286936dcca",
+    "services/astrology-kundli/src/astrology_kundli/main.py": "ec6993f1c53b368f32bbfecb583ef70fe2bc6112",
+    "services/astrology-kundli/src/astrology_kundli/settings.py": "3d657b177b2def331d5d6dd50b44144e08266957",
+    "services/astrology-kundli/src/astrology_kundli/worker/__init__.py": "a7cd44824f1d4a0918f4baff14da03c842155164",
+    "services/astrology-kundli/src/astrology_kundli/worker/runner.py": "059d708c7e88bb69221739666839394347a0473a",
+    "services/astrology-kundli/src/astrology_kundli/worker/tasks.py": "7d54ed877b4267da610877d171c9047581d48c54"
+   },
+   "verified": true,
+   "doc_sha1": "241da4c81b5e5f098f510ef61648752c4b8533cc"
+  },
+  "modules/conversation-brain-adapters-1": {
+   "title": "Conversation Brain Adapters \u2014 Database Migrations & HTTP Clients",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/alembic/env.py",
+    "services/conversation-brain/alembic/versions/0001_initial_brain_schema.py",
+    "services/conversation-brain/src/conversation_brain/adapters/__init__.py",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/__init__.py",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/_json.py",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/astrology_client.py",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/fakes.py",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/gateway_client.py",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/llm_client.py",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/media_client.py",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/orders_client.py",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/voice_client.py",
+    "services/conversation-brain/src/conversation_brain/adapters/db/__init__.py"
+   ],
+   "files": {
+    "services/conversation-brain/alembic/env.py": "4a2fa8f02647f834e4aa982d5975cf1c94268d6a",
+    "services/conversation-brain/alembic/versions/0001_initial_brain_schema.py": "93d079073e67e1a623b48f3abdfceef253ad666a",
+    "services/conversation-brain/src/conversation_brain/adapters/__init__.py": "0a006c51de8fc9e66dd38519e041abceec2b4956",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/__init__.py": "75c7c361c98b1cbccf71e2dd9073680264275b3b",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/_json.py": "d56a82ffb92390c8ec77eddd417213b6ba7c84cf",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/astrology_client.py": "8754f2dee7e7cb0b94a6334ecc21f4d2f698a44a",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/fakes.py": "d31c8e493a52e721eeb2c8a1cfca93b864f66c94",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/gateway_client.py": "92e8c72a4b4aae5bf22d390e33ef0ebcc91d0da3",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/llm_client.py": "e63734d1319633267ecce05ea0cf937ccdf6c57c",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/media_client.py": "b4c2310e6d5fad6b454dcee620f28ca3d33ca2b1",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/orders_client.py": "fc75eaabc6a31798401d32157ecc57b3d028ac98",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/voice_client.py": "2f4aeaaa3d5e71f9ec8bee26fb00278d93b6684f",
+    "services/conversation-brain/src/conversation_brain/adapters/db/__init__.py": "c59b97b8238bf9d6128152f7ca99638a9c53ea21"
+   },
+   "verified": true,
+   "doc_sha1": "e4eb7e865df9f07297e9a6e23c29f3cb01343f87"
+  },
+  "modules/conversation-brain-adapters-2": {
+   "title": "Conversation Brain DB & Scripture Provider Adapters",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/src/conversation_brain/adapters/db/models.py",
+    "services/conversation-brain/src/conversation_brain/adapters/db/repositories.py",
+    "services/conversation-brain/src/conversation_brain/adapters/db/uow.py",
+    "services/conversation-brain/src/conversation_brain/adapters/providers/__init__.py",
+    "services/conversation-brain/src/conversation_brain/adapters/providers/fake_scripture_adapter.py",
+    "services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py"
+   ],
+   "files": {
+    "services/conversation-brain/src/conversation_brain/adapters/db/models.py": "87ee3f7a7a7dba37bb3288c6a4726cc5061d6e95",
+    "services/conversation-brain/src/conversation_brain/adapters/db/repositories.py": "8caa6cb156d1cd4eb8076574924bea4e62d9db2b",
+    "services/conversation-brain/src/conversation_brain/adapters/db/uow.py": "d082de2d1ab4f9bff8b5a765d1e4138ad98dbf4f",
+    "services/conversation-brain/src/conversation_brain/adapters/providers/__init__.py": "0a43293320ff2a2c50ef0a95d115831beb1821a4",
+    "services/conversation-brain/src/conversation_brain/adapters/providers/fake_scripture_adapter.py": "e0755f1d1285859c05ab69054dea9880490fc656",
+    "services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py": "2582003bb9eb8c55ce76419f82af6978cd8d0237"
+   },
+   "verified": true,
+   "doc_sha1": "0ef43ad05acfd89b738ea2b4cecac293baffaa58"
+  },
+  "modules/conversation-brain-application-1": {
+   "title": "Conversation Brain Application Layer (Part 1)",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/src/conversation_brain/application/__init__.py",
+    "services/conversation-brain/src/conversation_brain/application/admin_user_use_case.py",
+    "services/conversation-brain/src/conversation_brain/application/birth_collection_service.py",
+    "services/conversation-brain/src/conversation_brain/application/chart_reuse_service.py",
+    "services/conversation-brain/src/conversation_brain/application/compaction_service.py",
+    "services/conversation-brain/src/conversation_brain/application/credits_released_use_case.py",
+    "services/conversation-brain/src/conversation_brain/application/crisis_checkin_use_case.py",
+    "services/conversation-brain/src/conversation_brain/application/delayed_flow_use_case.py",
+    "services/conversation-brain/src/conversation_brain/application/delivery_status_use_case.py",
+    "services/conversation-brain/src/conversation_brain/application/dto.py",
+    "services/conversation-brain/src/conversation_brain/application/hold_settlement_outbox_use_case.py",
+    "services/conversation-brain/src/conversation_brain/application/payment_confirmed_use_case.py"
+   ],
+   "files": {
+    "services/conversation-brain/src/conversation_brain/application/__init__.py": "ce046bcba9cc7d0b8e9d3aa00b0dc2f599c0fdb0",
+    "services/conversation-brain/src/conversation_brain/application/admin_user_use_case.py": "ab270e228680c1810b0b587fbfdd6053bdfd2857",
+    "services/conversation-brain/src/conversation_brain/application/birth_collection_service.py": "835cfe8bc64af35136898d7d94ebacad17dc85e7",
+    "services/conversation-brain/src/conversation_brain/application/chart_reuse_service.py": "a8911cfb6bcee0081ef2be57f0ac5e0d632ce3c5",
+    "services/conversation-brain/src/conversation_brain/application/compaction_service.py": "811c698ae14b854942255902ab74dcc4b557c0f3",
+    "services/conversation-brain/src/conversation_brain/application/credits_released_use_case.py": "e74ff43b02322958db6d1140ebb674b2042b762a",
+    "services/conversation-brain/src/conversation_brain/application/crisis_checkin_use_case.py": "24ca7b548b5f1955742aaf320a0be49850cc1abe",
+    "services/conversation-brain/src/conversation_brain/application/delayed_flow_use_case.py": "f0d9fcc402fa9212ce2ff847c4dc58749786545c",
+    "services/conversation-brain/src/conversation_brain/application/delivery_status_use_case.py": "61d3fcdc5ff9f6dd8eb56c64f667cdc3b1cbad22",
+    "services/conversation-brain/src/conversation_brain/application/dto.py": "87d83f1526757d551ad95d11d55f697b57be758f",
+    "services/conversation-brain/src/conversation_brain/application/hold_settlement_outbox_use_case.py": "399edaef185e17d521026f6ce333028d30bbaeb0",
+    "services/conversation-brain/src/conversation_brain/application/payment_confirmed_use_case.py": "70469efbaaadef438f871122172d443232f57f06"
+   },
+   "verified": true,
+   "doc_sha1": "da67b60356f5c6594481fc2389bc150e79372bf7"
+  },
+  "modules/conversation-brain-application-2": {
+   "title": "Conversation Brain \u2014 ProcessTurnUseCase",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py"
+   ],
+   "files": {
+    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "432bef7dc787bcff53cb7edab6d25b98ddf69043"
+   },
+   "verified": true,
+   "doc_sha1": "e6a8c760bc3773977f623ccdda15991c2f9f24be"
+  },
+  "modules/conversation-brain-application-3": {
+   "title": "Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial)",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py",
+    "services/conversation-brain/src/conversation_brain/application/receive_turn_use_case.py",
+    "services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py"
+   ],
+   "files": {
+    "services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py": "256f770819d067aa4013552727791ca0815d8f71",
+    "services/conversation-brain/src/conversation_brain/application/receive_turn_use_case.py": "1c47e7b43f103753ebd9fc7035b4240733274d3c",
+    "services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py": "a324b00741feddc14288d650e6e876367c127dc5"
+   },
+   "verified": true,
+   "doc_sha1": "39387fa28e6861346dfae764dcf61ee49c8bbc00"
+  },
+  "modules/conversation-brain-domain-1-models-gates": {
+   "title": "Conversation Brain Domain \u2014 Models, Errors, Config, Compaction & Safety Gates",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/src/conversation_brain/domain/__init__.py",
+    "services/conversation-brain/src/conversation_brain/domain/entities.py",
+    "services/conversation-brain/src/conversation_brain/domain/errors.py",
+    "services/conversation-brain/src/conversation_brain/domain/config_rules.py",
+    "services/conversation-brain/src/conversation_brain/domain/compaction_rules.py",
+    "services/conversation-brain/src/conversation_brain/domain/crisis_gate.py",
+    "services/conversation-brain/src/conversation_brain/domain/priority_gates.py",
+    "services/conversation-brain/src/conversation_brain/domain/persona_guardrails.py"
+   ],
+   "files": {
+    "services/conversation-brain/src/conversation_brain/domain/__init__.py": "0a3c6297db15c578ea39969dbae94a777aaea88b",
+    "services/conversation-brain/src/conversation_brain/domain/compaction_rules.py": "b4f22432aef370bb5d043707c0d792f45b959147",
+    "services/conversation-brain/src/conversation_brain/domain/config_rules.py": "4f97131d53d8b77e650bb7aac6e12abb579aecaa",
+    "services/conversation-brain/src/conversation_brain/domain/crisis_gate.py": "a334c69e1a8d4266c8a5c25de655ed0633de6103",
+    "services/conversation-brain/src/conversation_brain/domain/entities.py": "25afe83516b4d336e07363750a6a2d1e2809f6f1",
+    "services/conversation-brain/src/conversation_brain/domain/errors.py": "a8ae7357390bfd55779a355289a5b012565f2c5a",
+    "services/conversation-brain/src/conversation_brain/domain/persona_guardrails.py": "ba017ed877b1eeee31dd690718dd77564f5b3958",
+    "services/conversation-brain/src/conversation_brain/domain/priority_gates.py": "b8db8ed894c130fd9c63d5f515e091afbdee435a"
+   },
+   "verified": true,
+   "doc_sha1": "1c39b5fa3eae8b4d3e04f1b911262b173bb1d00d"
+  },
+  "modules/conversation-brain-domain-1-rules-flows": {
+   "title": "Conversation Brain Domain \u2014 Birth, Language, Paywall, Probing Rules & Flows",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/src/conversation_brain/domain/birth_rules.py",
+    "services/conversation-brain/src/conversation_brain/domain/language_rules.py",
+    "services/conversation-brain/src/conversation_brain/domain/paywall_rules.py",
+    "services/conversation-brain/src/conversation_brain/domain/probing_rules.py",
+    "services/conversation-brain/src/conversation_brain/domain/flows/__init__.py",
+    "services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py",
+    "services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py",
+    "services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py"
+   ],
+   "files": {
+    "services/conversation-brain/src/conversation_brain/domain/birth_rules.py": "5b150df74609b32bfc2cb8501b69f83faca5cc33",
+    "services/conversation-brain/src/conversation_brain/domain/flows/__init__.py": "03bb66e2883ea4c4dbe87cf1decbcd9ee6f6492b",
+    "services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py": "8c9a23ee8d29c0479644db347abe1c7a3bad8c4d",
+    "services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py": "ed5fa73a93e85d7749057844fe86f70cde12c4c0",
+    "services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py": "713cfc41cc1fd6b19356045ea189f1291e3649d8",
+    "services/conversation-brain/src/conversation_brain/domain/language_rules.py": "d0556e165a4eadfbcab966ac6cac7f893d045cb8",
+    "services/conversation-brain/src/conversation_brain/domain/paywall_rules.py": "13e50e4150743103b4f596e282924d66badceee8",
+    "services/conversation-brain/src/conversation_brain/domain/probing_rules.py": "945c2a33244ac04c76778ff3759f6ec5c1ec140d"
+   },
+   "verified": true,
+   "doc_sha1": "57a663665d875f89d4429d1817e236e2cd2ca301"
+  },
+  "modules/conversation-brain-domain-2": {
+   "title": "Conversation Brain \u2014 Domain Rules, State Machine & Ports",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/src/conversation_brain/domain/reading_rules.py",
+    "services/conversation-brain/src/conversation_brain/domain/script_splitter.py",
+    "services/conversation-brain/src/conversation_brain/domain/state_machine.py",
+    "services/conversation-brain/src/conversation_brain/ports/__init__.py",
+    "services/conversation-brain/src/conversation_brain/ports/clients.py",
+    "services/conversation-brain/src/conversation_brain/ports/providers.py",
+    "services/conversation-brain/src/conversation_brain/ports/repositories.py"
+   ],
+   "files": {
+    "services/conversation-brain/src/conversation_brain/domain/reading_rules.py": "447a5cb4c70a1c202e1bbcfb5aa5dce82449545b",
+    "services/conversation-brain/src/conversation_brain/domain/script_splitter.py": "2b5ec2a1abb5200401276adf28bb0c463478c3ee",
+    "services/conversation-brain/src/conversation_brain/domain/state_machine.py": "29a801eaf58d432bebbb0d2382585541e5b5c313",
+    "services/conversation-brain/src/conversation_brain/ports/__init__.py": "0ee10f865d6316c557017be53f2b356040caf429",
+    "services/conversation-brain/src/conversation_brain/ports/clients.py": "bbbcabd3e4a43b2ca1ca9488df3bcc4e19e3041e",
+    "services/conversation-brain/src/conversation_brain/ports/providers.py": "49cb9f10d79276def4388b78fb839a6ba2d0a3d4",
+    "services/conversation-brain/src/conversation_brain/ports/repositories.py": "30175dd23ea1722770999951dce46efdba007085"
+   },
+   "verified": true,
+   "doc_sha1": "ac276dd1c7a003be2cc077fa886df51f8d48bb0a"
+  },
+  "modules/conversation-brain-entry": {
+   "title": "Conversation Brain Entry, API & Worker Layer",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/*",
+    "services/conversation-brain/src/*/*.py",
+    "services/conversation-brain/src/*/api/**",
+    "services/conversation-brain/src/*/worker/**"
+   ],
+   "files": {
+    "services/conversation-brain/Dockerfile": "aa89eee66966e591291e8e9ed6e6a704ee472f47",
+    "services/conversation-brain/README.md": "65f87ffc1e23d4fc75a4f7b8068005a4473e7e5b",
+    "services/conversation-brain/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
+    "services/conversation-brain/pyproject.toml": "7d626bb6fd9c65556395c3f7dc1323c608728b2c",
+    "services/conversation-brain/src/conversation_brain/__init__.py": "7684d35ac94478710dc89ae62f6e6728355756d4",
+    "services/conversation-brain/src/conversation_brain/api/__init__.py": "703031d84097439a769871005c263dc04779c4ee",
+    "services/conversation-brain/src/conversation_brain/api/admin_router.py": "7dfd1004251870b95e3ab879729bf29edb27af42",
+    "services/conversation-brain/src/conversation_brain/api/health_router.py": "0d1898dd21aa0ad26d7b6e2052cda9da2a34962b",
+    "services/conversation-brain/src/conversation_brain/api/router.py": "f889a7a473a0d07d7e0308f335fbfd010e4e7626",
+    "services/conversation-brain/src/conversation_brain/api/schemas.py": "f8da5d8f6ebfe2d641b6b1ddd8413584e6aeccea",
+    "services/conversation-brain/src/conversation_brain/bootstrap.py": "99a741c3a1e86c50940f28d2d6702b9aba6cb7be",
+    "services/conversation-brain/src/conversation_brain/main.py": "b0b6845a4f0f4ecb81dd71b0b1e3c1be2d14c8b0",
+    "services/conversation-brain/src/conversation_brain/settings.py": "a48136c8ac112d44c6ecef871a4f3d6c90f12062",
+    "services/conversation-brain/src/conversation_brain/worker/__init__.py": "1394bd4fe0a028b43477ee675bd86b0e2587b81d",
+    "services/conversation-brain/src/conversation_brain/worker/runner.py": "411966cc47998b1a532188cbdacebc91731e32e8",
+    "services/conversation-brain/src/conversation_brain/worker/tasks.py": "d47e84204adfcfe04f8e249deffff4611c4c6c15"
+   },
+   "verified": true,
+   "doc_sha1": "92b95860cf5cf4fe0125502c4f8ec0b098c4bfd8"
+  },
+  "modules/eval-cli": {
+   "title": "eval-cli",
+   "kind": "module",
+   "covers": [
+    "tools/**"
+   ],
+   "files": {
+    "tools/eval-cli/README.md": "f4887229c9af87a7bea4168b93bbb4a7b373f0b2",
+    "tools/eval-cli/pyproject.toml": "ddcbdf16b3de01cd70fb8689a2156d506504962d",
+    "tools/eval-cli/src/eval_cli/__init__.py": "217f4c34d4f8f8581fdc794b2e62f74bdb3d056f",
+    "tools/eval-cli/src/eval_cli/cli.py": "e7daef7d50025e5798d1b5aafa8a69d3d13a999a",
+    "tools/eval-cli/src/eval_cli/client.py": "e3a7559183300cf4f9ecabac5b4f54ac0ce2d5ff",
+    "tools/eval-cli/src/eval_cli/runner.py": "4a6f748a54edb7a76bab27197062a945dafc0350",
+    "tools/eval-cli/src/eval_cli/schemas.py": "3a4e1da7397e3e438d11cd10934d6de457a1d97e",
+    "tools/eval-cli/tests/contract/test_eval_cli_contract.py": "8f3d88f8fac6e6aa1ed5c80d483005044e607b03",
+    "tools/eval-cli/tests/integration/conftest.py": "c7df2bd318c5ca664bec9211c8e23054f8d75795",
+    "tools/eval-cli/tests/integration/test_eval_cli_llm_integration.py": "369b9cb935c7d8b08a00b43f0a0862079531167e",
+    "tools/eval-cli/tests/unit/test_eval_cli.py": "fc31bda92eac29290e21909e4e3331bfdf904922"
+   },
+   "verified": true,
+   "doc_sha1": "92117b319152048dd4f13b2b6e1fe43e192ae77a"
+  },
+  "modules/llm-adapters": {
+   "title": "LLM Service Adapters and Alembic Migrations",
+   "kind": "module",
+   "covers": [
+    "services/llm/src/*/adapters/**",
+    "services/llm/alembic/**"
+   ],
+   "files": {
+    "services/llm/alembic/env.py": "1b08ef34d7cc86b18e284178ec12861b31f280a7",
+    "services/llm/alembic/versions/0001_initial_llm_tables.py": "7e3efa6c1f612695479522c66872863cb6d304fe",
+    "services/llm/src/llm_service/adapters/__init__.py": "5c910783d0b3a920fe76e7a58ec5a7d1c36019b3",
+    "services/llm/src/llm_service/adapters/crypto/__init__.py": "67028d60abebda4c0ba621a74c0bbaf5944ec888",
+    "services/llm/src/llm_service/adapters/crypto/fernet_cipher.py": "453d71c030ea79a0fc9e496003f6d3539b21ee79",
+    "services/llm/src/llm_service/adapters/db/__init__.py": "91fdfcbe594c0854f957b7770bd436a9e6e4f85b",
+    "services/llm/src/llm_service/adapters/db/circuit_breaker_store.py": "046686bbf8d67834f80bc8a66c2086e7510f288c",
+    "services/llm/src/llm_service/adapters/db/fake_uow.py": "10f61d37e6fc7f778f261c299f14b9bf0033363c",
+    "services/llm/src/llm_service/adapters/db/models.py": "53aa517ef4e62157e5e66c740cb438e72564dc16",
+    "services/llm/src/llm_service/adapters/db/repositories.py": "14422b85bf1122e06b5df11afb61833deb02e15b",
+    "services/llm/src/llm_service/adapters/db/seed.py": "69852c5f6b35c8eb413157a2bfeb4e82e058cbea",
+    "services/llm/src/llm_service/adapters/db/uow.py": "f29aca85d8fbf8c7dc90fe4b2065734a8e6400fb",
+    "services/llm/src/llm_service/adapters/providers/__init__.py": "973d17e6fb521c470f3da442a89e9d590fe4ac0e",
+    "services/llm/src/llm_service/adapters/providers/_http_common.py": "a146200b7720949f92cbe3f034522adbd131175f",
+    "services/llm/src/llm_service/adapters/providers/_openai_compat.py": "a9dffbd30be0f424bb2e8cf24229ffef4b26e25a",
+    "services/llm/src/llm_service/adapters/providers/anthropic_adapter.py": "0809f4bf1326a0f9c459dadf1a925aaefdc20e7b",
+    "services/llm/src/llm_service/adapters/providers/cerebras_adapter.py": "5d1d118fb2e3704dc9719000470b737a32bc1864",
+    "services/llm/src/llm_service/adapters/providers/fake_provider.py": "93ed9addfbbb6cc65eae126c3873871ff871d2cb",
+    "services/llm/src/llm_service/adapters/providers/gemini_adapter.py": "82408ed9a78b17d58bcbe6b02743dac710a59c32",
+    "services/llm/src/llm_service/adapters/providers/groq_adapter.py": "f99f535abeba4843356b9b67a5f471a60c01ce7b",
+    "services/llm/src/llm_service/adapters/providers/openai_adapter.py": "db702572f5f2657dbc02e7e0e641ae4a507dc305"
+   },
+   "verified": true,
+   "doc_sha1": "93b36c1a07ab78c9bf017817788d6ae19cfdb9e7"
+  },
+  "modules/llm-application": {
+   "title": "LLM Service Application Layer",
+   "kind": "module",
+   "covers": [
+    "services/llm/src/*/application/**"
+   ],
+   "files": {
+    "services/llm/src/llm_service/application/__init__.py": "af2718b4ae14fa956efc39c1fd2f9133be180e3d",
+    "services/llm/src/llm_service/application/admin_config_use_case.py": "b17c447deff9484322e0b387e64becf934e43ec8",
+    "services/llm/src/llm_service/application/cache_cleanup_use_case.py": "b7f63c7c18cc0b72b7d607c7f4e5d82d933922dd",
+    "services/llm/src/llm_service/application/dto.py": "ed1f45e36cf778b8904d9a7556b5e2e757484b2f",
+    "services/llm/src/llm_service/application/generate_use_case.py": "0f6a8eb2e28a47189395bf3f64bf703e9ee8d45a",
+    "services/llm/src/llm_service/application/manage_keys_use_case.py": "59df6a8c61f54adc91271b10435ee9ad68260b1c",
+    "services/llm/src/llm_service/application/metrics_use_case.py": "963c3f135db7fa86f01469fed6fe3c9f70e8d0f4"
+   },
+   "verified": true,
+   "doc_sha1": "c698a2d5cf765e5c69b11c9f7c3c75330048cf7b"
+  },
+  "modules/llm-domain": {
+   "title": "LLM Service Domain and Ports",
+   "kind": "module",
+   "covers": [
+    "services/llm/src/*/domain/**",
+    "services/llm/src/*/ports/**"
+   ],
+   "files": {
+    "services/llm/src/llm_service/domain/__init__.py": "a192bac404f532b81b36d8e425e078acac6d7bf8",
+    "services/llm/src/llm_service/domain/entities.py": "918589a746c6e1cc4f485ada608b9f79514c9a35",
+    "services/llm/src/llm_service/domain/errors.py": "fe3561267fdee2c3453f420e4bd07862fdca6e72",
+    "services/llm/src/llm_service/domain/rules.py": "57fc3c2e42f86136060754f8baccb1d87d2f1925",
+    "services/llm/src/llm_service/domain/state_machine.py": "d7567cd7db82d40b110b7904cd0a837a046b3c94",
+    "services/llm/src/llm_service/ports/__init__.py": "8ecc714e932bc8db956e5a34a3bbb7136ec629e1",
+    "services/llm/src/llm_service/ports/crypto.py": "960177dd497d90fc06bb9027b48f2275b607d54a",
+    "services/llm/src/llm_service/ports/providers.py": "318958f5e60706a923eaadefa0e0ab3c5b655bdd",
+    "services/llm/src/llm_service/ports/repositories.py": "a0a4a04024a9ce169dbacc8df6787bda6e1d6621"
+   },
+   "verified": true,
+   "doc_sha1": "3b6d553405ba9c6de1c19bce50c7730b0b401327"
+  },
+  "modules/llm-entry": {
+   "title": "LLM Service Entry, HTTP API, Bootstrap & Worker",
+   "kind": "module",
+   "covers": [
+    "services/llm/*",
+    "services/llm/src/*/*.py",
+    "services/llm/src/*/api/**",
+    "services/llm/src/*/worker/**"
+   ],
+   "files": {
+    "services/llm/Dockerfile": "56a73504e7b40fd032e10ffef1dbd32207ff1aae",
+    "services/llm/README.md": "ab1cbfbcc376cc25b67a6c42c38ca5928ad7e79e",
+    "services/llm/alembic.ini": "4fb494448a1b253ae4d7f783fba518fe5466ada8",
+    "services/llm/pyproject.toml": "700fb5cd37a8e594e6229e21d1c789006cf84465",
+    "services/llm/src/llm_service/__init__.py": "77df7a2581a02ad14c6152367f94e2cd1e2c2636",
+    "services/llm/src/llm_service/api/__init__.py": "d1f50655995050bfb021337fac06d9d9b17d0ef0",
+    "services/llm/src/llm_service/api/admin_router.py": "55169495c7dccbe888a844ec21b4db7d252cdd19",
+    "services/llm/src/llm_service/api/health_router.py": "898b3130b1ed983a13aeee3714ddfe6011267360",
+    "services/llm/src/llm_service/api/router.py": "97bc8d4d4dabad4d929befcd1bdbebff945da67c",
+    "services/llm/src/llm_service/api/schemas.py": "c9bde557425b6986ed58fa8f9fc646a57e486cc5",
+    "services/llm/src/llm_service/bootstrap.py": "16e8b1d17eea1c338d48d46aec8b4e1df55e4fb5",
+    "services/llm/src/llm_service/main.py": "fa0e7d15fbe9e3b16628c0fef8a2b0ef211d0ae3",
+    "services/llm/src/llm_service/settings.py": "c40b9869ace9d0e9b49862d1b9d0b4f04388199d",
+    "services/llm/src/llm_service/worker/__init__.py": "ed0e276bf09a94ec5435742aa37395e66d19069e",
+    "services/llm/src/llm_service/worker/runner.py": "04b5f3aa5d07d1e4b9c097821927ef870e7ee585",
+    "services/llm/src/llm_service/worker/tasks.py": "1ff7474f115df79b2eaabe59791adba05df479f3"
+   },
+   "verified": true,
+   "doc_sha1": "fef52c09f6992d886891716f281e43a8112ba86e"
+  },
+  "modules/media-storage-adapters": {
+   "title": "Media Storage Adapters and Migrations",
+   "kind": "module",
+   "covers": [
+    "services/media-storage/src/*/adapters/**",
+    "services/media-storage/alembic/**"
+   ],
+   "files": {
+    "services/media-storage/alembic/env.py": "893e7b7bca59031bba2e9fba321fe8bda999fa6b",
+    "services/media-storage/alembic/versions/0001_initial_media_tables.py": "acb4b8bc9685d4efad9d22951c5277df91a641eb",
+    "services/media-storage/src/media_storage/adapters/__init__.py": "f190780068c88c1649d9aa96dd74d5cc577826dd",
+    "services/media-storage/src/media_storage/adapters/db/__init__.py": "9c0325189d7c5ac068c62268c8fd384996ad4994",
+    "services/media-storage/src/media_storage/adapters/db/fake_uow.py": "c9713c534e29912d6d069d1be2930c0a7c4a0bbf",
+    "services/media-storage/src/media_storage/adapters/db/models.py": "af92d6c73f580c074a61b6f5b56cd20adea0e6e6",
+    "services/media-storage/src/media_storage/adapters/db/repositories.py": "4284d7641871d49e6c781337bc269e3f322dbe4b",
+    "services/media-storage/src/media_storage/adapters/db/uow.py": "1bc7764bf0a915792d2ae90b757fb70bc99524ba",
+    "services/media-storage/src/media_storage/adapters/providers/__init__.py": "b2e4d551b52d67196c5d38fe224b50fac71d949e",
+    "services/media-storage/src/media_storage/adapters/providers/fake_source_fetcher.py": "d2e3e62882f79ecbf89eb266d13e42d743c1d70a",
+    "services/media-storage/src/media_storage/adapters/providers/fake_storage.py": "22dd6842db21ec7575ae722419c0bc79ffa6ebc2",
+    "services/media-storage/src/media_storage/adapters/providers/httpx_source_fetcher.py": "12de969fe146cee0623eaf28834a57bb416f1dc0",
+    "services/media-storage/src/media_storage/adapters/providers/local_volume_storage.py": "0315c7cad2dd7f69837aaa5b7e2494080ac4725d"
+   },
+   "verified": true,
+   "doc_sha1": "79bc7dc885db8352091dc71877a295cad87a278e"
+  },
+  "modules/media-storage-application": {
+   "title": "Media Storage Application Layer",
+   "kind": "module",
+   "covers": [
+    "services/media-storage/src/*/application/**"
+   ],
+   "files": {
+    "services/media-storage/src/media_storage/application/__init__.py": "4fdca612fe017bf0e03909b0040551d8824a0c1d",
+    "services/media-storage/src/media_storage/application/admin_use_case.py": "ca9bd126d26643803850f633780d9a2127500a9f",
+    "services/media-storage/src/media_storage/application/cleanup_expired_use_case.py": "95ffba5786e8d76396147911e280e9ed02718b47",
+    "services/media-storage/src/media_storage/application/config_helper.py": "51bdd2bc460743c1a633105c66f5df52288c691c",
+    "services/media-storage/src/media_storage/application/delete_media_use_case.py": "4be8e03285a56a0593ee15ed0b2c5b8f4f81024a",
+    "services/media-storage/src/media_storage/application/download_media_use_case.py": "f2f39ccc81cc06b72dfe88dc8ac5dedf6aaf7f74",
+    "services/media-storage/src/media_storage/application/dto.py": "afd78d2a2d7b6662b2c54cc2be7697f92e60f564",
+    "services/media-storage/src/media_storage/application/get_media_info_use_case.py": "80aa2e3742ef405e1281ba4f885c49288854dc0b",
+    "services/media-storage/src/media_storage/application/idempotency.py": "e52be1f098e9e1fac5db0850e94754fd64a04ca9",
+    "services/media-storage/src/media_storage/application/issue_temp_link_use_case.py": "e82bc8d0c3bfc930a0cdc2b47cd91ca84a2f3f35",
+    "services/media-storage/src/media_storage/application/store_media_use_case.py": "ed44b5fac5fd1c747d1763a22851bfc23896d447"
+   },
+   "verified": true,
+   "doc_sha1": "7ba7b8a26b5df5ffd350a9214e1fd1ac5d09df84"
+  },
+  "modules/media-storage-domain": {
+   "title": "Media Storage Domain and Ports",
+   "kind": "module",
+   "covers": [
+    "services/media-storage/src/*/domain/**",
+    "services/media-storage/src/*/ports/**"
+   ],
+   "files": {
+    "services/media-storage/src/media_storage/domain/__init__.py": "326e3ca03bcf2ccb3f667011d6b87faef8fbf1c0",
+    "services/media-storage/src/media_storage/domain/entities.py": "f67e92c777f340a09fe7c486dcb27bed29bb3301",
+    "services/media-storage/src/media_storage/domain/errors.py": "cc4c7e363a032f8147d57aa5522332e33b495bf1",
+    "services/media-storage/src/media_storage/domain/rules.py": "e843d74ff17be17199fd0f4aa234eeea4ce39372",
+    "services/media-storage/src/media_storage/domain/state_machine.py": "e7fbecb9cddcf745de8dbc5a6ebadb0bd7ea066c",
+    "services/media-storage/src/media_storage/ports/__init__.py": "944c3bdf2b35c4224ca41a1e4dc19df5d12e90fb",
+    "services/media-storage/src/media_storage/ports/providers.py": "b118938b6b1ac2764bf79d14c56cd5cc36090630",
+    "services/media-storage/src/media_storage/ports/repositories.py": "c732eeb9e35c66361f8bcdb42c1872ec1b4a2479"
+   },
+   "verified": true,
+   "doc_sha1": "87498499a36544d5eb0585253fabccfcb17b499b"
+  },
+  "modules/media-storage-entry": {
+   "title": "Media & Storage Service Entry, API, and Worker",
+   "kind": "module",
+   "covers": [
+    "services/media-storage/*",
+    "services/media-storage/src/*/*.py",
+    "services/media-storage/src/*/api/**",
+    "services/media-storage/src/*/worker/**"
+   ],
+   "files": {
+    "services/media-storage/Dockerfile": "e71f88b63ea8c00f5d6b4ea2d8e9eaebd0baddb6",
+    "services/media-storage/README.md": "8c5499f65e6fe47b1ef71011a3695d46c83a0f71",
+    "services/media-storage/alembic.ini": "4fb494448a1b253ae4d7f783fba518fe5466ada8",
+    "services/media-storage/pyproject.toml": "88abea2c832db6b3447776f51bd8182c25dfc759",
+    "services/media-storage/src/media_storage/__init__.py": "d7c7ad7d6254a3d5f7d56682112c6e97c6df1852",
+    "services/media-storage/src/media_storage/api/__init__.py": "884a6be9bb5440b1f78c338f9adb88496538f2b3",
+    "services/media-storage/src/media_storage/api/admin_router.py": "544dc2d4a1104c7b0942306d6107c7d4fe925d73",
+    "services/media-storage/src/media_storage/api/health_router.py": "7c8d0dff1b3f8877eb5b4a4f2093f8173b3adf6f",
+    "services/media-storage/src/media_storage/api/router.py": "4405e66983d02c96397e541557f13bcb2a109b7b",
+    "services/media-storage/src/media_storage/api/schemas.py": "6c430f5dd706c6cb7ad25b08f0a4a0ecd4ac33d7",
+    "services/media-storage/src/media_storage/bootstrap.py": "d4f2b354a4d38578fbe31729ebbc42cca736740b",
+    "services/media-storage/src/media_storage/main.py": "1e6407a0e0d2b3e527a87a7fc88549ebfb32f85d",
+    "services/media-storage/src/media_storage/settings.py": "41f4216b1f219a8f59673b25d9eb92918d31113f",
+    "services/media-storage/src/media_storage/worker/__init__.py": "31f028e8cddd2fe98a1b0075e39901fc78e8bda0",
+    "services/media-storage/src/media_storage/worker/runner.py": "0ace405ba7081a28bbb3527763aea3e047359a8d",
+    "services/media-storage/src/media_storage/worker/tasks.py": "3e33912dc17b3140d3b87e126c448cb71c0e71d9"
+   },
+   "verified": true,
+   "doc_sha1": "2d43c57ffc2963852f9a371cb7ece28c06073792"
+  },
+  "modules/messaging-gateway-adapters": {
+   "title": "Messaging Gateway Adapters and Migrations",
+   "kind": "module",
+   "covers": [
+    "services/messaging-gateway/src/*/adapters/**",
+    "services/messaging-gateway/alembic/**"
+   ],
+   "files": {
+    "services/messaging-gateway/alembic/env.py": "2027cf2f6200a001cce24fa328131a62e93865ec",
+    "services/messaging-gateway/alembic/versions/0001_initial_gateway_schema.py": "ff60aa81bb0838593b9de7ff348fe352d6306cf4",
+    "services/messaging-gateway/src/messaging_gateway/adapters/__init__.py": "d39b07a81d03c01c50170a9a7d402dda8d62cc4a",
+    "services/messaging-gateway/src/messaging_gateway/adapters/clients/__init__.py": "4a8435d036382d5600ca003f302efb39a0ccc299",
+    "services/messaging-gateway/src/messaging_gateway/adapters/clients/_http.py": "4fdea8e5a605acf5ee62394dec745ad9185601f3",
+    "services/messaging-gateway/src/messaging_gateway/adapters/clients/brain_client.py": "251908457c5ea79cfaa202c53d0d8e1b6f249942",
+    "services/messaging-gateway/src/messaging_gateway/adapters/clients/media_storage_client.py": "fb38b8a6474303cbe9331e15979fe5ee02324f56",
+    "services/messaging-gateway/src/messaging_gateway/adapters/clients/voice_speech_client.py": "a2f23fc0db7abc5dbbed6a8f9a4e7dac87d73c78",
+    "services/messaging-gateway/src/messaging_gateway/adapters/db/__init__.py": "1160ab3575e726c3c354dd25cd52521d52941c0a",
+    "services/messaging-gateway/src/messaging_gateway/adapters/db/models.py": "184e55eb5e606aad9ac18b22d87cbbdf00c73b2c",
+    "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py": "d67c01ce7ca0498421b6104418608e14adb929d9",
+    "services/messaging-gateway/src/messaging_gateway/adapters/db/uow.py": "3b8376caf7af219b594692a638731faa2068b1c8",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/__init__.py": "edc680b8230b1322d5205210ffa8627d567ce6ec",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/fake_whatsapp_adapter.py": "485003899242957a606f7d39e22d684911d8d670",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp_adapter.py": "a700175790ffdd5d203dd9821c8d160ccd802991"
+   },
+   "verified": true,
+   "doc_sha1": "f2eef7b11f35e675a4a5fa1380205a656c3e3664"
+  },
+  "modules/messaging-gateway-application": {
+   "title": "Messaging Gateway \u2014 Application Layer",
+   "kind": "module",
+   "covers": [
+    "services/messaging-gateway/src/*/application/**"
+   ],
+   "files": {
+    "services/messaging-gateway/src/messaging_gateway/application/__init__.py": "f8c23d1e6f6373db39288ad62a1cc4eac0c8cb61",
+    "services/messaging-gateway/src/messaging_gateway/application/_helpers.py": "540b3932f0abc118fa642d38ebcb26459bb07141",
+    "services/messaging-gateway/src/messaging_gateway/application/admin_use_cases.py": "2c510966ce4aeef3d9bb8ad841eb996c270fe3d6",
+    "services/messaging-gateway/src/messaging_gateway/application/check_reachability_use_case.py": "1636a5e5b8a2116dea0bb03ec5eebf6af641ba6f",
+    "services/messaging-gateway/src/messaging_gateway/application/dispatch_outbox_use_case.py": "0f54fbd7dd37275893296822889ce63bc5fc640b",
+    "services/messaging-gateway/src/messaging_gateway/application/dto.py": "44e511699b6b681518d2d2d36f5134acb6be66d0",
+    "services/messaging-gateway/src/messaging_gateway/application/fetch_voice_media_use_case.py": "97bed04c81d4972c279b615450e3abd6379cbf1f",
+    "services/messaging-gateway/src/messaging_gateway/application/flush_burst_use_case.py": "113d55e03d1f51f726307da7cb24bd42dd55bfef",
+    "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py": "f27172ae644e5454c2d0918fbb3d0983e456929e",
+    "services/messaging-gateway/src/messaging_gateway/application/metrics.py": "9780fd63ba3a87a1da4cc5cd4e4127672c1a9365",
+    "services/messaging-gateway/src/messaging_gateway/application/prune_records_use_case.py": "2b619a99f60908a125109678e5ea32ec8647844d",
+    "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py": "3d357e6007c7fa33c8d97ac7c05098a50394a7ae",
+    "services/messaging-gateway/src/messaging_gateway/application/show_activity_use_case.py": "b98b7ed648ecbc55968a71c518154ac9a3350595"
+   },
+   "verified": true,
+   "doc_sha1": "bba63152eb6a63e5954a363a488a26623b57ec6a"
+  },
+  "modules/messaging-gateway-domain": {
+   "title": "Messaging Gateway Domain & Ports",
+   "kind": "module",
+   "covers": [
+    "services/messaging-gateway/src/*/domain/**",
+    "services/messaging-gateway/src/*/ports/**"
+   ],
+   "files": {
+    "services/messaging-gateway/src/messaging_gateway/domain/__init__.py": "a234767d912424edb8691b967c76b0855f93ae28",
+    "services/messaging-gateway/src/messaging_gateway/domain/entities.py": "e6e0488ac4a2a6e242bc7930213538bed4bd1195",
+    "services/messaging-gateway/src/messaging_gateway/domain/errors.py": "8135021776af53df1c5f15f934ce1c0facf86d10",
+    "services/messaging-gateway/src/messaging_gateway/domain/rules.py": "6a52b2e4bbe96a44eb29558e2ea919609d4ae421",
+    "services/messaging-gateway/src/messaging_gateway/domain/state_machine.py": "f1c801f61e5898ba0b8625f3cc610e38732c8c8b",
+    "services/messaging-gateway/src/messaging_gateway/ports/__init__.py": "944524b09fae3205e2f34b6ef70dc3f55c8b2ca8",
+    "services/messaging-gateway/src/messaging_gateway/ports/clients.py": "f37dda9fd959150eba8b53028907fc127dd15efd",
+    "services/messaging-gateway/src/messaging_gateway/ports/providers.py": "7f0105656efbe3742550ef9f4a8df9636df554bf",
+    "services/messaging-gateway/src/messaging_gateway/ports/repositories.py": "e815f24121ebb38187d0767c7e857aa94106cf7c"
+   },
+   "verified": true,
+   "doc_sha1": "cebb968713f503bbcdc6c37adf2205d66a025c90"
+  },
+  "modules/messaging-gateway-entry": {
+   "title": "Messaging Gateway \u2014 Entry, API & Worker",
+   "kind": "module",
+   "covers": [
+    "services/messaging-gateway/*",
+    "services/messaging-gateway/src/*/*.py",
+    "services/messaging-gateway/src/*/api/**",
+    "services/messaging-gateway/src/*/worker/**"
+   ],
+   "files": {
+    "services/messaging-gateway/Dockerfile": "512fd62b826162c8f74aebae6e0939d740265ab9",
+    "services/messaging-gateway/README.md": "384b950aafa290587ac7623cc34b92d1a48fff89",
+    "services/messaging-gateway/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
+    "services/messaging-gateway/pyproject.toml": "db4f3532e1403039db9080011b7ce17cddb78f93",
+    "services/messaging-gateway/src/messaging_gateway/__init__.py": "e7e40a5d94b2a39c53df8785ad228cdedf95f9a7",
+    "services/messaging-gateway/src/messaging_gateway/api/__init__.py": "5733f0a27f5e9bb1064ce9fa79b1ec0117174601",
+    "services/messaging-gateway/src/messaging_gateway/api/admin_router.py": "93f966b9875b9d65e463b9b33660c9457cc670ea",
+    "services/messaging-gateway/src/messaging_gateway/api/dependencies.py": "8431709b55855bea65f4defcd50a7a654dbf8620",
+    "services/messaging-gateway/src/messaging_gateway/api/health_router.py": "b9ce34a4a35f555704143e9a15cd7bd8572fa93f",
+    "services/messaging-gateway/src/messaging_gateway/api/router.py": "df01776f916e66a8c0f99847874981ec2abecbf5",
+    "services/messaging-gateway/src/messaging_gateway/api/schemas.py": "ec581bb5315e05a135dfb59d5db37c05d9698317",
+    "services/messaging-gateway/src/messaging_gateway/bootstrap.py": "e977ccdc7920b20ed79725207d78a6ac5d020ef9",
+    "services/messaging-gateway/src/messaging_gateway/main.py": "20227831ffd7aa8c8db907e57dfadf811ab0f5d4",
+    "services/messaging-gateway/src/messaging_gateway/settings.py": "ec72cee722adbaa376178681f46f869d210708a3",
+    "services/messaging-gateway/src/messaging_gateway/worker/__init__.py": "0d0950441ffee850faaab31228f13411e74eac82",
+    "services/messaging-gateway/src/messaging_gateway/worker/runner.py": "da5324618eeb0f23029e6f9ac531260a90e7af13",
+    "services/messaging-gateway/src/messaging_gateway/worker/tasks.py": "4135acee9215cd3638377acba82ce5737d4d838e"
+   },
+   "verified": true,
+   "doc_sha1": "33a08ec9f2028ecce1754f864a1b53f484a4b844"
+  },
+  "modules/orders-payments-adapters-1": {
+   "title": "Orders-Payments Adapters (Schema, Defaults, Callbacks, Fake UoW)",
+   "kind": "module",
+   "covers": [
+    "services/orders-payments/alembic/env.py",
+    "services/orders-payments/alembic/versions/0001_initial_orders_schema.py",
+    "services/orders-payments/src/orders_payments/adapters/__init__.py",
+    "services/orders-payments/src/orders_payments/adapters/clients/__init__.py",
+    "services/orders-payments/src/orders_payments/adapters/clients/brain_callback_client.py",
+    "services/orders-payments/src/orders_payments/adapters/db/__init__.py",
+    "services/orders-payments/src/orders_payments/adapters/db/defaults.py",
+    "services/orders-payments/src/orders_payments/adapters/db/fake_uow.py",
+    "services/orders-payments/src/orders_payments/adapters/db/models.py"
+   ],
+   "files": {
+    "services/orders-payments/alembic/env.py": "95cca88c53ec26c38a26cf947781c334b3c9f37c",
+    "services/orders-payments/alembic/versions/0001_initial_orders_schema.py": "2af6fc9725b4fe0f7d4fb7a4f0dfd614dc008962",
+    "services/orders-payments/src/orders_payments/adapters/__init__.py": "6178a02072a0b2d6c4dc1b741f59cce174adc8dc",
+    "services/orders-payments/src/orders_payments/adapters/clients/__init__.py": "f8a04066bd5103e8b5f9044dbcd5c4e00acb7d32",
+    "services/orders-payments/src/orders_payments/adapters/clients/brain_callback_client.py": "d227beaef5299162ac37e8b08aca088a98c5bff9",
+    "services/orders-payments/src/orders_payments/adapters/db/__init__.py": "62033af95201c169b415f7f87fcce7a2ea3329aa",
+    "services/orders-payments/src/orders_payments/adapters/db/defaults.py": "3ccf4912e589f352b99390e0eb93bc6797e89852",
+    "services/orders-payments/src/orders_payments/adapters/db/fake_uow.py": "f810cba063468b9f454922bf471f67ca048f86c9",
+    "services/orders-payments/src/orders_payments/adapters/db/models.py": "ce3f7240f8803215441a80ef893612198b26065e"
+   },
+   "verified": true,
+   "doc_sha1": "4ed124d0ba0f7a9d8138eb69d8a6918df8833856"
+  },
+  "modules/orders-payments-adapters-2": {
+   "title": "Orders & Payments SQLAlchemy Repositories, UoW, Seeder, and Razorpay Adapters",
+   "kind": "module",
+   "covers": [
+    "services/orders-payments/src/orders_payments/adapters/db/repositories.py",
+    "services/orders-payments/src/orders_payments/adapters/db/seed.py",
+    "services/orders-payments/src/orders_payments/adapters/db/uow.py",
+    "services/orders-payments/src/orders_payments/adapters/providers/__init__.py",
+    "services/orders-payments/src/orders_payments/adapters/providers/fake_razorpay_adapter.py",
+    "services/orders-payments/src/orders_payments/adapters/providers/razorpay_adapter.py"
+   ],
+   "files": {
+    "services/orders-payments/src/orders_payments/adapters/db/repositories.py": "667e7e44573813420d8c139a0664fbcf364b5f6c",
+    "services/orders-payments/src/orders_payments/adapters/db/seed.py": "3e65dd2bd23a5ff790676feb93bf359ca6181ff4",
+    "services/orders-payments/src/orders_payments/adapters/db/uow.py": "612de1285e8b3bf630d13e0c3040e715ea6b49ba",
+    "services/orders-payments/src/orders_payments/adapters/providers/__init__.py": "794d1511365102c4ac558ee32fc49dd9bb05b3f6",
+    "services/orders-payments/src/orders_payments/adapters/providers/fake_razorpay_adapter.py": "72d22012358211b5fcdef74a74ac3da5e3dc8dbb",
+    "services/orders-payments/src/orders_payments/adapters/providers/razorpay_adapter.py": "3b4e78e4e801c444914bb536975343830d3b3d02"
+   },
+   "verified": true,
+   "doc_sha1": "f822ec822bd0010fe9ecd3da14252742ff81b46f"
+  },
+  "modules/orders-payments-application-1": {
+   "title": "Orders & Payments Application Layer (Part 1)",
+   "kind": "module",
+   "covers": [
+    "services/orders-payments/src/orders_payments/application/__init__.py",
+    "services/orders-payments/src/orders_payments/application/_helpers.py",
+    "services/orders-payments/src/orders_payments/application/admin_use_case.py",
+    "services/orders-payments/src/orders_payments/application/anonymize_use_case.py",
+    "services/orders-payments/src/orders_payments/application/catalog_use_case.py",
+    "services/orders-payments/src/orders_payments/application/dto.py",
+    "services/orders-payments/src/orders_payments/application/entitlement_use_case.py",
+    "services/orders-payments/src/orders_payments/application/expiry_use_case.py",
+    "services/orders-payments/src/orders_payments/application/history_use_case.py",
+    "services/orders-payments/src/orders_payments/application/hold_use_case.py",
+    "services/orders-payments/src/orders_payments/application/manual_claim_use_case.py",
+    "services/orders-payments/src/orders_payments/application/outbox_use_case.py"
+   ],
+   "files": {
+    "services/orders-payments/src/orders_payments/application/__init__.py": "60a9eb8bc0b89f8b17c4053505681ca0b15298cb",
+    "services/orders-payments/src/orders_payments/application/_helpers.py": "36aeef1141ed40a9786770dfaccde70bade3c923",
+    "services/orders-payments/src/orders_payments/application/admin_use_case.py": "0f06d84c1b106231587d6b87d397fcb346f4a534",
+    "services/orders-payments/src/orders_payments/application/anonymize_use_case.py": "509ae995e612503159d1b568f0c97d467b8de36f",
+    "services/orders-payments/src/orders_payments/application/catalog_use_case.py": "ddb09af2c91278d4d51e89838f4c542600199e92",
+    "services/orders-payments/src/orders_payments/application/dto.py": "76914bf99a00cc0e1f1b1a27aae5f3a67713779c",
+    "services/orders-payments/src/orders_payments/application/entitlement_use_case.py": "7cbbfe64f48c5394a91c1c33a3cb58a2df8a4032",
+    "services/orders-payments/src/orders_payments/application/expiry_use_case.py": "fdca446b27d05fc8a0a1b15fd1d291e70a164901",
+    "services/orders-payments/src/orders_payments/application/history_use_case.py": "7efcb646e1860a5cca54a36a497db4ec06d526eb",
+    "services/orders-payments/src/orders_payments/application/hold_use_case.py": "dbf3302fbce57020ef2eca7f72d483a4874cb487",
+    "services/orders-payments/src/orders_payments/application/manual_claim_use_case.py": "71372b5fd015e802fa48f5985b6b35d091a1c82b",
+    "services/orders-payments/src/orders_payments/application/outbox_use_case.py": "21e0cd7c8e3b026f5105b4306650634d37d55190"
+   },
+   "verified": true,
+   "doc_sha1": "6e1fd1b4eb80648e3d871ebdecc6b34abd0deb24"
+  },
+  "modules/orders-payments-application-2": {
+   "title": "Orders & Payments Application Use Cases (Payment, Direct Spend, Webhooks)",
+   "kind": "module",
+   "covers": [
+    "services/orders-payments/src/orders_payments/application/payment_use_case.py",
+    "services/orders-payments/src/orders_payments/application/spend_use_case.py",
+    "services/orders-payments/src/orders_payments/application/webhook_use_case.py"
+   ],
+   "files": {
+    "services/orders-payments/src/orders_payments/application/payment_use_case.py": "7f5309cb8df4039f1053d3196fce4abb7675e2b1",
+    "services/orders-payments/src/orders_payments/application/spend_use_case.py": "82be7ba3d04fbde5c00f542b2f1a076ca31fbe21",
+    "services/orders-payments/src/orders_payments/application/webhook_use_case.py": "3af7ee0a23989421ba4c5c571d404eab53b98cea"
+   },
+   "verified": true,
+   "doc_sha1": "6f979ca02fe15f36bcf562c52e33f0d5346201b4"
+  },
+  "modules/orders-payments-domain": {
+   "title": "Orders & Payments Domain and Ports",
+   "kind": "module",
+   "covers": [
+    "services/orders-payments/src/*/domain/**",
+    "services/orders-payments/src/*/ports/**"
+   ],
+   "files": {
+    "services/orders-payments/src/orders_payments/domain/__init__.py": "281c508e43ace8644caf9990e765e9a9732e92d6",
+    "services/orders-payments/src/orders_payments/domain/approval_token.py": "fd23e9a66fc63c4a78ca91ee2697e5106162e25a",
+    "services/orders-payments/src/orders_payments/domain/discount_engine.py": "51dd8274a9afb00c7fa5c1dd7d6561a8ed18b527",
+    "services/orders-payments/src/orders_payments/domain/entities.py": "fa09caf4eda1cada612133c727a68117aab2b62f",
+    "services/orders-payments/src/orders_payments/domain/entitlement_pipeline.py": "0856c8bde2494d04961751158bb45a1721416fa6",
+    "services/orders-payments/src/orders_payments/domain/errors.py": "56f57e94bef2b4b43c1b131789013cc3deef3a0c",
+    "services/orders-payments/src/orders_payments/domain/ledger_rules.py": "d05629d03b9aa1661358474b4c146a6c681e47c4",
+    "services/orders-payments/src/orders_payments/domain/state_machine.py": "ec63419e051721d9913f35cfef4111cef7324617",
+    "services/orders-payments/src/orders_payments/domain/upi_link.py": "96df03ad74ce310b0ca2bea587dc684d803afd16",
+    "services/orders-payments/src/orders_payments/ports/__init__.py": "ccf8a6a877c902812beddbc9e02c64d3326f40f7",
+    "services/orders-payments/src/orders_payments/ports/clients.py": "d46845c526b984b756457de7f02c4eb53668ec38",
+    "services/orders-payments/src/orders_payments/ports/providers.py": "443e481aa8afce85f6c61a7877dbb579ab7f8e0f",
+    "services/orders-payments/src/orders_payments/ports/repositories.py": "009b6a9307f385feff424f99829a0d2723ed7808"
+   },
+   "verified": true,
+   "doc_sha1": "023a33419c1687bace7b46d661eab73438e084ab"
+  },
+  "modules/orders-payments-entry": {
+   "title": "Orders & Payments Entry Layer, HTTP API, Settings, and Workers",
+   "kind": "module",
+   "covers": [
+    "services/orders-payments/*",
+    "services/orders-payments/src/*/*.py",
+    "services/orders-payments/src/*/api/**",
+    "services/orders-payments/src/*/worker/**"
+   ],
+   "files": {
+    "services/orders-payments/Dockerfile": "cecfa69b2ae8ad30c87d98238b71bffbd0d8a8fb",
+    "services/orders-payments/README.md": "223bc8c67b9140bcbf3cf8c7e3bb4cbc7f1ed4cc",
+    "services/orders-payments/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
+    "services/orders-payments/pyproject.toml": "3a9573388c850d8a2ee0803b971329d5d717f3e2",
+    "services/orders-payments/src/orders_payments/__init__.py": "8aade39c98c179956f052d2a4f455c821d4d59cd",
+    "services/orders-payments/src/orders_payments/api/__init__.py": "f7a042cc2faee9396dd3f96ff5360a213629c330",
+    "services/orders-payments/src/orders_payments/api/_deps.py": "f999c192ad16dc6a8dd7e933acfe00310ab751f2",
+    "services/orders-payments/src/orders_payments/api/admin_router.py": "eeb34332c1ae0feff5d5542c286df548e52d689b",
+    "services/orders-payments/src/orders_payments/api/health_router.py": "97e9f85d3a59ebc4a348c9d4c0cf1e6270b13234",
+    "services/orders-payments/src/orders_payments/api/router.py": "135c08e8a9e9b0bdf012bcc86fb1b5061789a213",
+    "services/orders-payments/src/orders_payments/api/schemas.py": "0f6f7b0fa5cfe2ac6afefc41ce39e3af5e7b7063",
+    "services/orders-payments/src/orders_payments/api/webhook_router.py": "12585f9991e48f23d6b24865890b7f83c557381d",
+    "services/orders-payments/src/orders_payments/bootstrap.py": "2c7525faa74c32745643e9602e8f632d827d68b1",
+    "services/orders-payments/src/orders_payments/main.py": "2e4992db901d73c200caa9fd1e4e11193f58e8cf",
+    "services/orders-payments/src/orders_payments/settings.py": "1319e8fb197c6a3859d59cedb363db3ebc0e3de3",
+    "services/orders-payments/src/orders_payments/worker/__init__.py": "8f2b8821485d924da2b25010ecc1f13d8cdf131f",
+    "services/orders-payments/src/orders_payments/worker/anonymize.py": "c00e84ab07c781e8c7b3990504f18d4ef0941da9",
+    "services/orders-payments/src/orders_payments/worker/runner.py": "912e817402abd42d409f41bb4fd6d9b7d75fb6ae",
+    "services/orders-payments/src/orders_payments/worker/tasks.py": "073725a7922ac1620af987d642bf27c20ffa14d1"
+   },
+   "verified": true,
+   "doc_sha1": "1af1f79ac0b5f9c07c195d70cb9ad9b505413fcc"
+  },
+  "modules/platform": {
+   "title": "Platform, Workspace, Compose, and CI",
+   "kind": "module",
+   "covers": [
+    "*",
+    "infra/**",
+    ".github/**"
+   ],
+   "files": {
+    ".github/workflows/ci.yml": "07582f49ce8639b779b129bcafce89a70ccf43d2",
+    "AGENTS.md": "aaf9584f59dab8242713cc463e4ca35d7251efc7",
+    "Makefile": "ae025e6b257b26e24b205d9902dd4ca428c34cd6",
+    "docker-compose.yml": "79b28c8a8b942f947404870cea87e1111306bc5a",
+    "infra/postgres/init-dbs.sql": "3765d46734e5da7534b8ecad2624a119113c6436",
+    "infra/tests/integration/test_ci_postgres_integration.py": "6357f947cba7a7cd01ec3ddafa14570c4c52355a",
+    "infra/tests/integration/test_infra_integration.py": "39e7e694e4b8e8233a90b84a829fcf67c6d1645c",
+    "infra/tests/unit/test_ci_postgres.py": "aba3991d55c1d20dfd9c696ebcaa46d84ac24368",
+    "infra/tests/unit/test_scaffold.py": "44a7302c2fe38d0dd4e5bcd30377d36a02024492",
+    "pyproject.toml": "53c8ff6dd77c20740ffed71b8a7588d50f9bfa8a"
+   },
+   "verified": true,
+   "doc_sha1": "3d434750fc137c96c635bef43b4de81b3076a735"
+  },
+  "modules/shared": {
+   "title": "Shared Utilities (libs/shared)",
+   "kind": "module",
+   "covers": [
+    "libs/**"
+   ],
+   "files": {
+    "libs/shared/README.md": "a9ae33c9c0b2f9605f18faea2c945b70335970c4",
+    "libs/shared/pyproject.toml": "5e05db347a15715d8c6968ed1f2812cb7d1446d6",
+    "libs/shared/src/shared/__init__.py": "48ac31819f58454fa419bd3ab764f4cc6b55dd89",
+    "libs/shared/src/shared/alerts.py": "306080adf310f9095aadf46502ebcfd9a518268e",
+    "libs/shared/src/shared/auth.py": "1caa058a8ffdf140acebb5622d1c55cfafd28c01",
+    "libs/shared/src/shared/config_store.py": "475fc27d10820d387de04177715bcb90533a60f2",
+    "libs/shared/src/shared/envelope.py": "549f66f31d473a3ede893c77222740c2b53e087c",
+    "libs/shared/src/shared/errors.py": "ae63abe202a82d2d081490958092e68a91fac3c1",
+    "libs/shared/src/shared/http_client.py": "95b7861cb418bd79f213d0916cbc71d3f9409a21",
+    "libs/shared/src/shared/ids.py": "5984bdbee60b45629f06a8a0f160da1c2eb69f7c",
+    "libs/shared/src/shared/kv_store.py": "3929cd291df4704b3690f20b869271368ac6bcb8",
+    "libs/shared/src/shared/logging.py": "d1167c5b73a6afc5600ae16372fb3c3c18f203ff",
+    "libs/shared/tests/integration/test_postgres_stores.py": "244019a3ea53502523e75c1c4c23f734bd1d55f0",
+    "libs/shared/tests/integration/test_postgres_stores_d030.py": "0749ef132adcc86b544e6f0928401d9a2d117d3d",
+    "libs/shared/tests/integration/test_workspace_lint.py": "e14ff521034a621350c89a4e5c9f959f7f424660",
+    "libs/shared/tests/unit/test_alerts.py": "d3020c2cc4dfa2d8b0abeabc8be78db23083ee83",
+    "libs/shared/tests/unit/test_auth.py": "c8586d71fcfe4e66375578b6c3e287b224ba4cd3",
+    "libs/shared/tests/unit/test_config_store.py": "bcbcfc56dcb4dea431a38e3c11c99fa184fd6f51",
+    "libs/shared/tests/unit/test_envelope.py": "573ad60d9ac4a2e67fd02e5c50c1d9c8dc96433b",
+    "libs/shared/tests/unit/test_errors.py": "90083da919d220bd254add62b698420243616176",
+    "libs/shared/tests/unit/test_errors_d030.py": "fd5e67a08f120e41d695c6ccd05fec613e1aea11",
+    "libs/shared/tests/unit/test_http_client.py": "42e171d177e17429d1748e78c8cfcfb10d63986b",
+    "libs/shared/tests/unit/test_ids.py": "c6d42702600805410095f171e2b4bf118ac4394a",
+    "libs/shared/tests/unit/test_kv_store.py": "432e66d541536130c20dda8734738c34d17a1a41",
+    "libs/shared/tests/unit/test_logging.py": "2e4ce6fae561488f217eeba085b94f886fd61a2d",
+    "libs/shared/tests/unit/test_stores_d030.py": "5ef96553211189c1b35fcc05460de248c5c771ee"
+   },
+   "verified": true,
+   "doc_sha1": "f51dc175df7dbc4e72d31afdf43d82ff4656ee3d"
+  },
+  "modules/voice-speech-adapters": {
+   "title": "Voice-Speech Adapters and Database Migrations",
+   "kind": "module",
+   "covers": [
+    "services/voice-speech/src/*/adapters/**",
+    "services/voice-speech/alembic/**"
+   ],
+   "files": {
+    "services/voice-speech/alembic/env.py": "b5c46deeb34e3351f96dfe6787eb36f870539db1",
+    "services/voice-speech/alembic/versions/0001_initial_voice_schema.py": "c6b0bb22481c033cec1393f9a400f9bb92b96672",
+    "services/voice-speech/src/voice_speech/adapters/__init__.py": "79f5a7870e62c04cdd2b558e30c8ef5dd9727c23",
+    "services/voice-speech/src/voice_speech/adapters/clients/__init__.py": "20487110e25807521446e98ecc1397674ad94bdf",
+    "services/voice-speech/src/voice_speech/adapters/clients/fake_llm.py": "97196e5311320d66a9202869b21dc5e12594af1f",
+    "services/voice-speech/src/voice_speech/adapters/clients/llm_client.py": "5222ada4ed69e86d60563288f06529fcb288b632",
+    "services/voice-speech/src/voice_speech/adapters/clients/media_storage_client.py": "205f3d1edc9013babea117a1db4993982a3e313d",
+    "services/voice-speech/src/voice_speech/adapters/clock.py": "3f73d73798f627ee46e60ffae0850117f0b879de",
+    "services/voice-speech/src/voice_speech/adapters/db/__init__.py": "aff3d0ad5763d4a571b943f48f64fac91d430afd",
+    "services/voice-speech/src/voice_speech/adapters/db/fake_uow.py": "3a56e0d0b6bade7f781dca5a8ab213df8b62983b",
+    "services/voice-speech/src/voice_speech/adapters/db/models.py": "bf324386a364e8c2da3b60fd65571aa7b7c0b904",
+    "services/voice-speech/src/voice_speech/adapters/db/repositories.py": "0048136e1b1a7b58970e63503a5c8d0e7174e0de",
+    "services/voice-speech/src/voice_speech/adapters/db/uow.py": "da8c755a65563773d47649aab266e83c394b6305",
+    "services/voice-speech/src/voice_speech/adapters/providers/__init__.py": "11a041f97bd06a7b35ad4e1423a69d6483ae75ec",
+    "services/voice-speech/src/voice_speech/adapters/providers/_http_stt.py": "5a0031e62017517c1197a4cdd136919615ab7c2a",
+    "services/voice-speech/src/voice_speech/adapters/providers/_http_tts.py": "7813d8b5bf583098d501167a36efa07c09fbaaac",
+    "services/voice-speech/src/voice_speech/adapters/providers/audio_processor.py": "21913e15ae49f4ac935d25ea9a7c34d2c1d9b330",
+    "services/voice-speech/src/voice_speech/adapters/providers/bolna_stt.py": "7e146ad606bac2556c9c80fe5c66935fe9d3e4fe",
+    "services/voice-speech/src/voice_speech/adapters/providers/bolna_tts.py": "cf909b9076f91b7d40f25775633ad780de6750f1",
+    "services/voice-speech/src/voice_speech/adapters/providers/fake_stt.py": "9ee3a006149ee41a9a0a008d6ed011ef2bc323c1",
+    "services/voice-speech/src/voice_speech/adapters/providers/fake_tts.py": "53a4c2628c202ab4162d5e7aac4f8cf88242f9f1",
+    "services/voice-speech/src/voice_speech/adapters/providers/local_stt.py": "042c68fdc63853e409ebdc91d5aef11bec8ece7d",
+    "services/voice-speech/src/voice_speech/adapters/providers/local_tts.py": "2633377f869ca1d382893383c9bfa36ffa7ff89c",
+    "services/voice-speech/src/voice_speech/adapters/providers/navana_stt.py": "66dd2048e9b4692b92161a64df12dba00474b775",
+    "services/voice-speech/src/voice_speech/adapters/providers/navana_tts.py": "ae1948e3a2c7156afc17e2f7bb3ccd720f122c73",
+    "services/voice-speech/src/voice_speech/adapters/providers/registry.py": "fafda32f89c140ed453cdd50f11bb6c6de052459"
+   },
+   "verified": true,
+   "doc_sha1": "931a01694b1a6ddf680ced3065d8def619ddfc41"
+  },
+  "modules/voice-speech-application": {
+   "title": "Voice-Speech Application Layer",
+   "kind": "module",
+   "covers": [
+    "services/voice-speech/src/*/application/**"
+   ],
+   "files": {
+    "services/voice-speech/src/voice_speech/application/__init__.py": "e51b4afb8f25047abebacd5011fb2e7a767c0173",
+    "services/voice-speech/src/voice_speech/application/_failover.py": "f3e7cf5c0348c44a29874a3d6a27082db86f36f4",
+    "services/voice-speech/src/voice_speech/application/dto.py": "8208fafa0c83c3a4bc2c04461cd38c567a698ac1",
+    "services/voice-speech/src/voice_speech/application/generate_voice_use_case.py": "f14a6ca5435d3ac336564418cef98b47f9cc1db6",
+    "services/voice-speech/src/voice_speech/application/get_metrics_use_case.py": "d22fdb305bc08f5a62992b7d447647e6c9cf7d83",
+    "services/voice-speech/src/voice_speech/application/manage_config_use_case.py": "04586776ac462b5498122fea7f6d6a368cabb0da",
+    "services/voice-speech/src/voice_speech/application/manage_personas_use_case.py": "a3a10def69d5cfdcca1dc8c461331d35c96b6702",
+    "services/voice-speech/src/voice_speech/application/transcribe_voice_use_case.py": "b918dca972c6298e5bc076b9b50c9046a35351ae"
+   },
+   "verified": true,
+   "doc_sha1": "86611bb0b5ebc03cd02fa80e9146792ea2862209"
+  },
+  "modules/voice-speech-domain": {
+   "title": "Voice-Speech Domain & Ports",
+   "kind": "module",
+   "covers": [
+    "services/voice-speech/src/*/domain/**",
+    "services/voice-speech/src/*/ports/**"
+   ],
+   "files": {
+    "services/voice-speech/src/voice_speech/domain/__init__.py": "b5265a682f6de6c8d15b1313d458cb862cc9c2bd",
+    "services/voice-speech/src/voice_speech/domain/budget_rules.py": "5fd9f52e6052ebfdc864ac258fa219dbcbc9bb95",
+    "services/voice-speech/src/voice_speech/domain/entities.py": "cde2f8a767d04e93fd7004c4cfae1c41f6a6bf96",
+    "services/voice-speech/src/voice_speech/domain/errors.py": "b79cef495a33a30258704808fab22d3c069e8c53",
+    "services/voice-speech/src/voice_speech/domain/meaning_guard.py": "327715c9c0c90f823ec1b739e42dafcf006cbf2a",
+    "services/voice-speech/src/voice_speech/domain/script_prep.py": "683e3203c5c246d05fb856443a552fc36cdb336b",
+    "services/voice-speech/src/voice_speech/domain/state_machine.py": "2898c96bf6fcb2402b5ef483ad90c3748dcb9911",
+    "services/voice-speech/src/voice_speech/domain/transcript_rules.py": "5af3b50fcf84ed195c501e8dbc2e802b0ff51ab7",
+    "services/voice-speech/src/voice_speech/ports/__init__.py": "1132d3fa4323e4337ccf69ad32d97d24886bd7af",
+    "services/voice-speech/src/voice_speech/ports/clients.py": "a19b636a1b70588f8ed8790b90cbe618a75d597d",
+    "services/voice-speech/src/voice_speech/ports/clock.py": "31fba5476f41d30d5640eeab980b5abe0d3061b8",
+    "services/voice-speech/src/voice_speech/ports/providers.py": "a6737da8dc908fbaf2f4738a804724d3a719159b",
+    "services/voice-speech/src/voice_speech/ports/repositories.py": "9d6ab300ae5a4e34ba4786c70e7381d28ef6edd2"
+   },
+   "verified": true,
+   "doc_sha1": "83a65cf96cfdf921d10b8c3650f9b1aa03f1bbf1"
+  },
+  "modules/voice-speech-entry": {
+   "title": "Voice & Speech Service \u2014 Entry, API, and Cleanup Worker",
+   "kind": "module",
+   "covers": [
+    "services/voice-speech/*",
+    "services/voice-speech/src/*/*.py",
+    "services/voice-speech/src/*/api/**",
+    "services/voice-speech/src/*/worker/**"
+   ],
+   "files": {
+    "services/voice-speech/Dockerfile": "72a7688923f9ec29c6f8508e6a3bf846d79a012a",
+    "services/voice-speech/README.md": "e9956a2160307301c9491c5b08edcc3b6f522378",
+    "services/voice-speech/alembic.ini": "4fb494448a1b253ae4d7f783fba518fe5466ada8",
+    "services/voice-speech/pyproject.toml": "ac3853a8b51a6a52d93c8d450bdd2410c1b09c7b",
+    "services/voice-speech/src/voice_speech/__init__.py": "9a0fca2dd4ac18e85efbf2e065a9dba965b4f02b",
+    "services/voice-speech/src/voice_speech/api/__init__.py": "d71fec537b74204e2afaca98dc96879e23cdda98",
+    "services/voice-speech/src/voice_speech/api/admin_router.py": "7df4e6f0f286ef088a9bdf7a4032de9ebf45efb0",
+    "services/voice-speech/src/voice_speech/api/health_router.py": "4a6435a984c70cb542c46636109d36c1e878546e",
+    "services/voice-speech/src/voice_speech/api/router.py": "afc79c247a88de5da20ef827115540a8af7ae451",
+    "services/voice-speech/src/voice_speech/api/schemas.py": "fe6e58699f637aef1afce128ba5e14f0a7624aab",
+    "services/voice-speech/src/voice_speech/bootstrap.py": "1dade5ff0b67bb02b2a088b82f6877e36c3d5926",
+    "services/voice-speech/src/voice_speech/main.py": "58b316fbcac2840cdd79302d66d8eb6ca01828b8",
+    "services/voice-speech/src/voice_speech/settings.py": "6bff44a0588104552949cccf9bff5e4c358601cb",
+    "services/voice-speech/src/voice_speech/worker/__init__.py": "dd3448da1f57e3934b60a8a3772ec596ff962abc",
+    "services/voice-speech/src/voice_speech/worker/runner.py": "326482a0982e0eefbe06dfac323a9d8978d37f0b",
+    "services/voice-speech/src/voice_speech/worker/tasks.py": "393c6f34247cf03465ebe855e11621f1fd1483c7"
+   },
+   "verified": true,
+   "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
+  }
+ },
+ "repo_commit": "f6383e5af266790ddb914c302b8e5cc28f8885f9",
+ "repo_dirty_at_index": true
+}

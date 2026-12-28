@@ -85,10 +85,53 @@ def slugify(s):
     return s or "repo-root"
 
 
+def layered_plan(recs, cfg, budget):
+    """One shard per (service, layer), split by file when over budget. Docs and tests are not mapped."""
+    kinds = set(cfg.get("map_kinds", ["src", "test", "config", "doc"]))
+    specs = tuple(cfg.get("spec_dirs", []))
+    pool = [r for r in recs if r["kind"] in kinds and not (specs and r["path"].startswith(specs))]
+    units = sorted({"/".join(r["path"].split("/")[:u.count("/") + 1])
+                    for u in cfg["units"] for r in pool
+                    if covers_match("/".join(r["path"].split("/")[:u.count("/") + 1]), [u])
+                    and r["path"].count("/") > u.count("/")})
+    groups = [(f"{u.split('/')[-1]}-{layer}", [f"{u}/{g}" for g in globs])
+              for u in units for layer, globs in cfg["layers"].items()]
+    groups += list(cfg.get("extra_groups", {}).items())
+    taken, shards = set(), []
+    for name, globs in groups:
+        fs = sorted((r for r in pool if r["path"] not in taken and covers_match(r["path"], globs)),
+                    key=lambda r: r["path"])
+        taken.update(r["path"] for r in fs)
+        parts, size = [[]], 0
+        for r in fs:
+            if parts[-1] and size + weight(r) > budget:
+                parts.append([])
+                size = 0
+            parts[-1].append(r)
+            size += weight(r)
+        for n, part in enumerate(p for p in parts if p):
+            sid = name if len(parts) == 1 else f"{name}-{n + 1}"
+            covers = globs if len(parts) == 1 else [r["path"] for r in part]
+            shards.append((sid, covers, part))
+    missed = [r["path"] for r in pool if r["path"] not in taken]
+    return shards, missed
+
+
+def describe(sid, covers, fs, budget):
+    w = sum(weight(f) for f in fs)
+    kinds = Counter(f["kind"] for f in fs)
+    langs = Counter(f["lang"] for f in fs if f["kind"] == "src")
+    return {"id": sid, "name": sid, "doc": f"modules/{sid}", "covers": covers, "files": len(fs),
+            "loc": sum(f["lines"] for f in fs), "weighted_loc": round(w), "kinds": dict(kinds),
+            "langs": dict(langs.most_common(3)), "oversize": w > budget * 1.2,
+            "largest_file": max(fs, key=lambda f: f["lines"])["path"]}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo")
     ap.add_argument("--budget", type=int, default=3500, help="max weighted source lines per shard (default 3500)")
+    ap.add_argument("--list-only", action="store_true", help="refresh files.jsonl, keep the shard plan")
     a = ap.parse_args()
     repo = resolve_repo(a.repo)
     kb = kb_dir(repo)
@@ -101,6 +144,21 @@ def main():
         print("No indexable files found in", repo)
         return 1
     write_jsonl(kb / "index" / "files.jsonl", recs)
+    if a.list_only:
+        return 0
+
+    cfg = load_kb_config(repo)
+    if cfg.get("layers"):
+        planned, missed = layered_plan(recs, cfg, a.budget)
+        shards = [describe(sid, covers, fs, a.budget) for sid, covers, fs in planned]
+        (kb / "index" / "shards.json").write_text(json.dumps({"budget": a.budget, "shards": shards}, indent=1))
+        print(f"shard plan ({len(shards)} shards, {sum(s['loc'] for s in shards)} lines to map, budget {a.budget}):")
+        for s in shards:
+            flag = "  OVERSIZE" if s["oversize"] else ""
+            print(f"  {s['id']:<34} {s['files']:>3} files {s['loc']:>6} loc{flag}")
+        if missed:
+            print(f"NOT PLANNED ({len(missed)}): " + ", ".join(missed[:10]))
+        return 0
 
     tree = build_tree(recs)
     raw = merge_small(plan(tree, a.budget), a.budget)

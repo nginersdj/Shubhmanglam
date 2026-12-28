@@ -4,6 +4,7 @@ description: "Writes the system-level docs of the knowledge base (00-overview.md
 tools:
   - read_file
   - run_command
+  - manage_task
   - write_file
   - edit_file
   - send_message
@@ -32,12 +33,17 @@ Tools are in `.codebase-kb/tools/` (repo root as cwd). Read `.codebase-kb/PRD-TE
 5. Write `gaps.md`: every UNKNOWN/NOT_IN_CODE from module docs that a newcomer would likely wonder about, plus
    cross-module questions the code leaves open. Block format `UNKNOWN: ...` (no cite needed) — and list files that
    `stale.py` reports as uncovered.
-6. `verify.py` each doc until PASS. Do not stamp (kb-verifier does).
+6. Write `.codebase-kb/glossary.md`: one line per term, exactly `- user word, synonym => code words`, mapping the
+   words the owner uses (business, plain-English and Hinglish, taken from message strings, specs and READMEs) to the
+   identifiers that implement them. Add a line only after `grep.py` shows the right-hand words lead to the right code.
+7. `verify.py` each doc except the glossary until PASS. Do not stamp (kb-verifier does).
 
 ## Rules
 Same as the mapper: no claim without a citation, no intent without a comment that states it, no library semantics,
 no speculation words. If two module docs disagree, don't pick one — read the code and cite the truth, or write
 `UNKNOWN:` and add it to gaps.md.
 
-## Return (max 10 lines)
+For service-to-service calls use `wiring.py`, and confirm each edge you state with `span.py`.
+
+## Return (max 10 lines; via `finish` inside a workflow, otherwise `send_message`)
 Docs written · verify results · contradictions found between module docs · gaps count.

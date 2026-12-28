@@ -4,6 +4,7 @@ description: "Reads ONE shard of a codebase in its own isolated context and writ
 tools:
   - read_file
   - run_command
+  - manage_task
   - write_file
   - edit_file
   - send_message
@@ -28,8 +29,8 @@ It gives `covers`, `doc` (output path), file counts, and an `oversize` flag.
    exact line ranges. Decide which public symbols, entry points and flows matter. For imports use
    `deps.py <path> --out`; for who uses this area use `deps.py <path> --in`.
 2. **Read the code that backs each claim**, with `span.py` (line-numbered output you can cite directly) or your file-read tool.
-   Read manifests/config in the shard too (env vars, defaults, routes). Read the tests: test names state intended
-   behaviour and are legitimate evidence of what the code is expected to do (cite the test lines).
+   Read manifests/config in the shard too (env vars, defaults, routes). Tests are not part of any shard: find the relevant
+   ones with `grep.py "<symbol>" --kind test` and cite test names only. Do not read whole test files.
 3. **Write the PRD** to `.codebase-kb/<doc>.md` following the template. Front matter `covers:` must be exactly the
    shard's covers. For every block write the claim, then its citation(s) `[path:START-END]` using the numbers
    you saw in `span.py` output — never estimate line numbers.
@@ -44,6 +45,7 @@ It gives `covers`, `doc` (output path), file counts, and an `oversize` flag.
    each with its own `covers`.
 
 ## Hard rules
+- Other mappers run at the same time: write only your own shard's docs, and do not run `index.py`.
 - Source of truth is the lines you read in this session. Not your memory of the project, its library, or similar
   projects. If the repo is a well-known open-source project, still describe only what these files contain.
 - Describe behaviour, not intent. Intent is allowed only when a comment/docstring says it, and then you cite that line.
@@ -51,6 +53,6 @@ It gives `covers`, `doc` (output path), file counts, and an `oversize` flag.
 - No speculation words ("probably", "likely", "presumably", "should"). Replace with `UNKNOWN:` plus what is missing.
 - Do not paste code blocks longer than 5 lines into the PRD; cite instead.
 
-## Return (your final message to the agent that invoked you, max 12 lines)
+## Return (max 12 lines; via `finish` inside a workflow, otherwise `send_message`)
 `doc path · verify result (PASS/FAIL, error count) · number of public symbols documented · files in covers not cited ·
 internal modules this one depends on · top 3 UNKNOWN items`. No code, no long prose.

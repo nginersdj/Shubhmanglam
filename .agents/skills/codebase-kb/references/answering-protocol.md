@@ -9,6 +9,7 @@ code and citing them.
 | **What does X do / how does it work?** | PRD section → `span.py --symbol X`. Walk the body in order; cite each step. | Don't explain what called library functions do. Name them. |
 | **Feature / requirement behaviour ("what happens when a user does Y")** | `search.py` for Y words → module PRD "Key flows" → follow the flow's cites in code, crossing modules via the imports/calls you can see. | Stop at the boundary of what you read: "then it calls `foo()` in module B (not read)". |
 | **Impact: "what breaks if I change X?"** | `deps.py <file> --in` + `grep.py` for the symbol + tests that mention it (`grep.py X --kind test`). Report callers with file:line. | Static view only: say so. Heuristic import resolution → confirm each caller with `span.py`. |
+| **A flow across services** | `wiring.py <word>` for the call edges → confirm both ends with `span.py`. | It matches URL strings only; webhooks and vendor calls are not listed. |
 | **Data model / API / config questions** | `cross-cutting/*.md` first, then confirm rows in code. | Tables in docs can be stale — check STALE flag. |
 | **Why was X done this way?** | Look only for comments, docstrings, commit-style notes, ADR/docs in repo (`grep.py -i "why|because|workaround|hack|todo|fixme" --path ...`). | Without such text: "The code doesn't state why." Do not invent a rationale. |
 | **Architecture overview** | `00-overview.md` sections; confirm 2-3 entry-point claims in code. | Overview is a map, not proof; say which parts you confirmed. |

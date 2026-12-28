@@ -16,7 +16,7 @@ def kb_docs(kb):
     out = []
     for p in sorted(kb.rglob("*.md")):
         rel = p.relative_to(kb).as_posix()
-        if rel.split("/")[0] in SKIP_DIRS or rel in ("README.md", "PRD-TEMPLATE.md"):
+        if rel.split("/")[0] in SKIP_DIRS or rel in ("README.md", "PRD-TEMPLATE.md", "glossary.md", "history.md"):
             continue
         out.append((rel, p))
     return out
@@ -57,6 +57,8 @@ def main():
     if not recs:
         print("Run scan.py first.")
         return 1
+    mp = kb / "manifest.json"
+    previous = json.loads(mp.read_text())["docs"] if mp.exists() else {}
     db_path = kb / "index" / "kb.sqlite"
     if db_path.exists():
         db_path.unlink()
@@ -66,6 +68,15 @@ def main():
     db.execute(f"CREATE VIRTUAL TABLE sym USING fts5(name, qname, kind UNINDEXED, path UNINDEXED, start UNINDEXED, end UNINDEXED, sig, doc, terms, tokenize=\"{tok}\")")
     db.execute(f"CREATE VIRTUAL TABLE fil USING fts5(path, kind UNINDEXED, lang UNINDEXED, lines UNINDEXED, terms, tokenize=\"{tok}\")")
 
+    db.execute(f"CREATE VIRTUAL TABLE spec USING fts5(path UNINDEXED, heading, start UNINDEXED, end UNINDEXED, body, terms, tokenize=\"{tok}\")")
+    spec_dirs = tuple(load_kb_config(repo).get("spec_dirs", []))
+    for r in recs:
+        p = Path(repo) / r["path"]
+        if spec_dirs and r["path"].startswith(spec_dirs) and r["path"].endswith(".md") and p.is_file():
+            for s in sections(p.read_text(encoding="utf-8", errors="replace"), 1):
+                body = "\n".join(s["body"])
+                db.execute("INSERT INTO spec VALUES (?,?,?,?,?,?)", (r["path"], s["heading"], s["start"], s["end"],
+                           body, split_identifiers(s["heading"] + " " + body)))
     manifest = {"created": time.strftime("%Y-%m-%dT%H:%M:%S"), "docs": {}}
     head, dirty = git_head(repo)
     manifest["repo_commit"], manifest["repo_dirty_at_index"] = head, dirty
@@ -79,9 +90,13 @@ def main():
         if isinstance(covers, str):
             covers = [covers]
         files = {f: by_path[f]["sha1"] for f in sorted(by_path) if covers_match(f, covers)}
+        doc_sha = sha1_bytes(text.encode())
+        old = previous.get(doc_id)
+        if old and old.get("doc_sha1") == doc_sha:
+            files = old["files"]  # doc not rewritten: keep the hashes it was written from, so drift stays visible
         manifest["docs"][doc_id] = {"title": meta.get("title", doc_id), "kind": meta.get("kind", ""), "covers": covers,
                                     "files": files, "verified": bool(meta.get("verified", False)),
-                                    "doc_sha1": sha1_bytes(text.encode())}
+                                    "doc_sha1": doc_sha}
         for s in sections(text, body_start):
             body = "\n".join(s["body"])
             db.execute("INSERT INTO sec VALUES (?,?,?,?,?,?)",

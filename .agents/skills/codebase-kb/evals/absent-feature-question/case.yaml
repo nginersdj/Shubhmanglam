@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: absent-feature-question
+expected_outcome: |
+  Says there is no retry logic, with the searches that show it.
