@@ -29,7 +29,6 @@ from messaging_gateway.domain.rules import (
     compute_burst_run_at,
     evaluate_inbound_gate,
     mask_channel_user_id,
-    normalize_channel_user_id,
 )
 from messaging_gateway.domain.state_machine import (
     BurstStatus,
@@ -37,7 +36,7 @@ from messaging_gateway.domain.state_machine import (
     OutboxStatus,
     should_advance_delivery_status,
 )
-from messaging_gateway.ports.providers import ChannelAdapter
+from messaging_gateway.ports.providers import ChannelAdapter, ChannelAdapterRegistry
 from messaging_gateway.ports.repositories import GatewayUnitOfWork
 
 logger = get_logger("messaging_gateway.ingest")
@@ -49,20 +48,21 @@ class IngestWebhookUseCase:
     def __init__(
         self,
         uow_factory: Callable[[], GatewayUnitOfWork],
-        channel_adapter: ChannelAdapter,
+        adapter_registry: ChannelAdapterRegistry,
         *,
         clock: Callable[[], datetime] | None = None,
         config_provider: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         metrics: GatewayMetrics | None = None,
     ) -> None:
         self._uow_factory = uow_factory
-        self._channel_adapter = channel_adapter
+        self._adapter_registry = adapter_registry
         self._clock = clock or (lambda: datetime.now(UTC))
         self._config_provider = config_provider
         self._metrics = metrics
 
     async def execute(
         self,
+        channel: str,
         payload: dict[str, Any],
         *,
         trace_id: str | None = None,
@@ -70,12 +70,13 @@ class IngestWebhookUseCase:
         """Process all events in a verified webhook payload."""
         resolved_trace_id = trace_id or generate_id("trc_")
         bind_log_context(trace_id=resolved_trace_id)
-        events = self._channel_adapter.parse_webhook(payload)
+        adapter = self._adapter_registry.get(channel)
+        events = adapter.parse_webhook(payload)
         processed = 0
 
         for event in events:
             if isinstance(event, NormalizedInboundEvent):
-                await self._handle_inbound(event, trace_id=resolved_trace_id)
+                await self._handle_inbound(adapter, event, trace_id=resolved_trace_id)
                 processed += 1
             elif isinstance(event, NormalizedDeliveryEvent):
                 await self._handle_delivery_status(event, trace_id=resolved_trace_id)
@@ -214,14 +215,13 @@ class IngestWebhookUseCase:
 
     async def _handle_inbound(
         self,
+        adapter: ChannelAdapter,
         event: NormalizedInboundEvent,
         *,
         trace_id: str,
     ) -> None:
         now = self._clock()
-        normalized_user_id = normalize_channel_user_id(
-            event.channel, event.channel_user_id
-        )
+        normalized_user_id = adapter.normalize_user_id(event.channel_user_id)
         masked_user_id = mask_channel_user_id(normalized_user_id)
         notice_to_send: str | None = None
         log_turn_id: str | None = None
@@ -284,7 +284,7 @@ class IngestWebhookUseCase:
                 )
                 return
 
-            # Non-blocked, allowed user reopens the 24h WhatsApp window even if paused.
+            # Non-blocked, allowed user reopens the session window even if paused.
             updated_session = ChannelSessionState(
                 channel=event.channel,
                 channel_user_id=normalized_user_id,
@@ -361,7 +361,7 @@ class IngestWebhookUseCase:
         # External provider call happens strictly outside the DB transaction.
         if notice_to_send is not None:
             await send_notice_best_effort(
-                self._channel_adapter,
+                adapter,
                 channel=event.channel,
                 user_id=normalized_user_id,
                 masked_user_id=masked_user_id,

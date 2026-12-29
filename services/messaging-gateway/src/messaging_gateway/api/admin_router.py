@@ -75,6 +75,7 @@ async def manage_blocklist(
             channel_user_id=payload.channel_user_id,
             operator_id=operator_id,
             reason=payload.reason,
+            channel=payload.channel,
         )
     )
     return ApiResponse(
@@ -97,6 +98,7 @@ async def manage_allowlist(
             operator_id=operator_id,
             is_tester=payload.is_tester,
             note=payload.note,
+            channel=payload.channel,
         )
     )
     return ApiResponse(

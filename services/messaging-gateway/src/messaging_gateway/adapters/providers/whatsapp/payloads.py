@@ -217,7 +217,7 @@ def build_interactive_payload(
                 },
             },
         }
-    else:
+    elif isinstance(interactive, InteractiveFlowFormPayload):
         flow_params: dict[str, Any] = {
             "flow_message_version": "3",
             "flow_id": interactive.flow_id,
@@ -240,6 +240,10 @@ def build_interactive_payload(
                 "parameters": flow_params,
             },
         }
+    else:
+        raise InvalidGatewayInputError(
+            f"Unsupported interactive payload: {type(interactive).__name__}"
+        )
 
     if interactive.header_text:
         wa_interactive["header"] = {"type": "text", "text": interactive.header_text}

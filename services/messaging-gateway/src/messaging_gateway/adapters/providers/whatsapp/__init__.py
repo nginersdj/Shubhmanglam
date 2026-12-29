@@ -17,6 +17,20 @@ def build_whatsapp_adapter(
     cfg = settings if settings is not None else WhatsAppSettings()
     mode = cfg.mode.strip().lower()
     if mode == "real":
+        missing = [
+            name
+            for name, val in (
+                ("GATEWAY_WHATSAPP__PHONE_NUMBER_ID", cfg.phone_number_id),
+                ("GATEWAY_WHATSAPP__ACCESS_TOKEN", cfg.access_token),
+                ("GATEWAY_WHATSAPP__APP_SECRET", cfg.app_secret),
+                ("GATEWAY_WHATSAPP__VERIFY_TOKEN", cfg.verify_token),
+            )
+            if not val.strip()
+        ]
+        if missing:
+            raise ValueError(
+                "Missing required WhatsApp real-mode settings: " + ", ".join(missing)
+            )
         return WhatsAppAdapter(
             verify_token=cfg.verify_token,
             app_secret=cfg.app_secret,

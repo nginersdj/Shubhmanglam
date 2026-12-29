@@ -17,11 +17,18 @@ import pytest
 from messaging_gateway.adapters.clients.media_storage_client import (
     HttpMediaStorageClient,
 )
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.adapter import (
+    WhatsAppAdapter,
+)
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
-from messaging_gateway.adapters.providers.whatsapp_adapter import (
-    WhatsAppAdapter,
+from messaging_gateway.adapters.providers.whatsapp.payloads import (
+    validate_whatsapp_outbound,
+)
+from messaging_gateway.adapters.providers.whatsapp.webhook import (
+    parse_whatsapp_webhook,
 )
 from messaging_gateway.application.flush_burst_use_case import FlushBurstUseCase
 from messaging_gateway.application.ingest_webhook_use_case import (
@@ -33,10 +40,17 @@ from messaging_gateway.domain.entities import (
     BurstItem,
 )
 from messaging_gateway.domain.errors import InvalidGatewayInputError
+from messaging_gateway.domain.messages import (
+    InteractiveButtonItem,
+    InteractiveButtonsPayload,
+    InteractiveCtaUrlPayload,
+    InteractiveFlowFormPayload,
+    InteractiveListItem,
+    InteractiveListPayload,
+    SendMessageCommand,
+)
 from messaging_gateway.domain.rules import (
     build_user_turn_received_envelope,
-    map_interactive_reply_for_signal,
-    validate_outbound_message_limits,
 )
 from messaging_gateway.ports.clients import SttResult
 
@@ -90,39 +104,87 @@ async def test_4_2_fix1_01_download_temp_bytes_sends_internal_auth_headers() -> 
 def test_4_2_fix1_03_interactive_reply_canonical_brain_schema() -> None:
     """4.2-fix1#03: interactive_reply uses canonical conversation-brain.yaml shape."""
     now = datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC)
+    ts = str(int(now.timestamp()))
 
-    btn = map_interactive_reply_for_signal(
-        {"type": "button_reply", "id": "btn_yes", "title": "Yes"}
-    )
-    assert btn == {"reply_type": "button_reply", "id": "btn_yes", "title": "Yes"}
-
-    lst = map_interactive_reply_for_signal(
+    parsed = parse_whatsapp_webhook(
         {
-            "type": "list_reply",
-            "id": "slot_1",
-            "title": "Morning",
-            "description": "6am-10am",
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "id": "waba_1",
+                    "changes": [
+                        {
+                            "field": "messages",
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "messages": [
+                                    {
+                                        "from": "919876543210",
+                                        "id": "wamid.btn",
+                                        "timestamp": ts,
+                                        "type": "interactive",
+                                        "interactive": {
+                                            "type": "button_reply",
+                                            "button_reply": {
+                                                "id": "btn_yes",
+                                                "title": "Yes",
+                                            },
+                                        },
+                                    },
+                                    {
+                                        "from": "919876543210",
+                                        "id": "wamid.lst",
+                                        "timestamp": ts,
+                                        "type": "interactive",
+                                        "interactive": {
+                                            "type": "list_reply",
+                                            "list_reply": {
+                                                "id": "slot_1",
+                                                "title": "Morning",
+                                                "description": "6am-10am",
+                                            },
+                                        },
+                                    },
+                                    {
+                                        "from": "919876543210",
+                                        "id": "wamid.flw",
+                                        "timestamp": ts,
+                                        "type": "interactive",
+                                        "interactive": {
+                                            "type": "nfm_reply",
+                                            "nfm_reply": {
+                                                "response_json": json.dumps(
+                                                    {
+                                                        "flow_token": "ft_123",
+                                                        "dob": "1995-05-05",
+                                                    }
+                                                ),
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                        }
+                    ],
+                }
+            ],
         }
     )
-    assert lst == {
+    assert len(parsed) == 3
+    btn_ev, lst_ev, flow_ev = parsed
+    assert btn_ev.interactive_reply == {  # type: ignore[union-attr]
+        "reply_type": "button_reply",
+        "id": "btn_yes",
+        "title": "Yes",
+    }
+    assert lst_ev.interactive_reply == {  # type: ignore[union-attr]
         "reply_type": "list_reply",
         "id": "slot_1",
         "title": "Morning",
         "description": "6am-10am",
     }
-
-    flow = map_interactive_reply_for_signal(
-        {
-            "type": "flow_reply",
-            "flow_token": "ft_123",
-            "response_json": {"dob": "1995-05-05"},
-        }
-    )
-    assert flow == {
-        "reply_type": "flow_response",
-        "flow_token": "ft_123",
-        "response_json": {"dob": "1995-05-05"},
-    }
+    assert flow_ev.interactive_reply["reply_type"] == "flow_response"  # type: ignore[index,union-attr]
+    assert flow_ev.interactive_reply["flow_token"] == "ft_123"  # type: ignore[index,union-attr]
 
     burst = BurstBuffer(
         burst_id="brs_1",
@@ -145,7 +207,7 @@ def test_4_2_fix1_03_interactive_reply_canonical_brain_schema() -> None:
         original_modality="interactive",
         text="Yes",
         interactive_reply_json={
-            "type": "button_reply",
+            "reply_type": "button_reply",
             "id": "btn_yes",
             "title": "Yes",
         },
@@ -203,24 +265,24 @@ async def test_4_2_fix1_07_gateway_metrics_wired_for_all_7_counters() -> None:
 
     ingest = IngestWebhookUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         clock=lambda: now,
         metrics=metrics,
     )
 
     # 1. Valid text -> inbound_received += 1
-    await ingest.execute(_wa_text("919876543210", "wamid.m1", "hi", ts))
+    await ingest.execute("whatsapp", _wa_text("919876543210", "wamid.m1", "hi", ts))
     # 2. Duplicate wamid -> inbound_deduped += 1
-    await ingest.execute(_wa_text("919876543210", "wamid.m1", "hi", ts))
+    await ingest.execute("whatsapp", _wa_text("919876543210", "wamid.m1", "hi", ts))
 
     # 3. Blocked user -> inbound_blocked += 1
     async with FakeGatewayUnitOfWork(state) as uow:
         await uow.blocklist.upsert("919800000099", "spam", "op_1")
-    await ingest.execute(_wa_text("919800000099", "wamid.m2", "hi", ts))
+    await ingest.execute("whatsapp", _wa_text("919800000099", "wamid.m2", "hi", ts))
 
     # 4. Paused -> inbound_paused += 1
     state.config["global_pause_enabled"] = True
-    await ingest.execute(_wa_text("919876543211", "wamid.m3", "hi", ts))
+    await ingest.execute("whatsapp", _wa_text("919876543211", "wamid.m3", "hi", ts))
     state.config["global_pause_enabled"] = False
 
     # 5. Flush bursts: 1 failing voice burst (stt_succeeded + stt_failed) +
@@ -310,7 +372,7 @@ async def test_4_2_fix1_07_gateway_metrics_wired_for_all_7_counters() -> None:
     )
     flush = FlushBurstUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         stt,
         clock=lambda: now,
         metrics=metrics,
@@ -349,13 +411,13 @@ async def test_4_2_fix1_08_send_interactive_fields_and_validation() -> None:
         # (a) buttons with header_text & footer_text
         res_btn = await adapter.send_interactive(
             "919876543210",
-            {
-                "subtype": "buttons",
-                "header_text": "Header!",
-                "body_text": "Choose one",
-                "footer_text": "Footer!",
-                "buttons": [{"id": "b1", "title": "Yes"}],
-            },
+            InteractiveButtonsPayload(
+                subtype="buttons",
+                header_text="Header!",
+                body_text="Choose one",
+                footer_text="Footer!",
+                buttons=[InteractiveButtonItem(id="b1", title="Yes")],
+            ),
         )
         assert res_btn.status == "Accepted"
         btn_interactive = sent_payloads[-1]["interactive"]
@@ -365,14 +427,14 @@ async def test_4_2_fix1_08_send_interactive_fields_and_validation() -> None:
         # (a) list with header_text & footer_text
         res_lst = await adapter.send_interactive(
             "919876543210",
-            {
-                "subtype": "list",
-                "header_text": "Pick",
-                "body_text": "Slots",
-                "footer_text": "IST",
-                "list_button_text": "View",
-                "list_items": [{"id": "s1", "title": "Morning"}],
-            },
+            InteractiveListPayload(
+                subtype="list",
+                header_text="Pick",
+                body_text="Slots",
+                footer_text="IST",
+                list_button_text="View",
+                list_items=[InteractiveListItem(id="s1", title="Morning")],
+            ),
         )
         assert res_lst.status == "Accepted"
         lst_interactive = sent_payloads[-1]["interactive"]
@@ -382,15 +444,15 @@ async def test_4_2_fix1_08_send_interactive_fields_and_validation() -> None:
         # (a) flow_form with flow_token, flow_screen, flow_data
         res_flow = await adapter.send_interactive(
             "919876543210",
-            {
-                "subtype": "flow_form",
-                "body_text": "Fill birth details",
-                "flow_id": "flow_1",
-                "flow_cta": "Open",
-                "flow_token": "tok_flow_1",
-                "flow_screen": "BIRTH_SCREEN",
-                "flow_data": {"lang": "hi"},
-            },
+            InteractiveFlowFormPayload(
+                subtype="flow_form",
+                body_text="Fill birth details",
+                flow_id="flow_1",
+                flow_cta="Open",
+                flow_token="tok_flow_1",
+                flow_screen="BIRTH_SCREEN",
+                flow_data={"lang": "hi"},
+            ),
         )
         assert res_flow.status == "Accepted"
         params = sent_payloads[-1]["interactive"]["action"]["parameters"]
@@ -401,52 +463,68 @@ async def test_4_2_fix1_08_send_interactive_fields_and_validation() -> None:
         }
 
         # (b) unknown subtype raises explicit error instead of falling through to flow
-        with pytest.raises((InvalidGatewayInputError, ValueError)):
+        with pytest.raises((InvalidGatewayInputError, ValueError, TypeError)):
             await adapter.send_interactive(
                 "919876543210",
-                {"subtype": "unknown_widget", "body_text": "nope"},
+                {"subtype": "unknown_widget", "body_text": "nope"},  # type: ignore[arg-type]
             )
 
-    # (c) validate_outbound_message_limits checks list_button_text, cta_display_text,
+    # (c) validate_whatsapp_outbound checks list_button_text, cta_display_text,
     # button/list item id & title
     with pytest.raises(InvalidGatewayInputError):
-        validate_outbound_message_limits(
-            message_type="interactive",
-            interactive={
-                "subtype": "list",
-                "body_text": "Pick",
-                "list_button_text": "x" * 21,
-                "list_items": [{"id": "s1", "title": "One"}],
-            },
+        validate_whatsapp_outbound(
+            SendMessageCommand(
+                channel="whatsapp",
+                channel_user_id="919876543210",
+                message_type="interactive",
+                interactive=InteractiveListPayload(
+                    subtype="list",
+                    body_text="Pick",
+                    list_button_text="x" * 21,
+                    list_items=[InteractiveListItem(id="s1", title="One")],
+                ),
+            )
         )
     with pytest.raises(InvalidGatewayInputError):
-        validate_outbound_message_limits(
-            message_type="interactive",
-            interactive={
-                "subtype": "cta_url",
-                "body_text": "Pay",
-                "cta_display_text": "x" * 21,
-                "cta_url": "https://example.com",
-            },
+        validate_whatsapp_outbound(
+            SendMessageCommand(
+                channel="whatsapp",
+                channel_user_id="919876543210",
+                message_type="interactive",
+                interactive=InteractiveCtaUrlPayload(
+                    subtype="cta_url",
+                    body_text="Pay",
+                    cta_display_text="x" * 21,
+                    cta_url="https://example.com",
+                ),
+            )
         )
     with pytest.raises(InvalidGatewayInputError):
-        validate_outbound_message_limits(
-            message_type="interactive",
-            interactive={
-                "subtype": "buttons",
-                "body_text": "Pick",
-                "buttons": [{"id": "", "title": "Yes"}],
-            },
+        validate_whatsapp_outbound(
+            SendMessageCommand(
+                channel="whatsapp",
+                channel_user_id="919876543210",
+                message_type="interactive",
+                interactive=InteractiveButtonsPayload(
+                    subtype="buttons",
+                    body_text="Pick",
+                    buttons=[InteractiveButtonItem(id="b1", title="x" * 21)],
+                ),
+            )
         )
     with pytest.raises(InvalidGatewayInputError):
-        validate_outbound_message_limits(
-            message_type="interactive",
-            interactive={
-                "subtype": "list",
-                "body_text": "Pick",
-                "list_button_text": "Open",
-                "list_items": [{"id": "s1", "title": "x" * 25}],
-            },
+        validate_whatsapp_outbound(
+            SendMessageCommand(
+                channel="whatsapp",
+                channel_user_id="919876543210",
+                message_type="interactive",
+                interactive=InteractiveListPayload(
+                    subtype="list",
+                    body_text="Pick",
+                    list_button_text="Open",
+                    list_items=[InteractiveListItem(id="s1", title="x" * 25)],
+                ),
+            )
         )
 
 

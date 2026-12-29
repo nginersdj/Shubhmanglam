@@ -6,7 +6,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal, cast
 
 from shared.alerts import AlertPayload, AlertSink
 from shared.errors import DomainError
@@ -19,14 +19,15 @@ from messaging_gateway.domain.entities import (
     OutboundMessage,
     ProviderSendResult,
 )
-from messaging_gateway.domain.rules import (
-    WHATSAPP_WINDOW_HOURS,
-    mask_channel_user_id,
-    normalize_channel_user_id,
-    validate_outbound_message_limits,
+from messaging_gateway.domain.messages import (
+    InteractivePayload,
 )
+from messaging_gateway.domain.messages import (
+    SendMessageCommand as DomainSendMessageCommand,
+)
+from messaging_gateway.domain.rules import mask_channel_user_id
 from messaging_gateway.ports.clients import MediaStorageClient
-from messaging_gateway.ports.providers import ChannelAdapter
+from messaging_gateway.ports.providers import ChannelAdapter, ChannelAdapterRegistry
 from messaging_gateway.ports.repositories import GatewayUnitOfWork
 
 logger = get_logger("messaging_gateway.outbound")
@@ -46,7 +47,7 @@ class SendMessageCommand:
     media_id: str | None = None
     caption: str | None = None
     fallback_text: str | None = None
-    interactive: dict[str, Any] | None = None
+    interactive: InteractivePayload | None = None
 
 
 def _build_envelope(
@@ -91,7 +92,7 @@ class SendMessageUseCase:
     def __init__(
         self,
         uow_factory: Callable[[], GatewayUnitOfWork],
-        channel_adapter: ChannelAdapter,
+        adapter_registry: ChannelAdapterRegistry,
         media_storage_client: MediaStorageClient,
         alert_sink: AlertSink,
         metrics: GatewayMetrics,
@@ -99,7 +100,7 @@ class SendMessageUseCase:
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._uow_factory = uow_factory
-        self._channel_adapter = channel_adapter
+        self._adapter_registry = adapter_registry
         self._media_storage_client = media_storage_client
         self._alert_sink = alert_sink
         self._metrics = metrics
@@ -107,30 +108,40 @@ class SendMessageUseCase:
 
     async def execute(self, cmd: SendMessageCommand) -> dict[str, Any]:
         started = time.monotonic()
-        normalized_user_id = normalize_channel_user_id(cmd.channel, cmd.channel_user_id)
+        adapter = self._adapter_registry.get(cmd.channel)
+        canonical_channel = adapter.channel_name
+        normalized_user_id = adapter.normalize_user_id(cmd.channel_user_id)
         masked_user_id = mask_channel_user_id(normalized_user_id)
-        validate_outbound_message_limits(
-            message_type=cmd.message_type,
+        domain_cmd = DomainSendMessageCommand(
+            channel=canonical_channel,
+            channel_user_id=normalized_user_id,
+            message_type=cast(
+                Literal["text", "voice", "image", "interactive"],
+                cmd.message_type,
+            ),
+            turn_id=cmd.turn_id,
             text=cmd.text,
             media_id=cmd.media_id,
             caption=cmd.caption,
             fallback_text=cmd.fallback_text,
             interactive=cmd.interactive,
         )
+        adapter.validate_outbound(domain_cmd)
 
         now = self._clock()
         message_id = generate_id("msg_")
         is_blocked = False
-        window_open = False
+        window_hours = adapter.session_window_hours
+        window_open = window_hours is None
 
-        # Short transaction 1: reserve-first idempotency + blocklist + 24h window check.
+        # Short transaction 1: reserve-first idempotency + blocklist + window check.
         async with self._uow_factory() as uow:
             reserved = await uow.outbound.try_reserve_pending(
                 OutboundMessage(
                     message_id=message_id,
                     idempotency_key=cmd.idempotency_key,
                     turn_id=cmd.turn_id,
-                    channel=cmd.channel,
+                    channel=canonical_channel,
                     channel_user_id=normalized_user_id,
                     message_type=cmd.message_type,
                     media_id=cmd.media_id,
@@ -167,11 +178,11 @@ class SendMessageUseCase:
                 )
 
             is_blocked = await uow.blocklist.exists(normalized_user_id)
-            if not is_blocked:
-                session = await uow.sessions.get(cmd.channel, normalized_user_id)
+            if not is_blocked and window_hours is not None:
+                session = await uow.sessions.get(canonical_channel, normalized_user_id)
                 if session is not None and session.last_inbound_at is not None:
                     window_expires_at = session.last_inbound_at + timedelta(
-                        hours=WHATSAPP_WINDOW_HOURS
+                        hours=window_hours
                     )
                     window_open = now < window_expires_at
             await uow.commit()
@@ -179,6 +190,7 @@ class SendMessageUseCase:
         if is_blocked:
             return await self._finish(
                 cmd=cmd,
+                channel=canonical_channel,
                 message_id=message_id,
                 normalized_user_id=normalized_user_id,
                 masked_user_id=masked_user_id,
@@ -194,6 +206,7 @@ class SendMessageUseCase:
         if not window_open:
             return await self._finish(
                 cmd=cmd,
+                channel=canonical_channel,
                 message_id=message_id,
                 normalized_user_id=normalized_user_id,
                 masked_user_id=masked_user_id,
@@ -202,13 +215,15 @@ class SendMessageUseCase:
                 used_text_fallback=False,
                 failure_reason="Window Closed",
                 error_code="Window Closed",
-                error_message="24-hour customer service window is closed",
+                error_message=f"{window_hours}-hour customer service window is closed",
                 started=started,
             )
 
         # External media relay & provider send happen outside any DB transaction.
         send_result, used_fallback = await self._dispatch_to_provider(
+            adapter=adapter,
             cmd=cmd,
+            domain_cmd=domain_cmd,
             normalized_user_id=normalized_user_id,
         )
 
@@ -224,6 +239,7 @@ class SendMessageUseCase:
 
         envelope = await self._finish(
             cmd=cmd,
+            channel=canonical_channel,
             message_id=message_id,
             normalized_user_id=normalized_user_id,
             masked_user_id=masked_user_id,
@@ -250,7 +266,7 @@ class SendMessageUseCase:
                         "trace_id": cmd.trace_id,
                         "turn_id": cmd.turn_id,
                         "message_id": message_id,
-                        "channel": cmd.channel,
+                        "channel": canonical_channel,
                         "channel_user_id": masked_user_id,
                         "failure_reason": send_result.failure_reason,
                     },
@@ -262,6 +278,7 @@ class SendMessageUseCase:
         self,
         *,
         cmd: SendMessageCommand,
+        channel: str,
         message_id: str,
         normalized_user_id: str,
         masked_user_id: str,
@@ -284,7 +301,7 @@ class SendMessageUseCase:
         )
         await self._settle(
             message_id=message_id,
-            channel=cmd.channel,
+            channel=channel,
             channel_user_id=normalized_user_id,
             status=status,
             provider_message_id=provider_message_id,
@@ -295,6 +312,7 @@ class SendMessageUseCase:
         self._metrics.inc(_metric_key_for_status(status))
         self._log_outcome(
             cmd=cmd,
+            channel=channel,
             message_id=message_id,
             masked_user_id=masked_user_id,
             status=status,
@@ -315,37 +333,46 @@ class SendMessageUseCase:
     async def _dispatch_to_provider(
         self,
         *,
+        adapter: ChannelAdapter,
         cmd: SendMessageCommand,
+        domain_cmd: DomainSendMessageCommand,
         normalized_user_id: str,
     ) -> tuple[ProviderSendResult, bool]:
         msg_type = cmd.message_type.strip().lower()
         if msg_type == "text":
-            res = await self._safe_send_text(normalized_user_id, cmd.text or "")
+            text = cmd.text or ""
+            res = await self._safe_call_provider(
+                lambda: adapter.send_text(normalized_user_id, text)
+            )
             return res, False
 
         if msg_type == "interactive":
-            res = await self._safe_send_interactive(
-                normalized_user_id, cmd.interactive or {}
+            assert domain_cmd.interactive is not None
+            interactive = domain_cmd.interactive
+            res = await self._safe_call_provider(
+                lambda: adapter.send_interactive(normalized_user_id, interactive)
             )
             return res, False
 
         if msg_type == "voice":
             return await self._fetch_and_send_media(
+                adapter=adapter,
                 cmd=cmd,
                 normalized_user_id=normalized_user_id,
                 default_mime_type="audio/ogg",
                 fallback_text=cmd.fallback_text,
-                sender=lambda data, mime: self._channel_adapter.send_voice(
+                sender=lambda data, mime: adapter.send_voice(
                     normalized_user_id, data, mime
                 ),
             )
 
         return await self._fetch_and_send_media(
+            adapter=adapter,
             cmd=cmd,
             normalized_user_id=normalized_user_id,
             default_mime_type="image/png",
             fallback_text=None,
-            sender=lambda data, mime: self._channel_adapter.send_image(
+            sender=lambda data, mime: adapter.send_image(
                 normalized_user_id, data, mime, cmd.caption
             ),
         )
@@ -353,6 +380,7 @@ class SendMessageUseCase:
     async def _fetch_and_send_media(
         self,
         *,
+        adapter: ChannelAdapter,
         cmd: SendMessageCommand,
         normalized_user_id: str,
         default_mime_type: str,
@@ -378,15 +406,11 @@ class SendMessageUseCase:
                         },
                     )
                 )
-            if fallback_text:
-                res = await self._safe_send_text(normalized_user_id, fallback_text)
-                return res, res.status == "Accepted"
-            return (
-                ProviderSendResult(
-                    status="Failed",
-                    failure_reason=temp.error_code or temp.status,
-                ),
-                False,
+            return await self._fallback_or_fail(
+                adapter=adapter,
+                normalized_user_id=normalized_user_id,
+                fallback_text=fallback_text,
+                failure_reason=temp.error_code or temp.status,
             )
 
         dl = await self._media_storage_client.download_temp_bytes(
@@ -406,53 +430,55 @@ class SendMessageUseCase:
                     },
                 )
             )
-            if fallback_text:
-                res = await self._safe_send_text(normalized_user_id, fallback_text)
-                return res, res.status == "Accepted"
-            return (
-                ProviderSendResult(
-                    status="Failed",
-                    failure_reason=dl.error_code or "Storage Unavailable",
-                ),
-                False,
+            return await self._fallback_or_fail(
+                adapter=adapter,
+                normalized_user_id=normalized_user_id,
+                fallback_text=fallback_text,
+                failure_reason=dl.error_code or "Storage Unavailable",
             )
 
         media_bytes = dl.data
         mime_type = dl.content_type or default_mime_type
         dl.data = None
+
+        def _send_op(data: bytes = media_bytes) -> Awaitable[ProviderSendResult]:
+            return sender(data, mime_type)
+
         try:
-            res = await sender(media_bytes, mime_type)
-        except Exception as exc:
-            res = ProviderSendResult(
-                status="Uncertain",
-                failure_reason=f"transport_error:{type(exc).__name__}",
-            )
+            res = await self._safe_call_provider(_send_op)
         finally:
             del media_bytes
 
         if res.status == "Failed" and fallback_text:
-            fb_res = await self._safe_send_text(normalized_user_id, fallback_text)
+            fb_res = await self._safe_call_provider(
+                lambda: adapter.send_text(normalized_user_id, fallback_text)
+            )
             return fb_res, fb_res.status == "Accepted"
         return res, False
 
-    async def _safe_send_text(
-        self, channel_user_id: str, text: str
-    ) -> ProviderSendResult:
-        try:
-            return await self._channel_adapter.send_text(channel_user_id, text)
-        except Exception as exc:
-            return ProviderSendResult(
-                status="Uncertain",
-                failure_reason=f"transport_error:{type(exc).__name__}",
+    async def _fallback_or_fail(
+        self,
+        *,
+        adapter: ChannelAdapter,
+        normalized_user_id: str,
+        fallback_text: str | None,
+        failure_reason: str,
+    ) -> tuple[ProviderSendResult, bool]:
+        if fallback_text:
+            res = await self._safe_call_provider(
+                lambda: adapter.send_text(normalized_user_id, fallback_text)
             )
+            return res, res.status == "Accepted"
+        return (
+            ProviderSendResult(status="Failed", failure_reason=failure_reason),
+            False,
+        )
 
-    async def _safe_send_interactive(
-        self, channel_user_id: str, interactive: dict[str, Any]
+    async def _safe_call_provider(
+        self, op: Callable[[], Awaitable[ProviderSendResult]]
     ) -> ProviderSendResult:
         try:
-            return await self._channel_adapter.send_interactive(
-                channel_user_id, interactive
-            )
+            return await op()
         except Exception as exc:
             return ProviderSendResult(
                 status="Uncertain",
@@ -503,6 +529,7 @@ class SendMessageUseCase:
         self,
         *,
         cmd: SendMessageCommand,
+        channel: str,
         message_id: str,
         masked_user_id: str,
         status: str,
@@ -514,7 +541,7 @@ class SendMessageUseCase:
             trace_id=cmd.trace_id,
             turn_id=cmd.turn_id,
             message_id=message_id,
-            channel=cmd.channel,
+            channel=channel,
             channel_user_id=masked_user_id,
             message_type=cmd.message_type,
             status=status,

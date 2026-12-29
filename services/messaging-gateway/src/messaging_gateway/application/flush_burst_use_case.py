@@ -18,13 +18,14 @@ from messaging_gateway.application._helpers import (
 )
 from messaging_gateway.application.metrics import GatewayMetrics
 from messaging_gateway.domain.entities import BurstBuffer, BurstItem, OutboxEvent
+from messaging_gateway.domain.errors import UnknownChannelError
 from messaging_gateway.domain.rules import (
     build_user_turn_received_envelope,
     mask_channel_user_id,
 )
 from messaging_gateway.domain.state_machine import BurstStatus, OutboxStatus
 from messaging_gateway.ports.clients import SttResult, VoiceSpeechClient
-from messaging_gateway.ports.providers import ChannelAdapter
+from messaging_gateway.ports.providers import ChannelAdapterRegistry
 from messaging_gateway.ports.repositories import WorkerGatewayUnitOfWork
 
 logger = get_logger("messaging_gateway.flush_burst")
@@ -38,7 +39,7 @@ class FlushBurstUseCase:
     def __init__(
         self,
         uow_factory: Callable[[], WorkerGatewayUnitOfWork],
-        channel_adapter: ChannelAdapter,
+        adapter_registry: ChannelAdapterRegistry,
         voice_speech_client: VoiceSpeechClient,
         alert_sink: AlertSink | None = None,
         *,
@@ -47,12 +48,42 @@ class FlushBurstUseCase:
         metrics: GatewayMetrics | None = None,
     ) -> None:
         self._uow_factory = uow_factory
-        self._channel_adapter = channel_adapter
+        self._adapter_registry = adapter_registry
         self._voice_speech_client = voice_speech_client
         self._alert_sink = alert_sink
         self._clock = clock or (lambda: datetime.now(UTC))
         self._config_provider = config_provider
         self._metrics = metrics
+
+    async def _send_notice_if_registered(
+        self,
+        *,
+        buf: BurstBuffer,
+        masked_uid: str,
+        notice_category: str,
+        text: str,
+    ) -> None:
+        try:
+            adapter = self._adapter_registry.get(buf.channel)
+        except UnknownChannelError:
+            logger.warning(
+                "burst_notice_unknown_channel",
+                trace_id=buf.trace_id,
+                turn_id=buf.turn_id,
+                channel=buf.channel,
+                notice_category=notice_category,
+            )
+            return
+        await send_notice_best_effort(
+            adapter,
+            channel=buf.channel,
+            user_id=buf.channel_user_id,
+            masked_user_id=masked_uid,
+            notice_category=notice_category,
+            text=text,
+            trace_id=buf.trace_id,
+            turn_id=buf.turn_id,
+        )
 
     async def _fail_burst(
         self,
@@ -126,15 +157,11 @@ class FlushBurstUseCase:
                 config=config,
             )
             if notice is not None:
-                await send_notice_best_effort(
-                    self._channel_adapter,
-                    channel=buf.channel,
-                    user_id=buf.channel_user_id,
-                    masked_user_id=masked_uid,
+                await self._send_notice_if_registered(
+                    buf=buf,
+                    masked_uid=masked_uid,
                     notice_category="voice_store_error",
                     text=notice,
-                    trace_id=buf.trace_id,
-                    turn_id=buf.turn_id,
                 )
             logger.warning(
                 "burst_failed_voice_store",
@@ -195,15 +222,11 @@ class FlushBurstUseCase:
                         )
                     )
                 if notice is not None:
-                    await send_notice_best_effort(
-                        self._channel_adapter,
-                        channel=buf.channel,
-                        user_id=buf.channel_user_id,
-                        masked_user_id=masked_uid,
+                    await self._send_notice_if_registered(
+                        buf=buf,
+                        masked_uid=masked_uid,
                         notice_category="voice_stt_error",
                         text=notice,
-                        trace_id=buf.trace_id,
-                        turn_id=buf.turn_id,
                     )
                 logger.warning(
                     "burst_failed_stt",
@@ -335,15 +358,11 @@ class FlushBurstUseCase:
                     )
                 )
             if notice is not None:
-                await send_notice_best_effort(
-                    self._channel_adapter,
-                    channel=buf.channel,
-                    user_id=buf.channel_user_id,
-                    masked_user_id=masked_uid,
+                await self._send_notice_if_registered(
+                    buf=buf,
+                    masked_uid=masked_uid,
                     notice_category="voice_stt_error",
                     text=notice,
-                    trace_id=buf.trace_id,
-                    turn_id=buf.turn_id,
                 )
             logger.warning(
                 "burst_stuck_voice_timeout",

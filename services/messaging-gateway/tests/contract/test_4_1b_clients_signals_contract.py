@@ -211,7 +211,7 @@ async def test_4_1b_20_media_storage_and_voice_speech_client_contracts() -> None
             source_url="https://wa.test/media/1",
             source_auth_header="Bearer wa-tok",
             file_type="audio/ogg",
-            idempotency_key="wa-voice:wamid.1",
+            idempotency_key="whatsapp-voice:wamid.1",
             trace_id="trc_m1",
         )
         err_res = await media_client.store_media_from_url(
@@ -219,7 +219,7 @@ async def test_4_1b_20_media_storage_and_voice_speech_client_contracts() -> None
             source_url="https://wa.test/media/2",
             source_auth_header="Bearer wa-tok",
             file_type="audio/ogg",
-            idempotency_key="wa-voice:wamid.2",
+            idempotency_key="whatsapp-voice:wamid.2",
             trace_id="trc_m2",
         )
 
@@ -229,7 +229,7 @@ async def test_4_1b_20_media_storage_and_voice_speech_client_contracts() -> None
     assert str(media_requests[0].url) == "http://media-storage:8007/v1/media"
     assert media_requests[0].headers["X-Internal-Api-Key"] == "media-key"
     assert media_requests[0].headers["X-Caller-Service"] == "messaging-gateway"
-    assert media_requests[0].headers["X-Idempotency-Key"] == "wa-voice:wamid.1"
+    assert media_requests[0].headers["X-Idempotency-Key"] == "whatsapp-voice:wamid.1"
     assert media_requests[0].headers["X-Trace-Id"] == "trc_m1"
 
     async with httpx.AsyncClient(

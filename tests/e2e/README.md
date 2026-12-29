@@ -17,7 +17,7 @@ docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d
 - `RAZORPAY_MODE=fake` (`orders-payments`, `:8006`)
 - `PROKERALA_MODE=fake` (`astrology-kundli`, `:8005`)
 - `NAVANA_MODE=fake`, `BOLNA_MODE=fake`, `LOCAL_VOICE_MODE=fake` (`voice-speech`, `:8002`)
-- `WHATSAPP_MODE=fake` (`messaging-gateway`, `:8001`)
+- `DEFAULT_CHANNEL=whatsapp`, `GATEWAY_WHATSAPP__MODE=fake` (`messaging-gateway`, `:8001`)
 - `MEDIA_ALLOW_PRIVATE_SOURCE_URLS=true` (`media-storage`, `:8007`)
 
 Stop the stack when finished:
@@ -61,7 +61,7 @@ uv run mypy tests/e2e/
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `postgres` / `postgres` |
 | `INTERNAL_API_KEY` | `change-me-internal-api-key` |
 | `ADMIN_API_KEY` | `change-me-admin-api-key` |
-| `WHATSAPP_APP_SECRET` | `change-me-whatsapp-app-secret` |
+| `GATEWAY_WHATSAPP__APP_SECRET` | `change-me-whatsapp-app-secret` |
 | `RAZORPAY_WEBHOOK_SECRET` | `change-me-razorpay-webhook-secret` |
 
 ## Test Files & Side Effects

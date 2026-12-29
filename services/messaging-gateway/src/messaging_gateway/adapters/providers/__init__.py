@@ -1,1 +1,1 @@
-"""Channel provider adapters (WhatsApp v1 + FakeWhatsAppAdapter)."""
+"""Channel provider adapters and registry."""

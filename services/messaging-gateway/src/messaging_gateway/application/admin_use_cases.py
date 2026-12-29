@@ -9,11 +9,9 @@ from shared.config_store import RuntimeConfigStore
 
 from messaging_gateway.application.dto import AllowlistCommand, BlocklistCommand
 from messaging_gateway.application.metrics import GatewayMetrics
-from messaging_gateway.domain.rules import (
-    normalize_channel_user_id,
-    validate_config_patch,
-)
+from messaging_gateway.domain.rules import validate_config_patch
 from messaging_gateway.domain.state_machine import OutboxStatus
+from messaging_gateway.ports.providers import ChannelAdapterRegistry
 from messaging_gateway.ports.repositories import GatewayUnitOfWork
 
 
@@ -66,11 +64,20 @@ class PatchConfigUseCase:
 class ManageBlocklistUseCase:
     """Add or remove a normalized user ID from blocklist_entries."""
 
-    def __init__(self, uow_factory: Callable[[], GatewayUnitOfWork]) -> None:
+    def __init__(
+        self,
+        uow_factory: Callable[[], GatewayUnitOfWork],
+        adapter_registry: ChannelAdapterRegistry,
+        *,
+        default_channel: str,
+    ) -> None:
         self._uow_factory = uow_factory
+        self._adapter_registry = adapter_registry
+        self._default_channel = default_channel
 
     async def execute(self, cmd: BlocklistCommand) -> dict[str, Any]:
-        normalized = normalize_channel_user_id("whatsapp", cmd.channel_user_id)
+        adapter = self._adapter_registry.get(cmd.channel or self._default_channel)
+        normalized = adapter.normalize_user_id(cmd.channel_user_id)
         async with self._uow_factory() as uow:
             if cmd.action == "add":
                 entry = await uow.blocklist.upsert(
@@ -96,11 +103,20 @@ class ManageBlocklistUseCase:
 class ManageAllowlistUseCase:
     """Add or remove a normalized user ID from allowlist_entries."""
 
-    def __init__(self, uow_factory: Callable[[], GatewayUnitOfWork]) -> None:
+    def __init__(
+        self,
+        uow_factory: Callable[[], GatewayUnitOfWork],
+        adapter_registry: ChannelAdapterRegistry,
+        *,
+        default_channel: str,
+    ) -> None:
         self._uow_factory = uow_factory
+        self._adapter_registry = adapter_registry
+        self._default_channel = default_channel
 
     async def execute(self, cmd: AllowlistCommand) -> dict[str, Any]:
-        normalized = normalize_channel_user_id("whatsapp", cmd.channel_user_id)
+        adapter = self._adapter_registry.get(cmd.channel or self._default_channel)
+        normalized = adapter.normalize_user_id(cmd.channel_user_id)
         async with self._uow_factory() as uow:
             if cmd.action == "add":
                 entry = await uow.allowlist.upsert(

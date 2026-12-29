@@ -14,7 +14,8 @@ from typing import Any
 
 import pytest
 import structlog
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
 from messaging_gateway.application.dispatch_outbox_use_case import (
@@ -733,10 +734,14 @@ async def test_4_1b_01_oversized_text_sends_notice_and_drops() -> None:
     adapter = FakeWhatsAppAdapter()
     now = datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        clock=lambda: now,
     )
 
-    await use_case.execute(_wa_text("919876543210", "wamid.len1", "a" * 3001, now))
+    await use_case.execute(
+        "whatsapp", _wa_text("919876543210", "wamid.len1", "a" * 3001, now)
+    )
 
     assert adapter.sent_texts == [
         ("919876543210", DEFAULT_SERVICE_CONFIG["notice_text_too_long"])
@@ -754,17 +759,23 @@ async def test_4_1b_02_exact_text_limit_accepted_and_oversized_cooldown() -> Non
     t0 = datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC)
     current = [t0]
     use_case = IngestWebhookUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, clock=lambda: current[0]
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        clock=lambda: current[0],
     )
 
-    await use_case.execute(_wa_text("911111111111", "wamid.ok3k", "b" * 3000, t0))
+    await use_case.execute(
+        "whatsapp", _wa_text("911111111111", "wamid.ok3k", "b" * 3000, t0)
+    )
     assert len(state.items) == 1
     assert adapter.sent_texts == []
 
-    await use_case.execute(_wa_text("912222222222", "wamid.big1", "c" * 3001, t0))
+    await use_case.execute(
+        "whatsapp", _wa_text("912222222222", "wamid.big1", "c" * 3001, t0)
+    )
     current[0] = t0 + timedelta(seconds=120)
     await use_case.execute(
-        _wa_text("912222222222", "wamid.big2", "d" * 3001, current[0])
+        "whatsapp", _wa_text("912222222222", "wamid.big2", "d" * 3001, current[0])
     )
     assert len(adapter.sent_texts) == 1
 
@@ -779,7 +790,9 @@ async def test_4_1b_03_unsupported_media_sends_rate_limited_notice(
     adapter = FakeWhatsAppAdapter()
     t0 = datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, clock=lambda: t0
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        clock=lambda: t0,
     )
 
     payload = _wa_webhook(
@@ -793,8 +806,9 @@ async def test_4_1b_03_unsupported_media_sends_rate_limited_notice(
             else {"latitude": 28.6},
         }
     )
-    await use_case.execute(payload)
+    await use_case.execute("whatsapp", payload)
     await use_case.execute(
+        "whatsapp",
         _wa_webhook(
             {
                 "from": "919876543210",
@@ -805,7 +819,7 @@ async def test_4_1b_03_unsupported_media_sends_rate_limited_notice(
                 if msg_type != "location"
                 else {"latitude": 28.6},
             }
-        )
+        ),
     )
 
     assert adapter.sent_texts == [
@@ -823,10 +837,13 @@ async def test_4_1b_04_sticker_and_reaction_silently_ignored(msg_type: str) -> N
     adapter = FakeWhatsAppAdapter()
     now = datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        clock=lambda: now,
     )
 
     result = await use_case.execute(
+        "whatsapp",
         _wa_webhook(
             {
                 "from": "919876543210",
@@ -835,7 +852,7 @@ async def test_4_1b_04_sticker_and_reaction_silently_ignored(msg_type: str) -> N
                 "type": msg_type,
                 msg_type: {"id": "x"},
             }
-        )
+        ),
     )
 
     assert result["status"] == "Success"
@@ -850,7 +867,9 @@ async def test_4_1b_05_interactive_replies_parsed_deterministically() -> None:
     adapter = FakeWhatsAppAdapter()
     now = datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        clock=lambda: now,
     )
 
     cases = [
@@ -861,7 +880,7 @@ async def test_4_1b_05_interactive_replies_parsed_deterministically() -> None:
                 "button_reply": {"id": "btn_yes", "title": "Yes, continue"},
             },
             "Yes, continue",
-            {"type": "button_reply", "id": "btn_yes", "title": "Yes, continue"},
+            {"reply_type": "button_reply", "id": "btn_yes", "title": "Yes, continue"},
         ),
         (
             "wamid.int.lst",
@@ -875,7 +894,7 @@ async def test_4_1b_05_interactive_replies_parsed_deterministically() -> None:
             },
             "Career",
             {
-                "type": "list_reply",
+                "reply_type": "list_reply",
                 "id": "row_1",
                 "title": "Career",
                 "description": "Job & growth",
@@ -893,9 +912,7 @@ async def test_4_1b_05_interactive_replies_parsed_deterministically() -> None:
             },
             "Form submitted",
             {
-                "type": "flow_reply",
-                "name": "birth_form",
-                "body": "Form submitted",
+                "reply_type": "flow_response",
                 "response_json": {"dob": "1995-05-05"},
             },
         ),
@@ -909,11 +926,9 @@ async def test_4_1b_05_interactive_replies_parsed_deterministically() -> None:
                     "response_json": '{"b":2,"a":1}',
                 },
             },
-            '{"a":1,"b":2}',
+            "birth_form",
             {
-                "type": "flow_reply",
-                "name": "birth_form",
-                "body": "",
+                "reply_type": "flow_response",
                 "response_json": {"a": 1, "b": 2},
             },
         ),
@@ -921,6 +936,7 @@ async def test_4_1b_05_interactive_replies_parsed_deterministically() -> None:
 
     for idx, (msg_id, interactive, expected_text, expected_json) in enumerate(cases):
         await use_case.execute(
+            "whatsapp",
             _wa_webhook(
                 {
                     "from": f"91987654321{idx}",
@@ -929,7 +945,7 @@ async def test_4_1b_05_interactive_replies_parsed_deterministically() -> None:
                     "type": "interactive",
                     "interactive": interactive,
                 }
-            )
+            ),
         )
         item = state.items[idx]
         assert item.original_modality == "interactive"
@@ -944,12 +960,14 @@ async def test_4_1b_06_duplicate_wamid_silently_ignored() -> None:
     adapter = FakeWhatsAppAdapter()
     now = datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        clock=lambda: now,
     )
 
     payload = _wa_text("919876543210", "wamid.dup1", "Hello", now)
-    await use_case.execute(payload)
-    await use_case.execute(payload)
+    await use_case.execute("whatsapp", payload)
+    await use_case.execute("whatsapp", payload)
 
     assert len(state.items) == 1
     assert len(state.dedup) == 1
@@ -1099,7 +1117,7 @@ async def test_4_1b_08_async_voice_media_relay_succeeds() -> None:
 
     use_case = FetchVoiceMediaUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         media_client,
         clock=lambda: now,
     )
@@ -1109,7 +1127,7 @@ async def test_4_1b_08_async_voice_media_relay_succeeds() -> None:
     assert len(media_client.calls) == 1
     call = media_client.calls[0]
     assert call["category"] == "user_voice_notes"
-    assert call["idempotency_key"] == "wa-voice:wamid.voice.1"
+    assert call["idempotency_key"] == "whatsapp-voice:wamid.voice.1"
     item = state.items[0]
     assert item.audio_media_id == "med_123"
     assert item.media_fetch_status == "stored"
@@ -1170,7 +1188,7 @@ async def test_4_1b_09_voice_store_error_fails_entire_burst_and_alerts() -> None
 
     use_case = FetchVoiceMediaUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         media_client,
         alerts,
         clock=lambda: now,
@@ -1247,7 +1265,10 @@ async def test_4_1b_10_flush_mixed_burst_transcribes_and_enqueues_ordered_turn()
     )
 
     use_case = FlushBurstUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, stt, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        stt,
+        clock=lambda: now,
     )
     await use_case.execute_once()
 
@@ -1316,7 +1337,10 @@ async def test_4_1b_11_parallel_stt_executes_concurrently() -> None:
     )
 
     use_case = FlushBurstUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, stt, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        stt,
+        clock=lambda: now,
     )
     await use_case.execute_once()
 
@@ -1360,7 +1384,10 @@ async def test_4_1b_12_text_only_burst_skips_stt() -> None:
     )
 
     use_case = FlushBurstUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, stt, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        stt,
+        clock=lambda: now,
     )
     await use_case.execute_once()
 
@@ -1412,7 +1439,11 @@ async def test_4_1b_13_stt_needs_clarification_no_alert() -> None:
     )
 
     use_case = FlushBurstUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, stt, alerts, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        stt,
+        alerts,
+        clock=lambda: now,
     )
     await use_case.execute_once()
 
@@ -1488,7 +1519,11 @@ async def test_4_1b_14_partial_stt_provider_failure_fails_whole_burst_and_alerts
     )
 
     use_case = FlushBurstUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, stt, alerts, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        stt,
+        alerts,
+        clock=lambda: now,
     )
     await use_case.execute_once()
 
@@ -1528,7 +1563,11 @@ async def test_4_1b_15_stuck_voice_sweep_marks_failed_and_warns() -> None:
     state.buffers.append(buf)
 
     use_case = FlushBurstUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, stt, alerts, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        stt,
+        alerts,
+        clock=lambda: now,
     )
     swept = await use_case.sweep_stuck_voice()
 
@@ -1597,7 +1636,10 @@ async def test_4_1b_16_restart_recovery_reclaims_stale_transcribing_burst() -> N
     )
 
     use_case = FlushBurstUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, stt, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        stt,
+        clock=lambda: now,
     )
     await use_case.execute_once()
 
@@ -1700,15 +1742,22 @@ async def test_4_1b_18_pii_redacted_in_ingest_and_flush_logs() -> None:
     )
     now = datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC)
     ingest = IngestWebhookUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        clock=lambda: now,
     )
     flush = FlushBurstUseCase(
-        lambda: FakeGatewayUnitOfWork(state), adapter, stt, clock=lambda: now
+        lambda: FakeGatewayUnitOfWork(state),
+        ChannelAdapterRegistry([adapter]),
+        stt,
+        clock=lambda: now,
     )
 
     secret_text = "My secret birth detail 1994-01-01"
     with structlog.testing.capture_logs() as captured:
-        await ingest.execute(_wa_text("+919876543210", "wamid.pii", secret_text, now))
+        await ingest.execute(
+            "whatsapp", _wa_text("+919876543210", "wamid.pii", secret_text, now)
+        )
         state.buffers[0].run_at = now
         state.items.append(
             BurstItem(

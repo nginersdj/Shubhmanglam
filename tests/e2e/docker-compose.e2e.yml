@@ -35,7 +35,8 @@ services:
 
   messaging-gateway:
     environment:
-      WHATSAPP_MODE: "fake"
-      WHATSAPP_FAKE_MEDIA_BASE_URL: "http://e2e-media-fixture:8089"
-      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-change-me-whatsapp-app-secret}
-      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-change-me-whatsapp-verify-token}
+      DEFAULT_CHANNEL: "whatsapp"
+      GATEWAY_WHATSAPP__MODE: "fake"
+      GATEWAY_WHATSAPP__FAKE_MEDIA_BASE_URL: "http://e2e-media-fixture:8089"
+      GATEWAY_WHATSAPP__APP_SECRET: ${GATEWAY_WHATSAPP__APP_SECRET:-change-me-whatsapp-app-secret}
+      GATEWAY_WHATSAPP__VERIFY_TOKEN: ${GATEWAY_WHATSAPP__VERIFY_TOKEN:-change-me-whatsapp-verify-token}

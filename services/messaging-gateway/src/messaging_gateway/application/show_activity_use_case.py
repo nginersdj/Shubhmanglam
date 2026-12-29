@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from messaging_gateway.domain.rules import normalize_channel_user_id
-from messaging_gateway.ports.providers import ChannelAdapter
+from shared.logging import get_logger
+
+from messaging_gateway.domain.rules import mask_channel_user_id
+from messaging_gateway.ports.providers import ChannelAdapterRegistry
 from messaging_gateway.ports.repositories import GatewayUnitOfWork
+
+logger = get_logger("messaging_gateway.activity")
 
 
 class ShowActivityUseCase:
@@ -15,21 +19,31 @@ class ShowActivityUseCase:
     def __init__(
         self,
         uow_factory: Callable[[], GatewayUnitOfWork],
-        channel_adapter: ChannelAdapter,
+        adapter_registry: ChannelAdapterRegistry,
     ) -> None:
         self._uow_factory = uow_factory
-        self._channel_adapter = channel_adapter
+        self._adapter_registry = adapter_registry
 
     async def execute(self, *, channel: str, channel_user_id: str) -> dict[str, bool]:
-        normalized_user_id = normalize_channel_user_id(channel, channel_user_id)
+        adapter = self._adapter_registry.get(channel)
+        canonical_channel = adapter.channel_name
+        normalized_user_id = adapter.normalize_user_id(channel_user_id)
         async with self._uow_factory() as uow:
-            session = await uow.sessions.get(channel, normalized_user_id)
+            session = await uow.sessions.get(canonical_channel, normalized_user_id)
             await uow.commit()
 
         if session is None or not session.last_inbound_provider_msg_id:
             return {"sent": False}
 
-        await self._channel_adapter.mark_read_and_typing(
-            normalized_user_id, session.last_inbound_provider_msg_id
-        )
+        try:
+            await adapter.mark_read_and_typing(
+                normalized_user_id, session.last_inbound_provider_msg_id
+            )
+        except Exception as exc:
+            logger.warning(
+                "activity_typing_failed",
+                channel=canonical_channel,
+                channel_user_id=mask_channel_user_id(normalized_user_id),
+                error_type=type(exc).__name__,
+            )
         return {"sent": True}

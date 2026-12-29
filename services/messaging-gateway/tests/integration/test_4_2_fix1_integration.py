@@ -19,7 +19,8 @@ from messaging_gateway.adapters.clients.media_storage_client import (
     HttpMediaStorageClient,
 )
 from messaging_gateway.adapters.db.uow import SqlAlchemyGatewayUnitOfWork
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
 from messaging_gateway.domain.entities import BurstBuffer, BurstItem
@@ -146,12 +147,9 @@ async def test_4_2_fix1_02_real_media_storage_voice_and_image_download(
         database_url=isolated_gateway_test_database,
         internal_api_key=INTERNAL_API_KEY,
         admin_api_key="admin-secret",
-        whatsapp_mode="fake",
-        whatsapp_app_secret="app-secret",
-        whatsapp_verify_token="verify-secret",
         media_storage_url=MEDIA_STORAGE_URL,
     )
-    app = create_app(settings, channel_adapter=adapter)
+    app = create_app(settings, adapter_registry=ChannelAdapterRegistry([adapter]))
     app.state.container.send_message._media_storage_client = _HostReachableMediaClient(
         base_url=MEDIA_STORAGE_URL,
         internal_api_key=INTERNAL_API_KEY,

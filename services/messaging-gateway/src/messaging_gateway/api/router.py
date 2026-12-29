@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import hmac
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from shared.auth import verify_internal_api_key
 from shared.envelope import ApiResponse
@@ -25,35 +24,28 @@ from messaging_gateway.domain.errors import (
 router = APIRouter(prefix="/v1", tags=["gateway"])
 
 
-@router.get("/webhooks/whatsapp")
-async def verify_whatsapp_webhook(
+@router.get("/webhooks/{channel}")
+async def verify_channel_webhook(
     request: Request,
-    hub_mode: str = Query(alias="hub.mode"),
-    hub_verify_token: str = Query(alias="hub.verify_token"),
-    hub_challenge: str = Query(alias="hub.challenge"),
-) -> Any:
-    """Verify Meta WhatsApp webhook subscription challenge."""
-    expected_token = request.app.state.container.settings.whatsapp_verify_token
-    if (
-        hub_mode == "subscribe"
-        and expected_token
-        and hmac.compare_digest(
-            hub_verify_token.encode("utf-8"),
-            expected_token.encode("utf-8"),
-        )
-    ):
-        return PlainTextResponse(content=hub_challenge, status_code=200)
-    return JSONResponse(status_code=403, content={"detail": "Forbidden"})
+    channel: str,
+) -> PlainTextResponse:
+    """Verify channel webhook subscription challenge via registered adapter."""
+    adapter = request.app.state.container.adapter_registry.get(channel)
+    challenge = adapter.verify_challenge(dict(request.query_params))
+    return PlainTextResponse(content=challenge, status_code=200)
 
 
-@router.post("/webhooks/whatsapp")
-async def receive_whatsapp_webhook(request: Request) -> dict[str, str]:
-    """Verify HMAC signature and ingest WhatsApp webhook payload."""
+@router.post("/webhooks/{channel}")
+async def receive_channel_webhook(
+    request: Request,
+    channel: str,
+) -> dict[str, str]:
+    """Verify webhook auth and ingest payload via registered adapter."""
     container = request.app.state.container
+    adapter = container.adapter_registry.get(channel)
     raw_body = await request.body()
-    signature = request.headers.get("X-Hub-Signature-256", "")
 
-    if not container.channel_adapter.verify_webhook_signature(raw_body, signature):
+    if not adapter.verify_webhook_signature(request.headers, raw_body):
         raise WebhookSignatureError()
 
     try:
@@ -65,7 +57,7 @@ async def receive_whatsapp_webhook(request: Request) -> dict[str, str]:
         raise InvalidGatewayInputError("Webhook payload must be a JSON object")
 
     trace_id = resolve_trace_id(request)
-    await container.ingest_webhook.execute(payload, trace_id=trace_id)
+    await container.ingest_webhook.execute(channel, payload, trace_id=trace_id)
     return {"status": "Success"}
 
 

@@ -20,7 +20,8 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
 from messaging_gateway.domain.entities import ProviderSendResult
@@ -134,9 +135,6 @@ def _build_settings(
         database_url=database_url,
         internal_api_key="internal-secret",
         admin_api_key="admin-secret",
-        whatsapp_mode="fake",
-        whatsapp_app_secret="app-secret",
-        whatsapp_verify_token="verify-secret",
         media_storage_url=media_storage_url,
         conversation_brain_url=brain_url,
     )
@@ -238,7 +236,8 @@ async def test_4_2_01_and_03_text_and_interactive_outbound_accepted(
 
     adapter = _ConfigurableFakeAdapter()
     app = create_app(
-        _build_settings(isolated_gateway_test_database), channel_adapter=adapter
+        _build_settings(isolated_gateway_test_database),
+        adapter_registry=ChannelAdapterRegistry([adapter]),
     )
     exact_4096 = "x" * 4096
 
@@ -322,7 +321,7 @@ async def test_4_2_05_06_07_08_voice_fallback_and_image_ephemeral_relay(
             _build_settings(
                 isolated_gateway_test_database, media_storage_url=media_url
             ),
-            channel_adapter=adapter,
+            adapter_registry=ChannelAdapterRegistry([adapter]),
         )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -405,7 +404,7 @@ async def test_4_2_05_06_07_08_voice_fallback_and_image_ephemeral_relay(
         adapter2 = _ConfigurableFakeAdapter()
         app2 = create_app(
             _build_settings(isolated_gateway_test_database, media_storage_url=exp_url),
-            channel_adapter=adapter2,
+            adapter_registry=ChannelAdapterRegistry([adapter2]),
         )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app2), base_url="http://test"
@@ -439,7 +438,7 @@ async def test_4_2_05_06_07_08_voice_fallback_and_image_ephemeral_relay(
             _build_settings(
                 isolated_gateway_test_database, media_storage_url=unavail_url
             ),
-            channel_adapter=adapter3,
+            adapter_registry=ChannelAdapterRegistry([adapter3]),
         )
         app3.state.container.alert_sink = unavail_alerts
         app3.state.container.send_message._alert_sink = unavail_alerts
@@ -512,7 +511,8 @@ async def test_4_2_10_11_12_13_typing_reachability_window_pause_and_blocklist(
 
     adapter = _ConfigurableFakeAdapter()
     app = create_app(
-        _build_settings(isolated_gateway_test_database), channel_adapter=adapter
+        _build_settings(isolated_gateway_test_database),
+        adapter_registry=ChannelAdapterRegistry([adapter]),
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -558,7 +558,8 @@ async def test_4_2_10_11_12_13_typing_reachability_window_pause_and_blocklist(
             "WHERE key = 'access_mode'",
         )
         app2 = create_app(
-            _build_settings(isolated_gateway_test_database), channel_adapter=adapter
+            _build_settings(isolated_gateway_test_database),
+            adapter_registry=ChannelAdapterRegistry([adapter]),
         )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app2), base_url="http://test"
@@ -645,7 +646,7 @@ async def test_4_2_14_and_16_uncertain_zero_retry_and_idempotency(
     uncertain_alerts = _RecordingAlertSink()
     app = create_app(
         _build_settings(isolated_gateway_test_database),
-        channel_adapter=adapter,
+        adapter_registry=ChannelAdapterRegistry([adapter]),
     )
     app.state.container.alert_sink = uncertain_alerts
     app.state.container.send_message._alert_sink = uncertain_alerts
@@ -882,7 +883,7 @@ async def test_4_2_22_status_webhook_outbox_dispatch_and_metrics(
         adapter = _ConfigurableFakeAdapter()
         app = create_app(
             _build_settings(isolated_gateway_test_database, brain_url=brain_url),
-            channel_adapter=adapter,
+            adapter_registry=ChannelAdapterRegistry([adapter]),
         )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -951,13 +952,13 @@ async def test_4_2_22_status_webhook_outbox_dispatch_and_metrics(
 
 
 def test_4_2_23_docker_compose_defines_messaging_gateway() -> None:
-    """4.2#23: docker-compose.yml wires messaging-gateway (:8001) & WHATSAPP_MODE."""
+    """4.2#23: docker-compose.yml wires messaging-gateway & GATEWAY_WHATSAPP__MODE."""
     compose_text = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "\n  messaging-gateway:" in compose_text, (
         "messaging-gateway service is missing from docker-compose.yml"
     )
     assert "8001" in compose_text
-    assert "WHATSAPP_MODE" in compose_text
+    assert "GATEWAY_WHATSAPP__MODE" in compose_text
     result = subprocess.run(
         ["docker", "compose", "config", "--services"],
         cwd=str(REPO_ROOT),

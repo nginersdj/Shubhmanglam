@@ -17,7 +17,8 @@ from typing import Any
 
 import httpx
 import pytest
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
 from messaging_gateway.main import create_app
@@ -88,9 +89,6 @@ def _settings(db_url: str) -> GatewaySettings:
         database_url=db_url,
         internal_api_key="internal-secret",
         admin_api_key="admin-secret",
-        whatsapp_mode="fake",
-        whatsapp_app_secret="app-secret",
-        whatsapp_verify_token="verify-secret",
     )
 
 
@@ -180,7 +178,9 @@ async def test_4_1a_03_lifespan_seeds_18_defaults_and_patch_invalidates_cache(
 
     app = create_app(
         _settings(isolated_gateway_test_database),
-        channel_adapter=FakeWhatsAppAdapter(app_secret="app-secret"),
+        adapter_registry=ChannelAdapterRegistry(
+            [FakeWhatsAppAdapter(app_secret="app-secret")]
+        ),
     )
     headers = {"X-Admin-Api-Key": "admin-secret", "X-Operator-Id": "ops-seed"}
 
@@ -223,12 +223,14 @@ async def test_4_1a_16_admin_to_db_to_webhook_gating_end_to_end(
 ) -> None:
     """4.1a#16: Allowlist tester -> approved_only+pause passes; blocklist drops."""
     monkeypatch.setenv("ADMIN_API_KEY", "admin-secret")
-    monkeypatch.setenv("WHATSAPP_APP_SECRET", "app-secret")
+    monkeypatch.setenv("GATEWAY_WHATSAPP__APP_SECRET", "app-secret")
     _run_alembic_upgrade(isolated_gateway_test_database)
 
     app = create_app(
         _settings(isolated_gateway_test_database),
-        channel_adapter=FakeWhatsAppAdapter(app_secret="app-secret"),
+        adapter_registry=ChannelAdapterRegistry(
+            [FakeWhatsAppAdapter(app_secret="app-secret")]
+        ),
     )
     headers = {"X-Admin-Api-Key": "admin-secret", "X-Operator-Id": "ops-e2e"}
     phone_raw = "+91 98765-43210"
@@ -329,12 +331,14 @@ async def test_4_1a_17_empty_status_payload_and_malformed_json_with_valid_hmac(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """4.1a#17: Status-only payload -> 200; malformed JSON w/ valid HMAC -> 400/422."""
-    monkeypatch.setenv("WHATSAPP_APP_SECRET", "app-secret")
+    monkeypatch.setenv("GATEWAY_WHATSAPP__APP_SECRET", "app-secret")
     _run_alembic_upgrade(isolated_gateway_test_database)
 
     app = create_app(
         _settings(isolated_gateway_test_database),
-        channel_adapter=FakeWhatsAppAdapter(app_secret="app-secret"),
+        adapter_registry=ChannelAdapterRegistry(
+            [FakeWhatsAppAdapter(app_secret="app-secret")]
+        ),
     )
     empty_status_body = json.dumps(
         {

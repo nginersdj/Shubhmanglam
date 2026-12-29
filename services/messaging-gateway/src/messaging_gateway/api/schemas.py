@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from messaging_gateway.domain.messages import InteractivePayload
 
 
 class AdminBlocklistRequest(BaseModel):
@@ -12,6 +14,7 @@ class AdminBlocklistRequest(BaseModel):
 
     action: Literal["add", "remove"]
     channel_user_id: str = Field(min_length=1)
+    channel: str | None = Field(default=None, min_length=1)
     reason: str | None = None
 
 
@@ -20,6 +23,7 @@ class AdminAllowlistRequest(BaseModel):
 
     action: Literal["add", "remove"]
     channel_user_id: str = Field(min_length=1)
+    channel: str | None = Field(default=None, min_length=1)
     is_tester: bool = False
     note: str | None = None
 
@@ -34,7 +38,7 @@ class SendMessageRequest(BaseModel):
     media_id: str | None = None
     caption: str | None = None
     fallback_text: str | None = None
-    interactive: dict[str, Any] | None = None
+    interactive: InteractivePayload | None = None
     turn_id: str | None = None
 
 

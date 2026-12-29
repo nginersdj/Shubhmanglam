@@ -24,10 +24,8 @@ from messaging_gateway.adapters.clients.voice_speech_client import (
 )
 from messaging_gateway.adapters.db.repositories import check_database_ready
 from messaging_gateway.adapters.db.uow import SqlAlchemyGatewayUnitOfWork
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
-    FakeWhatsAppAdapter,
-)
-from messaging_gateway.adapters.providers.whatsapp_adapter import WhatsAppAdapter
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp import build_whatsapp_adapter
 from messaging_gateway.application.admin_use_cases import (
     GetConfigUseCase,
     GetMetricsUseCase,
@@ -66,7 +64,9 @@ from messaging_gateway.ports.clients import (
     MediaStorageClient,
     VoiceSpeechClient,
 )
-from messaging_gateway.ports.providers import ChannelAdapter
+from messaging_gateway.ports.providers import (
+    ChannelAdapterRegistry as ChannelAdapterRegistryPort,
+)
 from messaging_gateway.settings import GatewaySettings
 from messaging_gateway.worker.runner import GatewayWorkerRunner
 
@@ -77,7 +77,7 @@ class GatewayContainer:
     engine: AsyncEngine
     session_factory: async_sessionmaker[AsyncSession]
     config_store: RuntimeConfigStore
-    channel_adapter: ChannelAdapter
+    adapter_registry: ChannelAdapterRegistryPort
     alert_sink: AlertSink
     metrics: GatewayMetrics
     media_storage_client: MediaStorageClient
@@ -103,37 +103,29 @@ class GatewayContainer:
             return await check_database_ready(session)
 
 
-def build_channel_adapter(settings: GatewaySettings) -> ChannelAdapter:
-    """Build real or fake WhatsApp adapter based on WHATSAPP_MODE."""
-    mode = settings.whatsapp_mode.strip().lower()
-    if mode == "real":
-        return WhatsAppAdapter(
-            app_secret=settings.whatsapp_app_secret,
-            access_token=settings.whatsapp_access_token,
-            phone_number_id=settings.whatsapp_phone_number_id,
-            api_base_url=settings.whatsapp_api_base_url,
-            api_version=settings.whatsapp_api_version,
-        )
-    if mode == "fake":
-        return FakeWhatsAppAdapter(
-            app_secret=settings.whatsapp_app_secret,
-            fake_media_base_url=settings.whatsapp_fake_media_base_url or None,
-        )
-    raise ValueError(
-        f"Invalid WHATSAPP_MODE: {settings.whatsapp_mode!r}; expected 'real' or 'fake'"
-    )
+def build_default_adapter_registry() -> ChannelAdapterRegistry:
+    """Build the default ChannelAdapterRegistry with configured providers."""
+    return ChannelAdapterRegistry([build_whatsapp_adapter()])
 
 
 def build_container(
     settings: GatewaySettings,
     *,
-    channel_adapter: ChannelAdapter | None = None,
+    adapter_registry: ChannelAdapterRegistryPort | None = None,
     media_storage_client: MediaStorageClient | None = None,
     voice_speech_client: VoiceSpeechClient | None = None,
     brain_client: ConversationBrainClient | None = None,
     alert_sink: AlertSink | None = None,
 ) -> GatewayContainer:
     """Wire all runtime dependencies for messaging-gateway."""
+    registry = adapter_registry or build_default_adapter_registry()
+    default_channel = settings.default_channel.strip() or "whatsapp"
+    if not registry.contains(default_channel):
+        raise ValueError(
+            f"DEFAULT_CHANNEL {default_channel!r} is not registered; "
+            f"registered channels: {registry.list_channels()}"
+        )
+
     engine = create_async_engine(
         settings.database_url,
         pool_pre_ping=True,
@@ -147,7 +139,6 @@ def build_container(
         DEFAULT_SERVICE_CONFIG,
         ttl_seconds=30.0,
     )
-    adapter = channel_adapter or build_channel_adapter(settings)
     resolved_alerts = alert_sink or build_alert_sink(settings.alert_webhook_url)
     resolved_media = media_storage_client or HttpMediaStorageClient(
         base_url=settings.media_storage_url,
@@ -168,28 +159,29 @@ def build_container(
     metrics = GatewayMetrics()
     send_message = SendMessageUseCase(
         uow_factory,
-        adapter,
+        registry,
         resolved_media,
         resolved_alerts,
         metrics,
     )
-    show_activity = ShowActivityUseCase(uow_factory, adapter)
+    show_activity = ShowActivityUseCase(uow_factory, registry)
     check_reachability = CheckReachabilityUseCase(
         uow_factory,
+        registry,
         config_provider=config_store.get_all,
     )
     prune_old_records = PruneRecordsUseCase(uow_factory)
 
     fetch_voice_media = FetchVoiceMediaUseCase(
         uow_factory,
-        adapter,
+        registry,
         resolved_media,
         resolved_alerts,
         config_provider=config_store.get_all,
     )
     flush_burst = FlushBurstUseCase(
         uow_factory,
-        adapter,
+        registry,
         resolved_voice,
         resolved_alerts,
         config_provider=config_store.get_all,
@@ -212,7 +204,7 @@ def build_container(
         engine=engine,
         session_factory=session_factory,
         config_store=config_store,
-        channel_adapter=adapter,
+        adapter_registry=registry,
         alert_sink=resolved_alerts,
         metrics=metrics,
         media_storage_client=resolved_media,
@@ -220,7 +212,7 @@ def build_container(
         brain_client=resolved_brain,
         ingest_webhook=IngestWebhookUseCase(
             uow_factory,
-            adapter,
+            registry,
             config_provider=config_store.get_all,
             metrics=metrics,
         ),
@@ -235,6 +227,10 @@ def build_container(
         get_config=GetConfigUseCase(config_store),
         get_metrics=GetMetricsUseCase(uow_factory, metrics),
         patch_config=PatchConfigUseCase(config_store),
-        manage_blocklist=ManageBlocklistUseCase(uow_factory),
-        manage_allowlist=ManageAllowlistUseCase(uow_factory),
+        manage_blocklist=ManageBlocklistUseCase(
+            uow_factory, registry, default_channel=default_channel
+        ),
+        manage_allowlist=ManageAllowlistUseCase(
+            uow_factory, registry, default_channel=default_channel
+        ),
     )

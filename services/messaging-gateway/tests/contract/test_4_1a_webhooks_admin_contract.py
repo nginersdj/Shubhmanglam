@@ -14,7 +14,8 @@ from typing import Any
 
 import httpx
 import pytest
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
 from messaging_gateway.main import create_app
@@ -33,9 +34,6 @@ def _build_settings() -> GatewaySettings:
         database_url="postgresql+asyncpg://postgres:postgres@localhost:5433/db_gateway",
         internal_api_key="internal-secret",
         admin_api_key="admin-secret",
-        whatsapp_mode="fake",
-        whatsapp_app_secret="app-secret",
-        whatsapp_verify_token="verify-secret",
     )
 
 
@@ -54,9 +52,12 @@ async def test_4_1a_09_whatsapp_webhook_get_challenge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """4.1a#09: GET /v1/webhooks/whatsapp echoes challenge on match, 403 otherwise."""
-    monkeypatch.setenv("WHATSAPP_VERIFY_TOKEN", "verify-secret")
+    monkeypatch.setenv("GATEWAY_WHATSAPP__VERIFY_TOKEN", "verify-secret")
     app = create_app(
-        _build_settings(), channel_adapter=FakeWhatsAppAdapter(app_secret="app-secret")
+        _build_settings(),
+        adapter_registry=ChannelAdapterRegistry(
+            [FakeWhatsAppAdapter(verify_token="verify-secret", app_secret="app-secret")]
+        ),
     )
 
     async with httpx.AsyncClient(
@@ -100,9 +101,12 @@ async def test_4_1a_10_whatsapp_webhook_post_hmac_verification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """4.1a#10: POST /v1/webhooks/whatsapp checks X-Hub-Signature-256 HMAC."""
-    monkeypatch.setenv("WHATSAPP_APP_SECRET", "app-secret")
+    monkeypatch.setenv("GATEWAY_WHATSAPP__APP_SECRET", "app-secret")
     app = create_app(
-        _build_settings(), channel_adapter=FakeWhatsAppAdapter(app_secret="app-secret")
+        _build_settings(),
+        adapter_registry=ChannelAdapterRegistry(
+            [FakeWhatsAppAdapter(verify_token="verify-secret", app_secret="app-secret")]
+        ),
     )
     body = json.dumps({"object": "whatsapp_business_account", "entry": []}).encode()
 
@@ -166,7 +170,10 @@ async def test_4_1a_11_admin_endpoints_enforce_api_key_and_operator_id(
 ) -> None:
     """4.1a#11: Missing/wrong X-Admin-Api-Key -> 401; missing X-Operator-Id -> 403."""
     monkeypatch.setenv("ADMIN_API_KEY", "admin-secret")
-    app = create_app(_build_settings(), channel_adapter=FakeWhatsAppAdapter())
+    app = create_app(
+        _build_settings(),
+        adapter_registry=ChannelAdapterRegistry([FakeWhatsAppAdapter()]),
+    )
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -211,7 +218,10 @@ async def test_4_1a_12_admin_config_patch_rejects_invalid_values(
 ) -> None:
     """4.1a#12: Invalid PATCH /v1/admin/config returns 400 or 422 ErrorEnvelope."""
     monkeypatch.setenv("ADMIN_API_KEY", "admin-secret")
-    app = create_app(_build_settings(), channel_adapter=FakeWhatsAppAdapter())
+    app = create_app(
+        _build_settings(),
+        adapter_registry=ChannelAdapterRegistry([FakeWhatsAppAdapter()]),
+    )
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -232,9 +242,11 @@ async def test_4_1a_13_healthz_and_readyz_contract() -> None:
         database_url="postgresql+asyncpg://postgres:postgres@127.0.0.1:1/db_gateway",
         internal_api_key="internal-secret",
         admin_api_key="admin-secret",
-        whatsapp_mode="fake",
     )
-    app = create_app(broken_settings, channel_adapter=FakeWhatsAppAdapter())
+    app = create_app(
+        broken_settings,
+        adapter_registry=ChannelAdapterRegistry([FakeWhatsAppAdapter()]),
+    )
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"

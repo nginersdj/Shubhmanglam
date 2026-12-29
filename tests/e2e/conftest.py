@@ -74,7 +74,7 @@ def load_e2e_config() -> E2EConfig:
         internal_api_key=os.getenv("INTERNAL_API_KEY", "change-me-internal-api-key"),
         admin_api_key=os.getenv("ADMIN_API_KEY", "change-me-admin-api-key"),
         whatsapp_app_secret=os.getenv(
-            "WHATSAPP_APP_SECRET", "change-me-whatsapp-app-secret"
+            "GATEWAY_WHATSAPP__APP_SECRET", "change-me-whatsapp-app-secret"
         ),
         razorpay_webhook_secret=os.getenv(
             "RAZORPAY_WEBHOOK_SECRET", "change-me-razorpay-webhook-secret"
@@ -315,7 +315,7 @@ _REQUIRED_FAKE_ENV: dict[str, dict[str, str]] = {
         "BOLNA_MODE": "fake",
         "LOCAL_VOICE_MODE": "fake",
     },
-    "messaging-gateway": {"WHATSAPP_MODE": "fake"},
+    "messaging-gateway": {"GATEWAY_WHATSAPP__MODE": "fake"},
 }
 
 

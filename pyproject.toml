@@ -288,6 +288,26 @@ forbidden_modules = [
     "httpx",
 ]
 
+[[tool.importlinter.contracts]]
+name = "messaging_gateway whatsapp provider must stay isolated inside adapters/providers/whatsapp and bootstrap"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "messaging_gateway.api",
+    "messaging_gateway.application",
+    "messaging_gateway.domain",
+    "messaging_gateway.ports",
+    "messaging_gateway.settings",
+    "messaging_gateway.main",
+    "messaging_gateway.worker",
+    "messaging_gateway.adapters.db",
+    "messaging_gateway.adapters.clients",
+    "messaging_gateway.adapters.providers.registry",
+]
+forbidden_modules = [
+    "messaging_gateway.adapters.providers.whatsapp",
+]
+
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib"]
 asyncio_mode = "auto"

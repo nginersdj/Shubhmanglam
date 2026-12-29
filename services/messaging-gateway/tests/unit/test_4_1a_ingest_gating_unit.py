@@ -12,7 +12,9 @@ from typing import Any
 
 import pytest
 import structlog
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.adapter import WhatsAppAdapter
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
 from messaging_gateway.application.ingest_webhook_use_case import (
@@ -25,7 +27,6 @@ from messaging_gateway.domain.entities import (
     BurstItem,
     ChannelSessionState,
 )
-from messaging_gateway.domain.rules import normalize_channel_user_id
 from messaging_gateway.ports.repositories import (
     AllowlistRepository,
     BlocklistRepository,
@@ -437,14 +438,15 @@ async def test_4_1a_01_valid_text_webhook_creates_channel_neutral_burst() -> Non
     now = datetime(2026, 12, 27, 7, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         clock=lambda: now,
     )
 
     result = await use_case.execute(
+        "whatsapp",
         _wa_text_webhook(
             "919876543210", "wamid.1", "Namaste", timestamp=int(now.timestamp())
-        )
+        ),
     )
 
     assert result["status"] == "Success"
@@ -478,19 +480,20 @@ async def test_4_1a_02_zero_keyword_scanning_stores_commands_verbatim() -> None:
     now = datetime(2026, 12, 27, 7, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         clock=lambda: now,
     )
 
     messages = ["STOP", "human", "help me", "text only"]
     for idx, body in enumerate(messages):
         await use_case.execute(
+            "whatsapp",
             _wa_text_webhook(
                 "919876543210",
                 f"wamid.kw.{idx}",
                 body,
                 timestamp=int(now.timestamp()) + idx,
-            )
+            ),
         )
 
     assert len(state.items) == 4
@@ -523,17 +526,18 @@ async def test_4_1a_04_blocklist_wins_over_allowlist_and_tester() -> None:
     now = datetime(2026, 12, 27, 7, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         clock=lambda: now,
     )
 
     await use_case.execute(
+        "whatsapp",
         _wa_text_webhook(
             "+91 98765-43210",
             "wamid.blk.1",
             "Hello",
             timestamp=int(now.timestamp()),
-        )
+        ),
     )
 
     assert state.buffers == []
@@ -558,15 +562,17 @@ async def test_4_1a_05_approved_only_mode_drops_unlisted_allows_listed() -> None
     now = datetime(2026, 12, 27, 7, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         clock=lambda: now,
     )
 
     await use_case.execute(
-        _wa_text_webhook(user_a, "wamid.a", "Hi A", timestamp=int(now.timestamp()))
+        "whatsapp",
+        _wa_text_webhook(user_a, "wamid.a", "Hi A", timestamp=int(now.timestamp())),
     )
     await use_case.execute(
-        _wa_text_webhook(user_b, "wamid.b", "Hi B", timestamp=int(now.timestamp()))
+        "whatsapp",
+        _wa_text_webhook(user_b, "wamid.b", "Hi B", timestamp=int(now.timestamp())),
     )
 
     assert adapter.sent_texts == []
@@ -612,18 +618,21 @@ async def test_4_1a_06_global_pause_15m_active_session_and_tester_bypass() -> No
     adapter = FakeWhatsAppAdapter()
     use_case = IngestWebhookUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         clock=lambda: now,
     )
 
     await use_case.execute(
-        _wa_text_webhook(user_a, "wamid.pa", "Hi A", timestamp=int(now.timestamp()))
+        "whatsapp",
+        _wa_text_webhook(user_a, "wamid.pa", "Hi A", timestamp=int(now.timestamp())),
     )
     await use_case.execute(
-        _wa_text_webhook(user_b, "wamid.pb", "Hi B", timestamp=int(now.timestamp()))
+        "whatsapp",
+        _wa_text_webhook(user_b, "wamid.pb", "Hi B", timestamp=int(now.timestamp())),
     )
     await use_case.execute(
-        _wa_text_webhook(user_c, "wamid.pc", "Hi C", timestamp=int(now.timestamp()))
+        "whatsapp",
+        _wa_text_webhook(user_c, "wamid.pc", "Hi C", timestamp=int(now.timestamp())),
     )
 
     # User A got pause notice and was NOT queued; last_inbound_at updated, activity not.
@@ -654,30 +663,33 @@ async def test_4_1a_07_global_pause_notice_cooldown_300s() -> None:
     adapter = FakeWhatsAppAdapter()
     use_case = IngestWebhookUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         clock=lambda: current[0],
     )
 
     await use_case.execute(
-        _wa_text_webhook(user_a, "wamid.cd.1", "Hi 1", timestamp=int(t0.timestamp()))
+        "whatsapp",
+        _wa_text_webhook(user_a, "wamid.cd.1", "Hi 1", timestamp=int(t0.timestamp())),
     )
     assert len(adapter.sent_texts) == 1
     assert state.cooldowns[("whatsapp", user_a, "global_pause")] == t0
 
     current[0] = t0 + timedelta(seconds=120)
     await use_case.execute(
+        "whatsapp",
         _wa_text_webhook(
             user_a, "wamid.cd.2", "Hi 2", timestamp=int(current[0].timestamp())
-        )
+        ),
     )
     assert len(adapter.sent_texts) == 1
     assert state.cooldowns[("whatsapp", user_a, "global_pause")] == t0
 
     current[0] = t0 + timedelta(seconds=301)
     await use_case.execute(
+        "whatsapp",
         _wa_text_webhook(
             user_a, "wamid.cd.3", "Hi 3", timestamp=int(current[0].timestamp())
-        )
+        ),
     )
     assert len(adapter.sent_texts) == 2
     assert state.cooldowns[("whatsapp", user_a, "global_pause")] == current[0]
@@ -689,7 +701,7 @@ async def test_4_1a_07_global_pause_notice_cooldown_300s() -> None:
 )
 def test_4_1a_08_normalize_whatsapp_e164_digits_only(raw_id: str) -> None:
     """4.1a#08: WhatsApp IDs normalize to digits-only E.164 without '+'."""
-    assert normalize_channel_user_id("whatsapp", raw_id) == "919876543210"
+    assert WhatsAppAdapter().normalize_user_id(raw_id) == "919876543210"
 
 
 @pytest.mark.asyncio
@@ -700,19 +712,20 @@ async def test_4_1a_14_structlog_masks_phone_and_excludes_body_and_secrets() -> 
     now = datetime(2026, 12, 27, 9, 0, 0, tzinfo=UTC)
     use_case = IngestWebhookUseCase(
         lambda: FakeGatewayUnitOfWork(state),
-        adapter,
+        ChannelAdapterRegistry([adapter]),
         clock=lambda: now,
     )
 
     secret_body = "My secret birth date is 1995-05-05"
     with structlog.testing.capture_logs() as captured:
         await use_case.execute(
+            "whatsapp",
             _wa_text_webhook(
                 "+919876543210",
                 "wamid.pii.1",
                 secret_body,
                 timestamp=int(now.timestamp()),
-            )
+            ),
         )
 
     assert captured, "Expected at least one structured log event during ingest"

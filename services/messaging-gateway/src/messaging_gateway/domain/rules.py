@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -49,8 +48,6 @@ DEFAULT_SERVICE_CONFIG: dict[str, Any] = {
     ),
 }
 
-_NON_DIGITS_RE = re.compile(r"\D+")
-
 _ALLOWED_ACCESS_MODES = frozenset({"everyone", "approved_only"})
 
 _INT_CONFIG_MIN: dict[str, int] = {
@@ -78,21 +75,6 @@ _STR_CONFIG_KEYS = frozenset(
 )
 
 GateDecision = Literal["allow", "drop_blocked", "drop_disallowed", "pause_notice"]
-
-
-def normalize_channel_user_id(channel: str, raw_user_id: str) -> str:
-    """Normalize channel_user_id (digits-only E.164 without '+' for WhatsApp)."""
-    stripped = raw_user_id.strip()
-    if not stripped:
-        raise InvalidGatewayInputError("channel_user_id must not be empty")
-    if channel.strip().lower() == "whatsapp":
-        digits = _NON_DIGITS_RE.sub("", stripped)
-        if not digits:
-            raise InvalidGatewayInputError(
-                "WhatsApp channel_user_id must contain digits"
-            )
-        return digits
-    return stripped
 
 
 def mask_channel_user_id(channel_user_id: str) -> str:
@@ -266,38 +248,6 @@ def format_utc_iso(dt: datetime) -> str:
 _format_utc_iso = format_utc_iso
 
 
-def map_interactive_reply_for_signal(
-    stored: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    """Map stored §6.1 interactive_reply_json to canonical conversation-brain schema."""
-    if stored is None:
-        return None
-    reply_type = stored.get("reply_type") or stored.get("subtype") or stored.get("type")
-    if reply_type == "button_reply":
-        return {
-            "reply_type": "button_reply",
-            "id": stored.get("id", ""),
-            "title": stored.get("title", ""),
-        }
-    if reply_type == "list_reply":
-        return {
-            "reply_type": "list_reply",
-            "id": stored.get("id", ""),
-            "title": stored.get("title", ""),
-            "description": stored.get("description"),
-        }
-    if reply_type in {"flow_reply", "flow_response"}:
-        response_json = stored.get("response_json")
-        if response_json is None:
-            response_json = stored.get("data", {})
-        return {
-            "reply_type": "flow_response",
-            "flow_token": stored.get("flow_token"),
-            "response_json": response_json,
-        }
-    return dict(stored)
-
-
 def build_user_turn_received_envelope(
     *,
     event_id: str,
@@ -316,8 +266,10 @@ def build_user_turn_received_envelope(
             "detected_language": item.detected_language,
             "audio_media_id": item.audio_media_id,
             "audio_duration_sec": item.audio_duration_sec,
-            "interactive_reply": map_interactive_reply_for_signal(
-                item.interactive_reply_json
+            "interactive_reply": (
+                dict(item.interactive_reply_json)
+                if item.interactive_reply_json is not None
+                else None
             ),
             "arrived_at": _format_utc_iso(item.arrived_at),
         }
@@ -341,162 +293,6 @@ def build_user_turn_received_envelope(
     }
 
 
-MAX_OUTBOUND_TEXT_CHARS = 4096
-MAX_OUTBOUND_IMAGE_CAPTION_CHARS = 1024
-MAX_OUTBOUND_BUTTONS = 3
-MAX_OUTBOUND_LIST_ITEMS = 10
-WHATSAPP_WINDOW_HOURS = 24
-
-
-def validate_outbound_message_limits(
-    *,
-    message_type: str,
-    text: str | None = None,
-    media_id: str | None = None,
-    caption: str | None = None,
-    fallback_text: str | None = None,
-    interactive: dict[str, Any] | None = None,
-) -> None:
-    """Validate outbound message limits before DB reserve or provider calls."""
-    msg_type = message_type.strip().lower()
-    if msg_type == "text":
-        if text is None or not text.strip():
-            raise InvalidGatewayInputError("text must not be empty")
-        if len(text) > MAX_OUTBOUND_TEXT_CHARS:
-            raise InvalidGatewayInputError(
-                f"text must not exceed {MAX_OUTBOUND_TEXT_CHARS} characters"
-            )
-        return
-
-    if msg_type == "voice":
-        if not media_id or not media_id.strip():
-            raise InvalidGatewayInputError("voice message requires media_id")
-        if fallback_text is not None and len(fallback_text) > MAX_OUTBOUND_TEXT_CHARS:
-            raise InvalidGatewayInputError(
-                f"fallback_text must not exceed {MAX_OUTBOUND_TEXT_CHARS} characters"
-            )
-        return
-
-    if msg_type == "image":
-        if not media_id or not media_id.strip():
-            raise InvalidGatewayInputError("image message requires media_id")
-        if caption is not None and len(caption) > MAX_OUTBOUND_IMAGE_CAPTION_CHARS:
-            raise InvalidGatewayInputError(
-                f"caption must not exceed {MAX_OUTBOUND_IMAGE_CAPTION_CHARS} characters"
-            )
-        return
-
-    if msg_type == "interactive":
-        if not isinstance(interactive, dict):
-            raise InvalidGatewayInputError(
-                "interactive message requires interactive object"
-            )
-        subtype = str(interactive.get("subtype") or "").strip().lower()
-        body_text = interactive.get("body_text")
-        if not isinstance(body_text, str) or not body_text.strip():
-            raise InvalidGatewayInputError("interactive body_text must not be empty")
-
-        if subtype == "buttons":
-            buttons = interactive.get("buttons")
-            if not isinstance(buttons, list) or not (
-                1 <= len(buttons) <= MAX_OUTBOUND_BUTTONS
-            ):
-                raise InvalidGatewayInputError(
-                    f"buttons must contain between 1 and {MAX_OUTBOUND_BUTTONS} items"
-                )
-            for idx, btn in enumerate(buttons):
-                if not isinstance(btn, dict):
-                    raise InvalidGatewayInputError(f"buttons[{idx}] must be an object")
-                btn_id = btn.get("id")
-                btn_title = btn.get("title")
-                if (
-                    not isinstance(btn_id, str)
-                    or not btn_id.strip()
-                    or len(btn_id) > 256
-                ):
-                    raise InvalidGatewayInputError(
-                        f"buttons[{idx}].id must be 1..256 chars"
-                    )
-                if (
-                    not isinstance(btn_title, str)
-                    or not btn_title.strip()
-                    or len(btn_title) > 20
-                ):
-                    raise InvalidGatewayInputError(
-                        f"buttons[{idx}].title must be 1..20 chars"
-                    )
-            return
-
-        if subtype == "list":
-            list_button_text = interactive.get("list_button_text")
-            if (
-                not isinstance(list_button_text, str)
-                or not list_button_text.strip()
-                or len(list_button_text) > 20
-            ):
-                raise InvalidGatewayInputError("list_button_text must be 1..20 chars")
-            list_items = interactive.get("list_items")
-            if not isinstance(list_items, list) or not (
-                1 <= len(list_items) <= MAX_OUTBOUND_LIST_ITEMS
-            ):
-                raise InvalidGatewayInputError(
-                    f"list_items must contain between 1 and "
-                    f"{MAX_OUTBOUND_LIST_ITEMS} items"
-                )
-            for idx, item in enumerate(list_items):
-                if not isinstance(item, dict):
-                    raise InvalidGatewayInputError(
-                        f"list_items[{idx}] must be an object"
-                    )
-                item_id = item.get("id")
-                item_title = item.get("title")
-                if (
-                    not isinstance(item_id, str)
-                    or not item_id.strip()
-                    or len(item_id) > 200
-                ):
-                    raise InvalidGatewayInputError(
-                        f"list_items[{idx}].id must be 1..200 chars"
-                    )
-                if (
-                    not isinstance(item_title, str)
-                    or not item_title.strip()
-                    or len(item_title) > 24
-                ):
-                    raise InvalidGatewayInputError(
-                        f"list_items[{idx}].title must be 1..24 chars"
-                    )
-            return
-
-        if subtype == "cta_url":
-            cta_display_text = interactive.get("cta_display_text")
-            if (
-                not isinstance(cta_display_text, str)
-                or not cta_display_text.strip()
-                or len(cta_display_text) > 20
-            ):
-                raise InvalidGatewayInputError("cta_display_text must be 1..20 chars")
-            cta_url = interactive.get("cta_url")
-            if not isinstance(cta_url, str) or not cta_url.strip().startswith(
-                "https://"
-            ):
-                raise InvalidGatewayInputError("cta_url must be a valid https:// URL")
-            return
-
-        if subtype == "flow_form":
-            flow_id = interactive.get("flow_id")
-            flow_cta = interactive.get("flow_cta")
-            if not isinstance(flow_id, str) or not flow_id.strip():
-                raise InvalidGatewayInputError("flow_form requires non-empty flow_id")
-            if not isinstance(flow_cta, str) or not flow_cta.strip():
-                raise InvalidGatewayInputError("flow_form requires non-empty flow_cta")
-            return
-
-        raise InvalidGatewayInputError(f"Unsupported interactive subtype: {subtype!r}")
-
-    raise InvalidGatewayInputError(f"Unsupported message_type: {message_type!r}")
-
-
 def evaluate_reachability(
     *,
     is_blocked: bool,
@@ -504,21 +300,24 @@ def evaluate_reachability(
     is_allowlisted: bool,
     last_inbound_at: datetime | None,
     now: datetime,
+    session_window_hours: int | None,
 ) -> tuple[bool, str, datetime | None]:
     """Evaluate reachability in strict D-024 priority order.
 
     Returns (reachable, reason, window_expires_at).
     """
     window_expires_at = (
-        last_inbound_at + timedelta(hours=WHATSAPP_WINDOW_HOURS)
-        if last_inbound_at is not None
+        last_inbound_at + timedelta(hours=session_window_hours)
+        if last_inbound_at is not None and session_window_hours is not None
         else None
     )
     if is_blocked:
         return False, "Blocked", window_expires_at
     if access_mode == "approved_only" and not is_allowlisted:
         return False, "Disallowed", window_expires_at
-    if window_expires_at is None or now >= window_expires_at:
+    if session_window_hours is not None and (
+        window_expires_at is None or now >= window_expires_at
+    ):
         return False, "Window Closed", window_expires_at
     return True, "Window Open", window_expires_at
 

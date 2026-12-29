@@ -704,6 +704,8 @@ def test_c1_1_wa_settings_and_factory(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(fake_adapter, FakeWhatsAppAdapter)
 
     monkeypatch.setenv("GATEWAY_WHATSAPP__MODE", "real")
+    monkeypatch.setenv("GATEWAY_WHATSAPP__PHONE_NUMBER_ID", "1234567890")
+    monkeypatch.setenv("GATEWAY_WHATSAPP__ACCESS_TOKEN", "eaab_test_token")
     real_cfg = WhatsAppSettings()
     real_adapter = build_whatsapp_adapter(real_cfg)
     assert isinstance(real_adapter, WhatsAppAdapter)

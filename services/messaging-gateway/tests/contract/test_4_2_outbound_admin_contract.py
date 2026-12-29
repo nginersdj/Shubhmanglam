@@ -11,7 +11,8 @@ from typing import Any
 
 import httpx
 import pytest
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
 from messaging_gateway.application.admin_use_cases import GetMetricsUseCase
@@ -59,9 +60,6 @@ def _build_settings(database_url: str | None = None) -> GatewaySettings:
         ),
         internal_api_key="internal-secret",
         admin_api_key="admin-secret",
-        whatsapp_mode="fake",
-        whatsapp_app_secret="app-secret",
-        whatsapp_verify_token="verify-secret",
     )
 
 
@@ -86,7 +84,9 @@ async def test_4_2_17_internal_and_admin_auth_and_header_validation() -> None:
     """4.2#17: Missing/invalid keys return 401; missing caller/operator return 403."""
     app = create_app(
         _build_settings(),
-        channel_adapter=FakeWhatsAppAdapter(app_secret="app-secret"),
+        adapter_registry=ChannelAdapterRegistry(
+            [FakeWhatsAppAdapter(app_secret="app-secret")]
+        ),
     )
 
     async with httpx.AsyncClient(
@@ -241,7 +241,9 @@ async def test_4_2_17_admin_metrics_envelope_contract() -> None:
     """4.2#17: GET /v1/admin/metrics returns 13-field AdminMetricsEnvelope."""
     app = create_app(
         _build_settings(),
-        channel_adapter=FakeWhatsAppAdapter(app_secret="app-secret"),
+        adapter_registry=ChannelAdapterRegistry(
+            [FakeWhatsAppAdapter(app_secret="app-secret")]
+        ),
     )
     app.state.container.get_metrics = GetMetricsUseCase(
         lambda: _FakeMetricsUoW(),  # type: ignore[arg-type,return-value]

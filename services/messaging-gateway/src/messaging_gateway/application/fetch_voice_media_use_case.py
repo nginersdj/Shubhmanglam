@@ -14,15 +14,30 @@ from messaging_gateway.application._helpers import (
     prepare_cooldown_notice,
     send_notice_best_effort,
 )
+from messaging_gateway.domain.errors import UnknownChannelError
 from messaging_gateway.domain.rules import mask_channel_user_id
 from messaging_gateway.domain.state_machine import BurstStatus
 from messaging_gateway.ports.clients import MediaStorageClient
-from messaging_gateway.ports.providers import ChannelAdapter
+from messaging_gateway.ports.providers import ChannelAdapter, ChannelAdapterRegistry
 from messaging_gateway.ports.repositories import WorkerGatewayUnitOfWork
 
 logger = get_logger("messaging_gateway.fetch_voice")
 
 _FETCH_LEASE_SEC = 45
+
+
+def _resolve_adapter_or_none(
+    registry: ChannelAdapterRegistry, channel: str
+) -> ChannelAdapter | None:
+    try:
+        return registry.get(channel)
+    except UnknownChannelError:
+        logger.warning(
+            "voice_media_unknown_channel",
+            channel=channel,
+            status="skipped_notice",
+        )
+        return None
 
 
 class FetchVoiceMediaUseCase:
@@ -31,7 +46,7 @@ class FetchVoiceMediaUseCase:
     def __init__(
         self,
         uow_factory: Callable[[], WorkerGatewayUnitOfWork],
-        channel_adapter: ChannelAdapter,
+        adapter_registry: ChannelAdapterRegistry,
         media_storage_client: MediaStorageClient,
         alert_sink: AlertSink | None = None,
         *,
@@ -39,7 +54,7 @@ class FetchVoiceMediaUseCase:
         config_provider: Callable[[], Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self._uow_factory = uow_factory
-        self._channel_adapter = channel_adapter
+        self._adapter_registry = adapter_registry
         self._media_storage_client = media_storage_client
         self._alert_sink = alert_sink
         self._clock = clock or (lambda: datetime.now(UTC))
@@ -64,38 +79,60 @@ class FetchVoiceMediaUseCase:
         for item, buf in item_contexts:
             trace_id = buf.trace_id if buf is not None else "trc_unknown"
             turn_id = buf.turn_id if buf is not None else None
-            channel = buf.channel if buf is not None else "whatsapp"
+            channel: str | None = buf.channel if buf is not None else None
             user_id = buf.channel_user_id if buf is not None else ""
             masked_uid = mask_channel_user_id(user_id) if user_id else "****"
             bind_log_context(trace_id=trace_id, turn_id=turn_id)
 
             error_code: str | None = None
             error_message: str | None = None
+            retryable: bool | None = None
             media_id: str | None = None
-            if not item.provider_media_id:
+            adapter: ChannelAdapter | None = None
+            if channel is None:
+                error_code = "Storage Unavailable"
+                error_message = "missing_burst_buffer"
+            elif not item.provider_media_id:
                 error_code = "Storage Unavailable"
                 error_message = "missing_provider_media_id"
+                adapter = _resolve_adapter_or_none(self._adapter_registry, channel)
             else:
-                try:
-                    source = await self._channel_adapter.resolve_media_download(
-                        item.provider_media_id
-                    )
-                    res = await self._media_storage_client.store_media_from_url(
-                        category="user_voice_notes",
-                        source_url=source.source_url,
-                        source_auth_header=source.auth_header,
-                        file_type=source.mime_type,
-                        idempotency_key=f"wa-voice:{item.provider_message_id}",
-                        trace_id=trace_id,
-                    )
-                    if res.status == "Success" and res.media_id:
-                        media_id = res.media_id
-                    else:
-                        error_code = res.error_code or res.status
-                        error_message = res.error_message
-                except Exception as exc:
-                    error_code = "Storage Unavailable"
-                    error_message = f"fetch_error:{type(exc).__name__}"
+                adapter = _resolve_adapter_or_none(self._adapter_registry, channel)
+                if adapter is None:
+                    error_code = "UNKNOWN_CHANNEL"
+                    error_message = f"unregistered_channel:{channel}"
+                    retryable = False
+                else:
+                    try:
+                        resolved = await adapter.resolve_media_download(
+                            item.provider_media_id
+                        )
+                        if not resolved.ok or resolved.source is None:
+                            error_code = resolved.error_code or "Storage Unavailable"
+                            error_message = (
+                                f"resolve_failed:{resolved.error_code or 'unknown'}"
+                            )
+                            retryable = resolved.retryable
+                        else:
+                            source = resolved.source
+                            res = await self._media_storage_client.store_media_from_url(
+                                category="user_voice_notes",
+                                source_url=source.source_url,
+                                source_auth_header=source.auth_header,
+                                file_type=source.mime_type,
+                                idempotency_key=(
+                                    f"{channel}-voice:{item.provider_message_id}"
+                                ),
+                                trace_id=trace_id,
+                            )
+                            if res.status == "Success" and res.media_id:
+                                media_id = res.media_id
+                            else:
+                                error_code = res.error_code or res.status
+                                error_message = res.error_message
+                    except Exception as exc:
+                        error_code = "Storage Unavailable"
+                        error_message = f"fetch_error:{type(exc).__name__}"
 
             notice_to_send: str | None = None
             tx_now = self._clock()
@@ -149,6 +186,7 @@ class FetchVoiceMediaUseCase:
                         channel=channel,
                         channel_user_id=masked_uid,
                         error_code=error_code,
+                        retryable=retryable,
                         status="failed",
                     )
 
@@ -167,13 +205,19 @@ class FetchVoiceMediaUseCase:
                                 "trace_id": trace_id,
                                 "turn_id": turn_id,
                                 "error_code": error_code,
+                                "retryable": retryable,
                                 "channel_user_id": masked_uid,
                             },
                         )
                     )
-                if notice_to_send is not None and user_id:
+                if (
+                    notice_to_send is not None
+                    and user_id
+                    and channel is not None
+                    and adapter is not None
+                ):
                     await send_notice_best_effort(
-                        self._channel_adapter,
+                        adapter,
                         channel=channel,
                         user_id=user_id,
                         masked_user_id=masked_uid,

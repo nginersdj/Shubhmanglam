@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 from messaging_gateway.adapters.db.uow import SqlAlchemyGatewayUnitOfWork
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
 from messaging_gateway.application.dispatch_outbox_use_case import (
@@ -215,8 +216,11 @@ async def test_4_1b_21_end_to_end_ingest_fetch_flush_dispatch_postgres(
         return SqlAlchemyGatewayUnitOfWork(session_factory)
 
     try:
-        ingest = IngestWebhookUseCase(uow_factory, adapter, clock=lambda: now)
+        ingest = IngestWebhookUseCase(
+            uow_factory, ChannelAdapterRegistry([adapter]), clock=lambda: now
+        )
         await ingest.execute(
+            "whatsapp",
             _wa_messages_payload(
                 [
                     {
@@ -234,17 +238,23 @@ async def test_4_1b_21_end_to_end_ingest_fetch_flush_dispatch_postgres(
                         "audio": {"id": "wa_pg_1", "voice": True},
                     },
                 ]
-            )
+            ),
         )
 
         fetch = FetchVoiceMediaUseCase(
-            uow_factory, adapter, media_client, clock=lambda: now
+            uow_factory,
+            ChannelAdapterRegistry([adapter]),
+            media_client,
+            clock=lambda: now,
         )
         await fetch.execute_once()
 
         flush_time = now + timedelta(seconds=65)
         flush = FlushBurstUseCase(
-            uow_factory, adapter, stt_client, clock=lambda: flush_time
+            uow_factory,
+            ChannelAdapterRegistry([adapter]),
+            stt_client,
+            clock=lambda: flush_time,
         )
         await flush.execute_once()
 
@@ -297,8 +307,11 @@ async def test_4_1b_22_voice_store_failure_prevents_partial_burst_flush(
         return SqlAlchemyGatewayUnitOfWork(session_factory)
 
     try:
-        ingest = IngestWebhookUseCase(uow_factory, adapter, clock=lambda: now)
+        ingest = IngestWebhookUseCase(
+            uow_factory, ChannelAdapterRegistry([adapter]), clock=lambda: now
+        )
         await ingest.execute(
+            "whatsapp",
             _wa_messages_payload(
                 [
                     {
@@ -316,16 +329,20 @@ async def test_4_1b_22_voice_store_failure_prevents_partial_burst_flush(
                         "audio": {"id": "wa_pf_1", "voice": True},
                     },
                 ]
-            )
+            ),
         )
         fetch = FetchVoiceMediaUseCase(
-            uow_factory, adapter, media_client, alerts, clock=lambda: now
+            uow_factory,
+            ChannelAdapterRegistry([adapter]),
+            media_client,
+            alerts,
+            clock=lambda: now,
         )
         await fetch.execute_once()
 
         flush = FlushBurstUseCase(
             uow_factory,
-            adapter,
+            ChannelAdapterRegistry([adapter]),
             stt_client,
             alerts,
             clock=lambda: now + timedelta(seconds=65),
@@ -371,8 +388,11 @@ async def test_4_1b_23_concurrent_pending_voice_claim_no_double_fetch(
         return SqlAlchemyGatewayUnitOfWork(session_factory)
 
     try:
-        ingest = IngestWebhookUseCase(uow_factory, adapter, clock=lambda: now)
+        ingest = IngestWebhookUseCase(
+            uow_factory, ChannelAdapterRegistry([adapter]), clock=lambda: now
+        )
         await ingest.execute(
+            "whatsapp",
             _wa_messages_payload(
                 [
                     {
@@ -390,13 +410,19 @@ async def test_4_1b_23_concurrent_pending_voice_claim_no_double_fetch(
                         "audio": {"id": "wa_cc_2", "voice": True},
                     },
                 ]
-            )
+            ),
         )
         w1 = FetchVoiceMediaUseCase(
-            uow_factory, adapter, media_client, clock=lambda: now
+            uow_factory,
+            ChannelAdapterRegistry([adapter]),
+            media_client,
+            clock=lambda: now,
         )
         w2 = FetchVoiceMediaUseCase(
-            uow_factory, adapter, media_client, clock=lambda: now
+            uow_factory,
+            ChannelAdapterRegistry([adapter]),
+            media_client,
+            clock=lambda: now,
         )
         c1, c2 = await asyncio.gather(w1.execute_once(), w2.execute_once())
         assert c1 + c2 == 2
@@ -457,7 +483,11 @@ async def test_4_1b_24_stale_reclaim_and_stuck_sweep_postgres(
             )
 
         flush = FlushBurstUseCase(
-            uow_factory, adapter, stt_client, alerts, clock=lambda: now
+            uow_factory,
+            ChannelAdapterRegistry([adapter]),
+            stt_client,
+            alerts,
+            clock=lambda: now,
         )
         await flush.sweep_stuck_voice()
         await flush.execute_once()

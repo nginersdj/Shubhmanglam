@@ -13,18 +13,18 @@ from messaging_gateway.api.admin_router import router as admin_router
 from messaging_gateway.api.health_router import router as health_router
 from messaging_gateway.api.router import router as webhook_router
 from messaging_gateway.bootstrap import build_container
-from messaging_gateway.ports.providers import ChannelAdapter
+from messaging_gateway.ports.providers import ChannelAdapterRegistry
 from messaging_gateway.settings import GatewaySettings
 
 
 def create_app(
     settings: GatewaySettings | None = None,
     *,
-    channel_adapter: ChannelAdapter | None = None,
+    adapter_registry: ChannelAdapterRegistry | None = None,
 ) -> FastAPI:
     """Create configured messaging-gateway FastAPI application."""
     resolved_settings = settings or GatewaySettings()
-    container = build_container(resolved_settings, channel_adapter=channel_adapter)
+    container = build_container(resolved_settings, adapter_registry=adapter_registry)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

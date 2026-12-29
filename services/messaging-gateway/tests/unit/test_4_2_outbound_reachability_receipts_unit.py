@@ -17,7 +17,8 @@ from typing import Any
 import httpx
 import pytest
 import structlog
-from messaging_gateway.adapters.providers.fake_whatsapp_adapter import (
+from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
+from messaging_gateway.adapters.providers.whatsapp.fake import (
     FakeWhatsAppAdapter,
 )
 from messaging_gateway.application.ingest_webhook_use_case import (
@@ -64,9 +65,6 @@ def _build_settings(
         database_url="postgresql+asyncpg://postgres:postgres@127.0.0.1:5433/db_gateway",
         internal_api_key="internal-secret",
         admin_api_key="admin-secret",
-        whatsapp_mode="fake",
-        whatsapp_app_secret="app-secret",
-        whatsapp_verify_token="verify-secret",
         media_storage_url=media_storage_url,
     )
 
@@ -126,7 +124,7 @@ class _ConfigurableFakeWhatsAppAdapter(FakeWhatsAppAdapter):
         )
 
     async def send_interactive(
-        self, channel_user_id: str, interactive: dict[str, Any]
+        self, channel_user_id: str, interactive: Any
     ) -> ProviderSendResult:
         self.send_counter += 1
         self.sent_interactives.append((channel_user_id, interactive))
@@ -561,7 +559,10 @@ def _set_shared_auth_env(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_4_2_02_invalid_outbound_payload_limits_return_400() -> None:
     """4.2#02 (messaging-gateway#14): Limit violations return 400 Invalid Input."""
     adapter = _ConfigurableFakeWhatsAppAdapter()
-    app = create_app(_build_settings(), channel_adapter=adapter)
+    app = create_app(
+        _build_settings(),
+        adapter_registry=ChannelAdapterRegistry([adapter]),
+    )
 
     cases = [
         {
@@ -625,7 +626,10 @@ async def test_4_2_02_invalid_outbound_payload_limits_return_400() -> None:
 async def test_4_2_04_invalid_interactive_payloads_rejected_without_send() -> None:
     """4.2#04 (messaging-gateway#14): Invalid interactive subtypes return 400/422."""
     adapter = _ConfigurableFakeWhatsAppAdapter()
-    app = create_app(_build_settings(), channel_adapter=adapter)
+    app = create_app(
+        _build_settings(),
+        adapter_registry=ChannelAdapterRegistry([adapter]),
+    )
 
     cases = [
         {
@@ -733,28 +737,33 @@ async def test_4_2_15_status_webhooks_advance_monotonically_and_enqueue_outbox()
         lambda: _FakeReceiptUoW(
             outbound_records=outbound_records, outbox_events=outbox_events
         ),
-        FakeWhatsAppAdapter(app_secret="app-secret"),
+        ChannelAdapterRegistry([FakeWhatsAppAdapter(app_secret="app-secret")]),
         config_provider=_config,
     )
 
     base_ts = int(datetime(2026, 12, 27, 10, 0, 0, tzinfo=UTC).timestamp())
     await use_case.execute(
+        "whatsapp",
         _status_webhook_payload("wamid.out1", "delivered", base_ts + 1),
         trace_id="trc_s1",
     )
     await use_case.execute(
+        "whatsapp",
         _status_webhook_payload("wamid.out1", "accepted", base_ts + 2),
         trace_id="trc_s2",
     )
     await use_case.execute(
+        "whatsapp",
         _status_webhook_payload("wamid.out1", "read", base_ts + 3),
         trace_id="trc_s3",
     )
     await use_case.execute(
+        "whatsapp",
         _status_webhook_payload("wamid.out1", "failed", base_ts + 4),
         trace_id="trc_s4",
     )
     await use_case.execute(
+        "whatsapp",
         _status_webhook_payload("wamid.out2", "failed", base_ts + 5),
         trace_id="trc_s5",
     )
@@ -794,7 +803,7 @@ def _wire_fake_send_message(
             sessions=sessions,
             outbound_repo=outbound_repo,
         ),
-        container.channel_adapter,
+        container.adapter_registry,
         container.media_storage_client,
         container.alert_sink,
         container.metrics,
@@ -812,7 +821,7 @@ async def test_4_2_09_media_download_retries_once_on_transient_failure() -> None
         adapter = _ConfigurableFakeWhatsAppAdapter()
         app = create_app(
             _build_settings(media_storage_url=base_url),
-            channel_adapter=adapter,
+            adapter_registry=ChannelAdapterRegistry([adapter]),
         )
         _wire_fake_send_message(app)
         async with httpx.AsyncClient(
@@ -858,7 +867,7 @@ async def test_4_2_09_media_download_two_failures_emits_alert() -> None:
         alert_sink = _RecordingAlertSink()
         app = create_app(
             _build_settings(media_storage_url=base_url),
-            channel_adapter=adapter,
+            adapter_registry=ChannelAdapterRegistry([adapter]),
         )
         app.state.container.alert_sink = alert_sink
         _wire_fake_send_message(app)
@@ -891,7 +900,10 @@ async def test_4_2_09_media_download_two_failures_emits_alert() -> None:
 async def test_4_2_19_structlog_redacts_message_text_and_secrets() -> None:
     """4.2#19: Structured logs never leak raw message text or WhatsApp tokens."""
     adapter = _ConfigurableFakeWhatsAppAdapter()
-    app = create_app(_build_settings(), channel_adapter=adapter)
+    app = create_app(
+        _build_settings(),
+        adapter_registry=ChannelAdapterRegistry([adapter]),
+    )
     _wire_fake_send_message(app)
     secret_text = "secret-astro-question-do-not-log"
 
