@@ -1,5 +1,5 @@
 {
- "created": "2026-12-28T17:24:30",
+ "created": "2026-12-29T14:19:57",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -1016,10 +1016,10 @@
     "infra/tests/integration/test_infra_integration.py": "39e7e694e4b8e8233a90b84a829fcf67c6d1645c",
     "infra/tests/unit/test_ci_postgres.py": "aba3991d55c1d20dfd9c696ebcaa46d84ac24368",
     "infra/tests/unit/test_scaffold.py": "44a7302c2fe38d0dd4e5bcd30377d36a02024492",
-    "pyproject.toml": "53c8ff6dd77c20740ffed71b8a7588d50f9bfa8a"
+    "pyproject.toml": "b94a85a323c691af1ae477f9894603d226ab2080"
    },
    "verified": true,
-   "doc_sha1": "3d434750fc137c96c635bef43b4de81b3076a735"
+   "doc_sha1": "1d94aee6ed648f635b0541ea410f13e62b9c4912"
   },
   "modules/shared": {
    "title": "Shared Utilities (libs/shared)",
@@ -1171,6 +1171,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "f6383e5af266790ddb914c302b8e5cc28f8885f9",
+ "repo_commit": "0be28125895b8228090ef919462c4e1c1d0a3b8d",
  "repo_dirty_at_index": true
 }

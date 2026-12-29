@@ -118,6 +118,7 @@
   "services/messaging-gateway/tests/unit/test_4_1b_inbound_burst_stt_unit.py": "a5b242bb1f253ebce4f066fa211223b22deab2ce426a4c775deed344e1b40895",
   "services/messaging-gateway/tests/unit/test_4_2_fix1_unit.py": "9fb159e146be85c9b3e0bf85e1adfb87cf2edd16c6abfefea417ef999fc605c5",
   "services/messaging-gateway/tests/unit/test_4_2_outbound_reachability_receipts_unit.py": "b47b80dbb2cff7db3aeefef8bc1385c28c075ea6f1e4496b7dc5f3a3c8446acc",
+  "services/messaging-gateway/tests/unit/test_c1_1_provider_isolation_unit.py": "2567842f055c062792d9b9d289553ea876a0cde7c884d98687704dc763db7506",
   "services/messaging-gateway/tests/unit/test_fake_whatsapp_media_url.py": "5fef873efc1fd4f4f49aebce20188d399552efc909bb8154b6a8be6bbac43134",
   "services/orders-payments/tests/contract/test_admin_and_manual_claims_contract.py": "0f4b0db48f131b159ab1f940a1659ceb56319192147504a8816230d8c2fbd7d5",
   "services/orders-payments/tests/contract/test_holds_api_contract.py": "7f663d23d101e86fcfc070d0e40ca7fec1dce540de92f13cfa4eeca4638bde7f",
