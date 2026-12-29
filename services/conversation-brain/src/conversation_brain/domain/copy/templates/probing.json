@@ -1,0 +1,172 @@
+{
+  "probing.paid_probe": {
+    "hinglish": "Reading shuru karne se pehle ek chhota sa sawaal: kya aap is samay kisi khaas parinaam ya samay-seema ko lekar zyada chintit hain?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.post_payment_default_question": {
+    "hinglish": "Mujhe meri kundli ke baare mein vistar se bataiye.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.welcome_ask_question": {
+    "hinglish": "Namaste! Aap apna sawaal pooch sakte hain.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.paid_question_ack": {
+    "hinglish": "Dhanyawad ji, aapka prashn mil gaya hai. Main aapki kundli dekh kar vistar se uttar taiyaar kar raha hoon.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.side_talk.privacy": {
+    "hinglish": "Aapki jaankari bilkul surakshit aur private rehti hai ji, hum isse kisi ke saath share nahi karte.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.side_talk.refund": {
+    "hinglish": "Agar koi payment issue ya technical dikkat aati hai to hamari team poora sahyog karti hai aur refund review karti hai.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.side_talk.bargaining": {
+    "hinglish": "Pehle aapko free overview milta hai ji, aur paid options bilkul sahi aur fixed daam par rakhe gaye hain.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.side_talk.ai_identity": {
+    "hinglish": "Main Pandit ji ka virtual digital swaroop hoon ji, jo aapse prem aur shraddha se baat karke Vedic jyotish ke aadhar par margdarshan deta hai.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.side_talk.referral": {
+    "hinglish": "Abhi referral program active hone par aapko yahin update mil jayega ji. Aap apne parivar ke liye bhi kundli dekh sakte hain.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.side_talk.not_now": {
+    "hinglish": "Koi baat nahi ji, jab bhi aapko samay mile aap yahin se dobara shuru kar sakte hain.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.mind_pass.angry_empathy": {
+    "hinglish": "Main samajh sakta hoon ki aapko asuvidha hui hai, iske liye khed hai.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.mind_pass.worried_empathy": {
+    "hinglish": "Main aapki chinta samajh sakta hoon ji, aap bilkul akela mehsoos na karein.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.mind_pass.angry_team_ack": {
+    "hinglish": "Maine aapka sandesh hamari team ko bhej diya hai ji, hum jald hi aapki madad karenge.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.question.career_1": {
+    "hinglish": "Aapke career mein abhi sabse badi chinta kya hai — job switch, promotion, ya sthirta?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.question.career_2": {
+    "hinglish": "Yeh sthiti kitne samay se chal rahi hai aur aap aage kya badlav chahte hain?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.question.career_3": {
+    "hinglish": "Kya aap koi khaas nirnay lene ke baare mein soch rahe hain?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.question.marriage_1": {
+    "hinglish": "Kya aap shaadi ke samay ke baare mein jaanna chahte hain ya rishte ki sthirta ke baare mein?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.question.marriage_2": {
+    "hinglish": "Parivar ya partner ki taraf se koi vishesh chinta hai jise aap samajhna chahte hain?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.question.marriage_3": {
+    "hinglish": "Aap apne jeevan saathi ya rishte se sabse zyada kya ummeed rakhte hain?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.question.general_1": {
+    "hinglish": "Is samay aapke man mein sabse badi chinta ya prashna kya hai?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.question.general_2": {
+    "hinglish": "Yeh baat kitne samay se aapko pareshan kar rahi hai?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.question.general_3": {
+    "hinglish": "Aap is vishay mein sabse pehle kya spashtata chahte hain?",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.profile_not_found": {
+    "hinglish": "Kshama karein, aapki profile nahi mil saki.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.service_unavailable": {
+    "hinglish": "Kshama karein, abhi reading seva uplabdh nahi hai. Kripya thodi der baad dobara koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.previous_in_progress": {
+    "hinglish": "Aapki pichli reading abhi taiyaar ho rahi hai, kripya thoda intezaar karein.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.hold_reserve_error": {
+    "hinglish": "Kshama karein, abhi technical samasya ke kaaran reading shuru nahi ho saki. Kripya thodi der baad koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.chart_fetch_failed": {
+    "hinglish": "Kshama karein, abhi aapki Kundli jaankari nahi mil pa rahi hai. Aapke koi credits nahi kate hain.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.transits_failed": {
+    "hinglish": "Kshama karein, abhi grah gochar (transits) seva mein samasya hai. Aapke koi credits nahi kate hain.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.refusal": {
+    "hinglish": "Kshama karein, main is prashna ka uttar is roop mein nahi de sakta. Aapke koi credits nahi kate hain; kripya apna prashna thoda alag tareeke se poochein.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.llm_failed": {
+    "hinglish": "Kshama karein, abhi reading taiyaar karne mein technical samasya aa gayi hai. Aapke koi credits nahi kate hain.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.timeout_abort": {
+    "hinglish": "Kshama karein, reading taiyaar karne mein adhik samay lag gaya. Aapke koi credits nahi kate hain; kripya dobara koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.delivery_failed": {
+    "hinglish": "Kshama karein, reading bhejne mein samasya aayi. Aapke koi credits nahi kate hain; kripya thodi der baad dobara koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.followup_fallback": {
+    "hinglish": "Ji, aapka prashna samajh aa gaya.",
+    "hindi": null,
+    "english": null
+  },
+  "probing.reading.followup_error": {
+    "hinglish": "Kshama karein, abhi uttar dene mein samasya aa rahi hai. Kripya thodi der baad dobara poochein.",
+    "hindi": null,
+    "english": null
+  }
+}

@@ -10,6 +10,7 @@ from shared.config_store import RuntimeConfigStore
 from shared.ids import generate_id
 from shared.logging import get_logger
 
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import DelayedFlowJob
 from conversation_brain.domain.errors import UserNotFoundError
 from conversation_brain.domain.state_machine import DelayedJobStatus
@@ -114,12 +115,11 @@ class PaymentConfirmedUseCase:
             channel_user_id=channel_user_id,
             message_type="text",
             idempotency_key=f"msg:payconfirm:{command.order_id}:a1",
-            text=(
-                f"Dhanyawad! Aapka payment safal raha aur {command.credits_granted} "
-                f"credits aapke wallet mein jud gaye hain (kul balance: "
-                f"{command.new_available_balance}). Main abhi aapki reading taiyaar "
-                "kar raha hoon."
-            ),
+            text=render_reply(
+                MessageKey.PAYMENTS_CONFIRMED,
+                credits_granted=command.credits_granted,
+                new_available_balance=command.new_available_balance,
+            ).text,
         )
 
         # Record processed_events atomically with the delayed job insert so a

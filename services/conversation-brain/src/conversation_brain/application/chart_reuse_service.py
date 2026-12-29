@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from shared.alerts import AlertPayload, AlertSink
 from shared.logging import get_logger
 
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import BirthProfile
 from conversation_brain.domain.errors import AstrologyError, BrainError
 from conversation_brain.ports.clients import AstrologyClient, MediaClient
@@ -67,10 +68,7 @@ class ChartReuseService:
         if not profile.kundli_id or self._astrology_client is None:
             return ChartReuseOutcome(
                 media_id=None,
-                apology_text=(
-                    "Aapka Kundli chart abhi taiyaar nahi hai. "
-                    "Kripya pehle apni janam details confirm karein."
-                ),
+                apology_text=render_reply(MessageKey.BIRTH_CHART_NOT_READY).text,
             )
 
         try:
@@ -104,10 +102,7 @@ class ChartReuseService:
             )
             return ChartReuseOutcome(
                 media_id=None,
-                apology_text=(
-                    "Kshama karein, abhi aapka Kundli chart image tayar nahi ho "
-                    "pa raha hai. Kripya thodi der baad dobara koshish karein."
-                ),
+                apology_text=render_reply(MessageKey.BIRTH_CHART_REGEN_FAILED).text,
             )
 
         profile.chart_media_id = chart_img.media_id

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.state_machine import CrisisCategory
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]")
@@ -186,19 +187,16 @@ def build_crisis_helpline_message(
     """Build deterministic crisis support text using configured helpline numbers."""
     nums = resolve_helplines(helplines)
     if category is CrisisCategory.SELF_HARM:
-        return (
-            "Aap akele nahi hain — is waqt aapki suraksha sabse zaroori hai. "
-            f"Kripya turant Tele-MANAS helpline {nums['self_harm']} par call karein "
-            "(24x7, free aur confidential), ya apne kisi bharosemand vyakti se baat "
-            "karein."
-        )
+        return render_reply(
+            MessageKey.GATES_CRISIS_SELF_HARM,
+            self_harm=nums["self_harm"],
+        ).text
     if category is CrisisCategory.DOMESTIC_VIOLENCE:
-        return (
-            "Aapki suraksha sabse pehle hai. Kripya turant madad ke liye "
-            f"Emergency {nums['emergency']} ya Women's Helpline {nums['women']} par "
-            "call karein (24x7). Agar aap khatre mein hain toh surakshit jagah par "
-            "jaane ki koshish karein."
-        )
+        return render_reply(
+            MessageKey.GATES_CRISIS_DOMESTIC_VIOLENCE,
+            emergency=nums["emergency"],
+            women=nums["women"],
+        ).text
     return ""
 
 
@@ -207,9 +205,7 @@ def build_crisis_checkin_message(
 ) -> str:
     """Build warm 30-minute human-care check-in text (0 credits)."""
     nums = resolve_helplines(helplines)
-    return (
-        "Namaste, bas aapka haal-chaal poochne ke liye message kiya hai. "
-        "Umeed hai aap ab thoda surakshit mehsoos kar rahe honge. "
-        f"Agar abhi bhi mann bhari ho toh kripya {nums['self_harm']} par zaroor "
-        "baat karein — aap akele nahi hain."
-    )
+    return render_reply(
+        MessageKey.GATES_CRISIS_CHECKIN,
+        self_harm=nums["self_harm"],
+    ).text

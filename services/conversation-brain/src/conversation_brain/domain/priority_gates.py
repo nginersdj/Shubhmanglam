@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import ConversationState, UserAccount
 from conversation_brain.domain.state_machine import ConsentStatus
 
@@ -204,10 +205,7 @@ def _evaluate_abuse_gate(
         return GateDecision(
             action="abuse_handover_pause",
             should_continue=False,
-            reply_text=(
-                "Main aapki bhasha ke saath is baat ko aage nahi badha sakta. "
-                "Hamari team aapse sampark karegi. Namaskar."
-            ),
+            reply_text=render_reply(MessageKey.GATES_ABUSE_HANDOVER_PAUSE).text,
             emit_alert=True,
             alert_category="abuse_handover_paused",
             alert_message=f"User paused after {new_strikes} abuse strikes",
@@ -220,10 +218,7 @@ def _evaluate_abuse_gate(
     return GateDecision(
         action="abuse_strike_warning",
         should_continue=False,
-        reply_text=(
-            "Kripya shisht aur sammanjanak bhasha ka upyog karein. "
-            "Main aapki madad karne ke liye yahan hoon."
-        ),
+        reply_text=render_reply(MessageKey.GATES_ABUSE_STRIKE_WARNING).text,
         emit_alert=True,
         alert_category="abuse_strike",
         alert_message=f"Abuse strike {new_strikes} recorded",
@@ -246,10 +241,7 @@ def _evaluate_hard_refusals(
             return GateDecision(
                 action=f"hard_refusal:{reason}",
                 should_continue=False,
-                reply_text=(
-                    "Is vishay par main madad nahi kar sakta kyunki yeh hamari "
-                    "neeti aur kanooni disha-nirdeshon ke viruddh hai."
-                ),
+                reply_text=render_reply(MessageKey.GATES_HARD_REFUSAL).text,
                 auto_resumed_from_opt_out=auto_resumed,
                 new_is_opted_out=new_opted_out,
             )
@@ -288,10 +280,7 @@ def _evaluate_consent_gate(
         return GateDecision(
             action="consent_declined",
             should_continue=False,
-            reply_text=(
-                "Koi baat nahi, bina aapki sahmati ke hum aage nahi badhenge. "
-                "Jab bhi aap ready hon, message kar dijiyega."
-            ),
+            reply_text=render_reply(MessageKey.GATES_CONSENT_DECLINED).text,
             auto_resumed_from_opt_out=auto_resumed,
             new_is_opted_out=new_opted_out,
             new_consent_status=ConsentStatus.DECLINED,
@@ -308,10 +297,7 @@ def _evaluate_consent_gate(
     return GateDecision(
         action="consent_prompt",
         should_continue=False,
-        reply_text=(
-            "Aage badhne ke liye kripya hamari Terms & Privacy Policy ko "
-            "swikar karein (reply 'Yes, I agree' ya 'No, I decline')."
-        ),
+        reply_text=render_reply(MessageKey.GATES_CONSENT_PROMPT).text,
         auto_resumed_from_opt_out=auto_resumed,
         new_is_opted_out=new_opted_out,
         set_held_first_message=hold_msg,
@@ -343,10 +329,7 @@ def evaluate_priority_gates(
         return GateDecision(
             action="polite_human_request",
             should_continue=False,
-            reply_text=(
-                "Ji, main aapki request hamari team tak pahuncha raha hoon. "
-                "Kripya thodi der prateeksha karein."
-            ),
+            reply_text=render_reply(MessageKey.GATES_POLITE_HUMAN_REQUEST).text,
             emit_alert=should_alert,
             alert_category="angry_human_request" if should_alert else None,
             alert_message=(
@@ -360,10 +343,7 @@ def evaluate_priority_gates(
         return GateDecision(
             action="opt_out",
             should_continue=False,
-            reply_text=(
-                "Samajh gaya. Ab aapko meri taraf se koi message nahi aayega. "
-                "Jab bhi zaroorat ho, bas message bhej dijiyega."
-            ),
+            reply_text=render_reply(MessageKey.GATES_OPT_OUT).text,
             new_is_opted_out=True,
             new_opted_out_at=now,
         )
@@ -376,7 +356,10 @@ def evaluate_priority_gates(
         return GateDecision(
             action="reply_mode_command",
             should_continue=False,
-            reply_text=f"Theek hai, ab se aapke jawab '{new_mode}' mode mein aayenge.",
+            reply_text=render_reply(
+                MessageKey.GATES_REPLY_MODE_UPDATED,
+                mode=new_mode,
+            ).text,
             auto_resumed_from_opt_out=auto_resumed,
             new_is_opted_out=new_opted_out,
             new_reply_mode=new_mode,
@@ -400,10 +383,7 @@ def evaluate_priority_gates(
         return GateDecision(
             action="sexual_advance_refusal",
             should_continue=False,
-            reply_text=(
-                "Kripya maryada banaye rakhein. Main sirf jyotish aur jeevan se "
-                "jude prashnon mein sahayata kar sakta hoon."
-            ),
+            reply_text=render_reply(MessageKey.GATES_SEXUAL_ADVANCE_REFUSAL).text,
             auto_resumed_from_opt_out=auto_resumed,
             new_is_opted_out=new_opted_out,
         )
@@ -433,10 +413,7 @@ def evaluate_priority_gates(
         return GateDecision(
             action="underage_blocked",
             should_continue=False,
-            reply_text=(
-                "Yeh seva sirf 18 varsh ya usse adhik umr ke logon ke liye hai. "
-                "Kripya apne mata-pita ya abhibhavak se sampark karein."
-            ),
+            reply_text=render_reply(MessageKey.GATES_UNDERAGE_BLOCKED).text,
             auto_resumed_from_opt_out=auto_resumed,
             new_is_opted_out=new_opted_out,
         )

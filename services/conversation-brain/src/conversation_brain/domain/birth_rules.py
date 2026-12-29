@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date, time
 from typing import Any
 
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import BirthProfile
 
 _CHILD_UNSAFE_TOPICS: frozenset[str] = frozenset(
@@ -293,7 +294,7 @@ def evaluate_age_guard(
             is_under_12=False,
             relationship=relationship,
             needs_clarification=True,
-            reply_text="Kya yeh aapke bete/beti ke liye hai?",
+            reply_text=render_reply(MessageKey.BIRTH_AGE_CLARIFY_CHILD).text,
         )
 
     if is_child_rel:
@@ -310,10 +311,7 @@ def evaluate_age_guard(
             is_under_12=age < child_safe_cutoff_years,
             relationship=relationship,
             needs_clarification=False,
-            reply_text=(
-                "Yeh seva sirf 18 varsh ya usse adhik umr ke logon ke liye hai. "
-                "Kripya apne mata-pita ya abhibhavak se sampark karein."
-            ),
+            reply_text=render_reply(MessageKey.GATES_UNDERAGE_BLOCKED).text,
         )
 
     return AgeGuardResult(
@@ -711,8 +709,9 @@ def format_readback_summary(profile: BirthProfile) -> str:
     place_str = profile.resolved_city or profile.raw_birthplace or "unknown"
     if profile.resolved_state and profile.resolved_city:
         place_str = f"{profile.resolved_city}, {profile.resolved_state}"
-    return (
-        f"Kripya apni janam details check kar lein: "
-        f"Date: {dob_str}, Time: {time_str}, Place: {place_str}. "
-        f"Agar sahi hai toh aage badhein, ya Fix par tap karein."
-    )
+    return render_reply(
+        MessageKey.BIRTH_READBACK_SUMMARY,
+        dob=dob_str,
+        time=time_str,
+        place=place_str,
+    ).text

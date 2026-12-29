@@ -1,0 +1,112 @@
+{
+  "gates.crisis.self_harm": {
+    "hinglish": "Aap akele nahi hain — is waqt aapki suraksha sabse zaroori hai. Kripya turant Tele-MANAS helpline {self_harm} par call karein (24x7, free aur confidential), ya apne kisi bharosemand vyakti se baat karein.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.crisis.domestic_violence": {
+    "hinglish": "Aapki suraksha sabse pehle hai. Kripya turant madad ke liye Emergency {emergency} ya Women's Helpline {women} par call karein (24x7). Agar aap khatre mein hain toh surakshit jagah par jaane ki koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.crisis.checkin": {
+    "hinglish": "Namaste, bas aapka haal-chaal poochne ke liye message kiya hai. Umeed hai aap ab thoda surakshit mehsoos kar rahe honge. Agar abhi bhi mann bhari ho toh kripya {self_harm} par zaroor baat karein — aap akele nahi hain.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.polite_human_request": {
+    "hinglish": "Ji, main aapki request hamari team tak pahuncha raha hoon. Kripya thodi der prateeksha karein.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.opt_out": {
+    "hinglish": "Samajh gaya. Ab aapko meri taraf se koi message nahi aayega. Jab bhi zaroorat ho, bas message bhej dijiyega.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.reply_mode_updated": {
+    "hinglish": "Theek hai, ab se aapke jawab '{mode}' mode mein aayenge.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.abuse.handover_pause": {
+    "hinglish": "Main aapki bhasha ke saath is baat ko aage nahi badha sakta. Hamari team aapse sampark karegi. Namaskar.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.abuse.strike_warning": {
+    "hinglish": "Kripya shisht aur sammanjanak bhasha ka upyog karein. Main aapki madad karne ke liye yahan hoon.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.sexual_advance_refusal": {
+    "hinglish": "Kripya maryada banaye rakhein. Main sirf jyotish aur jeevan se jude prashnon mein sahayata kar sakta hoon.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.hard_refusal": {
+    "hinglish": "Is vishay par main madad nahi kar sakta kyunki yeh hamari neeti aur kanooni disha-nirdeshon ke viruddh hai.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.consent.declined": {
+    "hinglish": "Koi baat nahi, bina aapki sahmati ke hum aage nahi badhenge. Jab bhi aap ready hon, message kar dijiyega.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.consent.prompt": {
+    "hinglish": "Aage badhne ke liye kripya hamari Terms & Privacy Policy ko swikar karein (reply 'Yes, I agree' ya 'No, I decline').",
+    "hindi": null,
+    "english": null
+  },
+  "gates.underage_blocked": {
+    "hinglish": "Yeh seva sirf 18 varsh ya usse adhik umr ke logon ke liye hai. Kripya apne mata-pita ya abhibhavak se sampark karein.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.wait_notice": {
+    "hinglish": "Pandit ji aapke uttar ki taiyari kar rahe hain, kripya thoda intezaar karein.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.language_switched": {
+    "hinglish": "Got it! I will continue in {language_title}.",
+    "hindi": null,
+    "english": null
+  },
+  "gates.language_switch_prompt": {
+    "hinglish": "Please choose an option:",
+    "hindi": null,
+    "english": null
+  },
+  "gates.button.confirm": {
+    "hinglish": "Confirm",
+    "hindi": null,
+    "english": null
+  },
+  "gates.button.cancel": {
+    "hinglish": "Cancel",
+    "hindi": null,
+    "english": null
+  },
+  "gates.button.fix": {
+    "hinglish": "Fix",
+    "hindi": null,
+    "english": null
+  },
+  "gates.button.lang_english": {
+    "hinglish": "English",
+    "hindi": null,
+    "english": null
+  },
+  "gates.button.lang_hindi": {
+    "hinglish": "हिन्दी",
+    "hindi": null,
+    "english": null
+  },
+  "gates.button.lang_hinglish": {
+    "hinglish": "Hinglish",
+    "hindi": null,
+    "english": null
+  }
+}

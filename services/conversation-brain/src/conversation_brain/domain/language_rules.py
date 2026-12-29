@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from conversation_brain.domain.copy import language_switch_buttons
+
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _LATIN_WORD_RE = re.compile(r"[a-zA-Z]+")
 
@@ -275,11 +277,7 @@ def evaluate_language_turn(
         new_streak = 1
 
     if new_streak >= auto_switch_streak:
-        switch_title = "English" if detected == "english" else "हिन्दी"
-        buttons = (
-            {"id": f"lang_switch_{detected}", "title": switch_title},
-            {"id": "lang_switch_hinglish", "title": "Hinglish"},
-        )
+        buttons = tuple(language_switch_buttons(detected, current_language))
         return LanguageTurnDecision(
             language=current_language,
             language_locked=False,

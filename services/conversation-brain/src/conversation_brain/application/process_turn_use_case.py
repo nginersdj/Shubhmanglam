@@ -34,6 +34,7 @@ from conversation_brain.domain.birth_rules import (
     is_post_confirm_edit_request,
 )
 from conversation_brain.domain.compaction_rules import estimate_message_tokens
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import (
     BirthProfile,
     ChatMessage,
@@ -633,12 +634,12 @@ class ProcessTurnUseCase:
                         error_type=type(exc).__name__,
                     )
             resend_text = (
-                f"Yeh raha aapka naya payment link ji: {payment_url}"
+                render_reply(
+                    MessageKey.PAYMENTS_RESEND_LINK_SUCCESS,
+                    payment_url=payment_url,
+                ).text
                 if payment_url
-                else (
-                    "Abhi naya payment link generate nahi ho paya ji. "
-                    "Kripya thodi der baad dubara koshish karein."
-                )
+                else render_reply(MessageKey.PAYMENTS_RESEND_LINK_FAILED).text
             )
             if (
                 pending_resend.apply_mind_pass
@@ -969,7 +970,10 @@ class ProcessTurnUseCase:
             )
         elif is_lang_switch_turn:
             reply = TurnReply(
-                text=f"Got it! I will continue in {user.language.title()}."
+                text=render_reply(
+                    MessageKey.GATES_LANGUAGE_SWITCHED,
+                    language_title=user.language.title(),
+                ).text
             )
         else:
             (
@@ -1072,7 +1076,9 @@ class ProcessTurnUseCase:
             and lang_decision.interactive_buttons
             and reply.interactive is None
         ):
-            body_text = reply.text or "Please choose an option:"
+            body_text = (
+                reply.text or render_reply(MessageKey.GATES_LANGUAGE_SWITCH_PROMPT).text
+            )
             reply = TurnReply(
                 text=reply.text,
                 media_id=reply.media_id,
@@ -1121,12 +1127,7 @@ class ProcessTurnUseCase:
                 user_id=user.user_id,
                 status="cancelled",
             )
-            return TurnReply(
-                text=(
-                    "Theek hai, payment verification cancel kar diya gaya hai. "
-                    "Aap jab chahein dobara pooch sakte hain."
-                )
-            )
+            return TurnReply(text=render_reply(MessageKey.PAYMENTS_UTR_CANCELLED).text)
 
         utr = extract_utr(text)
         if utr is None:
@@ -1138,18 +1139,12 @@ class ProcessTurnUseCase:
                 status="invalid_format",
             )
             return TurnReply(
-                text=(
-                    "Kripya apna sahi 12-22 character ka UTR / reference number "
-                    "bhejein, ya baahar nikalne ke liye 'cancel' likhein."
-                )
+                text=render_reply(MessageKey.PAYMENTS_UTR_INVALID_FORMAT).text
             )
 
         if self._orders_client is None or state.pending_payment_order_id is None:
             return TurnReply(
-                text=(
-                    "Kshama karein, abhi payment verification uplabdh nahi hai. "
-                    "Kripya thodi der baad koshish karein."
-                )
+                text=render_reply(MessageKey.PAYMENTS_UTR_UNAVAILABLE).text
             )
 
         order_id = state.pending_payment_order_id
@@ -1170,17 +1165,9 @@ class ProcessTurnUseCase:
             )
             if "duplicate" in exc.message.lower() or exc.http_status == 409:
                 return TurnReply(
-                    text=(
-                        "Yeh UTR pehle se submit ho chuka hai. Kripya sahi UTR "
-                        "dobara bhejein ya 'cancel' likhein."
-                    )
+                    text=render_reply(MessageKey.PAYMENTS_UTR_DUPLICATE).text
                 )
-            return TurnReply(
-                text=(
-                    "Yeh UTR valid nahi lag raha hai. Kripya sahi 12-22 character "
-                    "ka UTR dobara bhejein ya 'cancel' likhein."
-                )
-            )
+            return TurnReply(text=render_reply(MessageKey.PAYMENTS_UTR_REJECTED).text)
         except OrdersConflictError as exc:
             logger.info(
                 "utr_side_flow_duplicate_conflict",
@@ -1189,12 +1176,7 @@ class ProcessTurnUseCase:
                 user_id=user.user_id,
                 status=exc.domain_status,
             )
-            return TurnReply(
-                text=(
-                    "Yeh UTR pehle se submit ho chuka hai. Kripya sahi UTR "
-                    "dobara bhejein ya 'cancel' likhein."
-                )
-            )
+            return TurnReply(text=render_reply(MessageKey.PAYMENTS_UTR_DUPLICATE).text)
         except OrdersTransientError:
             logger.warning(
                 "utr_side_flow_transient_error",
@@ -1204,10 +1186,7 @@ class ProcessTurnUseCase:
                 status="transient_error",
             )
             return TurnReply(
-                text=(
-                    "Kshama karein, abhi UTR check karne mein samasya aa rahi "
-                    "hai. Kripya thodi der baad dobara bhejein."
-                )
+                text=render_reply(MessageKey.PAYMENTS_UTR_TRANSIENT_ERROR).text
             )
 
         state.pending_utr_claim = False
@@ -1220,12 +1199,7 @@ class ProcessTurnUseCase:
             order_id=order_id,
             status="submitted",
         )
-        return TurnReply(
-            text=(
-                "Dhanyawad! Aapka payment reference (UTR) mil gaya hai. Hamari "
-                "team jaldi verify karke aapke wallet mein credits jod degi."
-            )
-        )
+        return TurnReply(text=render_reply(MessageKey.PAYMENTS_UTR_SUBMITTED).text)
 
     async def _route_domain_turn(
         self,
@@ -1394,7 +1368,7 @@ class ProcessTurnUseCase:
                     TurnReply(
                         message_type="image",
                         media_id=outcome.media_id,
-                        caption="Yeh rahi aapki Janam Kundli.",
+                        caption=render_reply(MessageKey.BIRTH_CHART_CAPTION).text,
                     ),
                     None,
                     False,
@@ -1561,7 +1535,9 @@ class ProcessTurnUseCase:
 
         return (
             _with_mind_pass(
-                TurnReply(text="Namaste! Aap apna sawaal pooch sakte hain.")
+                TurnReply(
+                    text=render_reply(MessageKey.PROBING_WELCOME_ASK_QUESTION).text
+                )
             ),
             None,
             False,
@@ -1848,10 +1824,7 @@ class ProcessTurnUseCase:
         # If user is angry and needs human help, acknowledge warmly regardless of
         # profile confirmation status
         if mind_decision.emit_angry_alert:
-            base = (
-                "Maine aapka sandesh hamari team ko bhej diya hai ji, "
-                "hum jald hi aapki madad karenge."
-            )
+            base = render_reply(MessageKey.PROBING_MIND_PASS_ANGRY_TEAM_ACK).text
             return (
                 TurnReply(text=apply_mind_pass_to_reply(base, mind_decision)),
                 mind_decision,

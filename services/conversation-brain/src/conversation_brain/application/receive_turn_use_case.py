@@ -12,6 +12,7 @@ from shared.ids import generate_id
 from shared.logging import get_logger
 
 from conversation_brain.application.dto import ReceiveTurnCommand, ReceiveTurnResult
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.crisis_gate import (
     CrisisResult,
     build_crisis_helpline_message,
@@ -39,9 +40,6 @@ from conversation_brain.ports.repositories import BrainUnitOfWork
 
 _WAIT_NOTICE_COOLDOWN = timedelta(minutes=5)
 _CRISIS_CHECKIN_DELAY = timedelta(minutes=30)
-_WAIT_NOTICE_TEXT = (
-    "Pandit ji aapke uttar ki taiyari kar rahe hain, kripya thoda intezaar karein."
-)
 
 logger = get_logger("conversation_brain.application.receive_turn")
 
@@ -163,7 +161,7 @@ class ReceiveTurnUseCase:
                 channel_user_id=command.channel_user_id,
                 message_type="text",
                 idempotency_key=f"msg:{command.turn_id}:wait:a1",
-                text=_WAIT_NOTICE_TEXT,
+                text=render_reply(MessageKey.GATES_WAIT_NOTICE).text,
                 turn_id=command.turn_id,
             )
 

@@ -10,6 +10,7 @@ from shared.config_store import RuntimeConfigStore
 from shared.ids import generate_id
 from shared.logging import get_logger
 
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import DelayedFlowJob
 from conversation_brain.domain.state_machine import DelayedJobStatus
 from conversation_brain.ports.clients import MessagingGatewayClient
@@ -131,7 +132,7 @@ class DelayedFlowUseCase:
             question = (
                 state.pending_payment_question
                 if state is not None and state.pending_payment_question
-                else "Mujhe meri kundli ke baare mein vistar se bataiye."
+                else render_reply(MessageKey.PROBING_POST_PAYMENT_DEFAULT_QUESTION).text
             )
             pre_payment_confirmed = bool(
                 job.payload_json.get("pre_payment_confirmed", False)
@@ -143,11 +144,7 @@ class DelayedFlowUseCase:
                     channel_user_id=user.channel_user_id,
                     message_type="text",
                     idempotency_key=f"msg:paidprobe:{job.job_id}:a1",
-                    text=(
-                        "Reading shuru karne se pehle ek chhota sa sawaal: kya "
-                        "aap is samay kisi khaas parinaam ya samay-seema ko lekar "
-                        "zyada chintit hain?"
-                    ),
+                    text=render_reply(MessageKey.PROBING_PAID_PROBE).text,
                 )
                 async with self._uow_factory() as uow:
                     await uow.delayed_jobs.create(
@@ -185,7 +182,9 @@ class DelayedFlowUseCase:
                 or (
                     state.pending_payment_question
                     if state is not None and state.pending_payment_question
-                    else "Mujhe meri kundli ke baare mein vistar se bataiye."
+                    else render_reply(
+                        MessageKey.PROBING_POST_PAYMENT_DEFAULT_QUESTION
+                    ).text
                 )
             )
             pre_payment_confirmed = bool(

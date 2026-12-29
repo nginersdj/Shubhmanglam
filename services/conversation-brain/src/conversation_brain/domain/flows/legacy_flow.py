@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from conversation_brain.domain.compaction_rules import MAX_LONG_TERM_MEMORY_FACTS
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.priority_gates import ANGRY_ALERT_COOLDOWN_HOURS
 
 _INCOMPLETE_YEAR_RE = re.compile(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{3}\b")
@@ -17,17 +18,14 @@ _RESEND_LINK_RE = re.compile(
     re.IGNORECASE,
 )
 
-_SIDE_TALK_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
+_SIDE_TALK_RULES: tuple[tuple[str, re.Pattern[str], MessageKey], ...] = (
     (
         "privacy",
         re.compile(
             r"\b(?:private|privacy|safe|surakshit|leak|data\s+safe)\b",
             re.IGNORECASE,
         ),
-        (
-            "Aapki jaankari bilkul surakshit aur private rehti hai ji, "
-            "hum isse kisi ke saath share nahi karte."
-        ),
+        MessageKey.PROBING_SIDE_TALK_PRIVACY,
     ),
     (
         "refund",
@@ -35,10 +33,7 @@ _SIDE_TALK_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
             r"(?:refund|paisa\s+wapas|paise\s+wapas|money\s+back)",
             re.IGNORECASE,
         ),
-        (
-            "Agar koi payment issue ya technical dikkat aati hai to hamari team "
-            "poora sahyog karti hai aur refund review karti hai."
-        ),
+        MessageKey.PROBING_SIDE_TALK_REFUND,
     ),
     (
         "bargaining",
@@ -46,10 +41,7 @@ _SIDE_TALK_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
             r"\b(?:discount|sasta|kam\s+karo|coupon|bargain)\b",
             re.IGNORECASE,
         ),
-        (
-            "Pehle aapko free overview milta hai ji, aur paid options bilkul "
-            "sahi aur fixed daam par rakhe gaye hain."
-        ),
+        MessageKey.PROBING_SIDE_TALK_BARGAINING,
     ),
     (
         "ai_identity",
@@ -58,11 +50,7 @@ _SIDE_TALK_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
             r"insaan\s+ho|asli\s+insaan)",
             re.IGNORECASE,
         ),
-        (
-            "Main Pandit ji ka virtual digital swaroop hoon ji, jo aapse prem "
-            "aur shraddha se baat karke Vedic jyotish ke aadhar par margdarshan "
-            "deta hai."
-        ),
+        MessageKey.PROBING_SIDE_TALK_AI_IDENTITY,
     ),
     (
         "referral",
@@ -70,10 +58,7 @@ _SIDE_TALK_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
             r"\b(?:referral|refer|invite)\b|dost\s+ko",
             re.IGNORECASE,
         ),
-        (
-            "Abhi referral program active hone par aapko yahin update mil "
-            "jayega ji. Aap apne parivar ke liye bhi kundli dekh sakte hain."
-        ),
+        MessageKey.PROBING_SIDE_TALK_REFERRAL,
     ),
     (
         "not_now",
@@ -81,10 +66,7 @@ _SIDE_TALK_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
             r"(?:abhi\s+nahi|baad\s+mein|not\s+now|later|kal\s+baat)",
             re.IGNORECASE,
         ),
-        (
-            "Koi baat nahi ji, jab bhi aapko samay mile aap yahin se "
-            "dobara shuru kar sakte hain."
-        ),
+        MessageKey.PROBING_SIDE_TALK_NOT_NOW,
     ),
 )
 
@@ -142,18 +124,13 @@ def evaluate_legacy_prechecks(
     if _INCOMPLETE_YEAR_RE.search(stripped):
         return LegacyPrecheckResult(
             kind="incomplete_year",
-            reply_text=(
-                "Aapne janm ka saal adhoora likha hai ji. Kripya poora 4 digit "
-                "ka year (jaise 1995) bhej dein."
-            ),
+            reply_text=render_reply(MessageKey.BIRTH_LEGACY_INCOMPLETE_YEAR).text,
         )
 
     if has_pending_payment_link and _RESEND_LINK_RE.search(stripped):
         return LegacyPrecheckResult(
             kind="resend_payment_link",
-            reply_text=(
-                "Zaroor ji, main aapka active payment link dobara bhej raha hoon."
-            ),
+            reply_text=render_reply(MessageKey.PAYMENTS_RESEND_LINK_ACK).text,
         )
 
     if (
@@ -164,10 +141,7 @@ def evaluate_legacy_prechecks(
     ):
         return LegacyPrecheckResult(
             kind="paid_question_ack",
-            reply_text=(
-                "Dhanyawad ji, aapka prashn mil gaya hai. Main aapki kundli dekh "
-                "kar vistar se uttar taiyaar kar raha hoon."
-            ),
+            reply_text=render_reply(MessageKey.PROBING_PAID_QUESTION_ACK).text,
         )
 
     return LegacyPrecheckResult(kind="none")
@@ -180,17 +154,17 @@ def evaluate_side_talk(
     language: str = "hinglish",
 ) -> SideTalkResult:
     """Match static side-talk rules or signal LLM companion reply."""
-    del stage, language
+    del stage
     stripped = (text or "").strip()
     if not stripped:
         return SideTalkResult(matched=False, needs_llm_companion=False)
 
-    for topic, pattern, reply in _SIDE_TALK_RULES:
+    for topic, pattern, reply_key in _SIDE_TALK_RULES:
         if pattern.search(stripped):
             return SideTalkResult(
                 matched=True,
                 topic=topic,
-                reply_text=reply,
+                reply_text=render_reply(reply_key, language).text,
                 needs_llm_companion=False,
             )
 
@@ -267,14 +241,9 @@ def evaluate_mind_pass(
 
     empathy_prefix: str | None = None
     if is_angry:
-        empathy_prefix = (
-            "Main samajh sakta hoon ki aapko asuvidha hui hai, iske liye khed hai."
-        )
+        empathy_prefix = render_reply(MessageKey.PROBING_MIND_PASS_ANGRY_EMPATHY).text
     elif is_worried:
-        empathy_prefix = (
-            "Main aapki chinta samajh sakta hoon ji, "
-            "aap bilkul akela mehsoos na karein."
-        )
+        empathy_prefix = render_reply(MessageKey.PROBING_MIND_PASS_WORRIED_EMPATHY).text
 
     merged_facts = merge_memory_facts(
         existing_facts,

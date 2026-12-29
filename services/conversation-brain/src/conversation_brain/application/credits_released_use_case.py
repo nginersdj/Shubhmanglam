@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from shared.logging import get_logger
 
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.errors import UserNotFoundError
 from conversation_brain.ports.clients import MessagingGatewayClient
 from conversation_brain.ports.repositories import BrainUnitOfWork
@@ -112,17 +113,17 @@ class CreditsReleasedUseCase:
             return "dropped_unreachable"
 
         if command.release_reason == "admin_refund":
-            text = (
-                f"Namaste! Aapke wallet mein {command.credits_released} credit "
-                f"wapas kar diye gaye hain (kul balance: "
-                f"{command.new_available_balance})."
-            )
+            text = render_reply(
+                MessageKey.PAYMENTS_CREDITS_RELEASED_REFUND,
+                credits_released=command.credits_released,
+                new_available_balance=command.new_available_balance,
+            ).text
         else:
-            text = (
-                f"Namaste! Pichli reading poori na ho pane ke kaaran "
-                f"{command.credits_released} credit aapke wallet mein surakshit "
-                f"wapas aa gaya hai (kul balance: {command.new_available_balance})."
-            )
+            text = render_reply(
+                MessageKey.PAYMENTS_CREDITS_RELEASED_AUTO,
+                credits_released=command.credits_released,
+                new_available_balance=command.new_available_balance,
+            ).text
 
         await self._gateway_client.send_message(
             channel=channel,

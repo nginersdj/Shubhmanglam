@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2026-12-30 2e1ff44 C2.1 completed
+- files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/platform.md, docs/build/phases/C2/C2.1/cases.md, docs/build/phases/C2/C2.1/plan.md, docs/build/phases/C2/C2.1/report.md, docs/build/state.json, docs/build/test-lock.json, services/conversation-brain/README.md, services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py, services/conversation-brain/src/conversation_brain/application/compaction_service.py, services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py (+19 more)
+
 ## 2026-12-29 14c44cb C1 compelted
 - files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/messaging-gateway-adapters.md, .codebase-kb/modules/messaging-gateway-application.md, .codebase-kb/modules/messaging-gateway-entry.md, docs/build/changes/CHG-001/change.md, docs/build/phases/C1/C1.2-fix1/report.md, docs/build/phases/C1/verify.md, docs/build/state.json, docs/tech/BUILD.md
 

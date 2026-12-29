@@ -19,6 +19,11 @@ from conversation_brain.domain.birth_rules import (
     is_birth_fix_intent,
     parse_city_choice,
 )
+from conversation_brain.domain.copy import (
+    MessageKey,
+    birth_readback_buttons,
+    render_reply,
+)
 from conversation_brain.domain.entities import (
     BirthProfile,
     ConversationState,
@@ -139,7 +144,7 @@ class BirthCollectionService:
         if profile is None or not candidates:
             state.pending_city_candidates_json = None
             state.stage = FlowStage.BIRTH_COLLECTION
-            return TurnReply(text="Kripya apna janam sthan (shehar) dobara batayein.")
+            return TurnReply(text=render_reply(MessageKey.BIRTH_CITY_REPROMPT).text)
 
         chosen_idx = parse_city_choice(text, interactive_reply, len(candidates))
         if chosen_idx is None:
@@ -175,9 +180,7 @@ class BirthCollectionService:
             )
 
         await uow.profiles.save(profile)
-        return TurnReply(
-            text="Dhanyawad! Kripya baaki janam details (date aur time) batayein."
-        )
+        return TurnReply(text=render_reply(MessageKey.BIRTH_CITY_ASK_REMAINING).text)
 
     async def handle_new_family_profile(
         self,
@@ -239,31 +242,23 @@ class BirthCollectionService:
             existing_partial_dob=None,
         )
         if extracted.invalid_date_reason:
-            return TurnReply(
-                text=(
-                    "Kripya sahi janam tithi "
-                    "(1900 ke baad aur bhavishya se pehle) batayein."
-                )
-            )
+            return TurnReply(text=render_reply(MessageKey.BIRTH_EDIT_INVALID_DATE).text)
 
         new_date = extracted.birth_date or profile.birth_date
         new_time = extracted.birth_time or profile.birth_time
         new_accuracy = extracted.time_accuracy or profile.time_accuracy
         if new_date is None or new_time is None:
             return TurnReply(
-                text=(
-                    "Kripya batayein ki aap kaunsi janam tithi ya samay "
-                    "badalna chahte hain."
-                )
+                text=render_reply(MessageKey.BIRTH_EDIT_ASK_WHICH_FIELD).text
             )
         if profile.latitude is None or profile.longitude is None:
             state.stage = FlowStage.BIRTH_COLLECTION
             return TurnReply(
-                text="Kripya apna janam sthan (Indian shehar) pehle confirm karein."
+                text=render_reply(MessageKey.BIRTH_EDIT_CONFIRM_CITY_FIRST).text
             )
 
         if self._orders_client is None or self._astrology_client is None:
-            return TurnReply(text="Abhi birth details update seva uplabdh nahi hai.")
+            return TurnReply(text=render_reply(MessageKey.BIRTH_EDIT_UNAVAILABLE).text)
 
         try:
             ent = await self._orders_client.check_entitlement(
@@ -276,18 +271,12 @@ class BirthCollectionService:
         except (OrdersConflictError, OrdersTransientError, OrdersPermanentError) as exc:
             await self._emit_orders_alert(item=item, reason=exc.domain_status)
             return TurnReply(
-                text=(
-                    "Kshama karein, abhi credits check nahi ho pa rahe hain. "
-                    "Kripya thodi der baad dobara koshish karein."
-                )
+                text=render_reply(MessageKey.PAYMENTS_ENTITLEMENT_CHECK_ERROR).text
             )
 
         if not ent.eligible:
             return TurnReply(
-                text=(
-                    "Janam details dobara badalne ke liye credits chahiye. "
-                    "Kripya credits recharge karein."
-                )
+                text=render_reply(MessageKey.BIRTH_EDIT_INSUFFICIENT_CREDITS).text
             )
 
         if ent.credits_required == 0:
@@ -302,10 +291,7 @@ class BirthCollectionService:
             )
             if kundli is None:
                 return TurnReply(
-                    text=(
-                        "Kshama karein, abhi aapki Kundli update nahi ho pa rahi hai. "
-                        "Kripya thodi der baad koshish karein."
-                    )
+                    text=render_reply(MessageKey.BIRTH_EDIT_CHART_UPDATE_FAILED).text
                 )
 
             profile.birth_date = new_date
@@ -314,7 +300,7 @@ class BirthCollectionService:
             _apply_kundli_to_profile(profile, kundli)
             await uow.profiles.save(profile)
             return TurnReply(
-                text="Aapki janam details safaltapoorvak update ho gayi hain."
+                text=render_reply(MessageKey.BIRTH_EDIT_UPDATED_SUCCESS).text
             )
 
         # Paid post-confirm edit: require explicit precautionary confirmation first.
@@ -330,10 +316,10 @@ class BirthCollectionService:
             "timezone": profile.timezone,
         }
         state.stage = FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
-        prompt = (
-            f"Janam details update karne mein {ent.credits_required} credit "
-            "lagega. Kya aap aage badhna chahte hain?"
-        )
+        prompt = render_reply(
+            MessageKey.BIRTH_EDIT_PRECAUTIONARY_PROMPT,
+            credits_required=ent.credits_required,
+        ).text
         return TurnReply(
             text=prompt,
             message_type="interactive",
@@ -353,16 +339,24 @@ class BirthCollectionService:
         pending = state.pending_precautionary_json
         if not isinstance(pending, dict):
             state.stage = FlowStage.POST_OVERVIEW
-            return TurnReply(text="Koi pending confirmation nahi hai.")
+            return TurnReply(
+                text=render_reply(MessageKey.BIRTH_PRECAUTIONARY_NONE_PENDING).text
+            )
 
         choice = parse_precautionary_choice(text, interactive_reply)
         if choice == "cancel":
             state.pending_precautionary_json = None
             state.stage = FlowStage.POST_OVERVIEW
-            return TurnReply(text="Theek hai, koi badlav nahi kiya gaya hai.")
+            return TurnReply(
+                text=render_reply(
+                    MessageKey.BIRTH_PRECAUTIONARY_CANCELLED_NO_CHANGE
+                ).text
+            )
 
         if choice != "confirm":
-            prompt = "Kripya Confirm ya Cancel par tap karein."
+            prompt = render_reply(
+                MessageKey.BIRTH_PRECAUTIONARY_TAP_CONFIRM_CANCEL
+            ).text
             return TurnReply(
                 text=prompt,
                 message_type="interactive",
@@ -378,7 +372,9 @@ class BirthCollectionService:
         ):
             state.pending_precautionary_json = None
             state.stage = FlowStage.POST_OVERVIEW
-            return TurnReply(text="Kshama karein, request poori nahi ho saki.")
+            return TurnReply(
+                text=render_reply(MessageKey.BIRTH_PRECAUTIONARY_REQUEST_FAILED).text
+            )
 
         lat_raw = pending.get("latitude")
         lon_raw = pending.get("longitude")
@@ -386,7 +382,7 @@ class BirthCollectionService:
             state.pending_precautionary_json = None
             state.stage = FlowStage.BIRTH_COLLECTION
             return TurnReply(
-                text="Kripya apna janam sthan (Indian shehar) pehle confirm karein."
+                text=render_reply(MessageKey.BIRTH_EDIT_CONFIRM_CITY_FIRST).text
             )
 
         birth_date_str = str(pending["birth_date"])
@@ -410,10 +406,9 @@ class BirthCollectionService:
             state.pending_precautionary_json = None
             state.stage = FlowStage.POST_OVERVIEW
             return TurnReply(
-                text=(
-                    "Kshama karein, abhi aapki Kundli update nahi ho pa rahi hai. "
-                    "Aapke koi credits nahi kate hain."
-                )
+                text=render_reply(
+                    MessageKey.BIRTH_EDIT_CHART_UPDATE_FAILED_NO_CHARGE
+                ).text
             )
 
         try:
@@ -429,20 +424,14 @@ class BirthCollectionService:
             state.pending_precautionary_json = None
             state.stage = FlowStage.POST_OVERVIEW
             return TurnReply(
-                text=(
-                    "Aapke wallet mein paryapt credits nahi hain. "
-                    "Kripya credits recharge karein."
-                )
+                text=render_reply(MessageKey.PAYMENTS_PAYWALL_HOLD_INSUFFICIENT).text
             )
         except (OrdersTransientError, OrdersPermanentError) as exc:
             await self._emit_orders_alert(item=item, reason=exc.domain_status)
             state.pending_precautionary_json = None
             state.stage = FlowStage.POST_OVERVIEW
             return TurnReply(
-                text=(
-                    "Kshama karein, abhi payment/credit system mein samasya aa rahi "
-                    "hai. Kripya thodi der baad dobara koshish karein."
-                )
+                text=render_reply(MessageKey.BIRTH_PRECAUTIONARY_SYSTEM_ERROR).text
             )
 
         profile.birth_date = date.fromisoformat(birth_date_str)
@@ -458,7 +447,7 @@ class BirthCollectionService:
 
         state.pending_precautionary_json = None
         state.stage = FlowStage.POST_OVERVIEW
-        return TurnReply(text="Aapki janam details safaltapoorvak update ho gayi hain.")
+        return TurnReply(text=render_reply(MessageKey.BIRTH_EDIT_UPDATED_SUCCESS).text)
 
     async def _collect_and_progress(
         self,
@@ -484,10 +473,7 @@ class BirthCollectionService:
         )
         if extracted.invalid_date_reason:
             return TurnReply(
-                text=(
-                    "Kripya sahi janam tithi batayein "
-                    "(1900 ke baad aur bhavishya se pehle)."
-                )
+                text=render_reply(MessageKey.BIRTH_COLLECT_INVALID_DATE).text
             )
 
         if extracted.display_name is not None:
@@ -599,10 +585,7 @@ class BirthCollectionService:
                 profile.readback_count = 0
                 await uow.profiles.save(profile)
                 return TurnReply(
-                    text=(
-                        "Kripya batayein ki kaunsi jaankari (date, time, ya shehar) "
-                        "sahi karni hai."
-                    )
+                    text=render_reply(MessageKey.BIRTH_COLLECT_FIX_PROMPT).text
                 )
 
             if place_updated:
@@ -658,10 +641,7 @@ class BirthCollectionService:
                 profile.confirmation_status = ProfileConfirmStatus.PENDING_CONFIRM.value
                 await uow.profiles.save(profile)
                 return TurnReply(
-                    text=(
-                        "Kshama karein, abhi Kundli banane mein samasya aa rahi hai. "
-                        "Kripya thodi der baad koshish karein."
-                    )
+                    text=render_reply(MessageKey.BIRTH_COLLECT_CHART_CREATE_FAILED).text
                 )
 
             _apply_kundli_to_profile(profile, kundli)
@@ -686,10 +666,7 @@ class BirthCollectionService:
         await uow.profiles.save(profile)
         state.stage = FlowStage.PROBING
         return TurnReply(
-            text=(
-                "Dhanyawad! Aapki janam kundli taiyaar ho gayi hai. "
-                "Ab batayein, aap kis vishay par jaanna chahte hain?"
-            )
+            text=render_reply(MessageKey.BIRTH_COLLECT_CONFIRMED_ASK_TOPIC).text
         )
 
     async def _resolve_profile_location(
@@ -715,16 +692,13 @@ class BirthCollectionService:
             profile.longitude = None
             await uow.profiles.save(profile)
             return TurnReply(
-                text=(
-                    "Kripya Bharat ka koi vishesh shehar ya zila (city/district) "
-                    "batayein jahan aapka janam hua tha."
-                )
+                text=render_reply(MessageKey.BIRTH_CITY_LOCATION_ERROR).text
             )
         except AstrologyError as exc:
             await self._emit_astrology_alert(item=item, reason=exc.domain_status)
             await uow.profiles.save(profile)
             return TurnReply(
-                text="Kshama karein, abhi shehar khojne mein samasya aa rahi hai."
+                text=render_reply(MessageKey.BIRTH_CITY_LOOKUP_FAILED).text
             )
 
         if loc.match_type == "ambiguous" and loc.candidates:
@@ -866,17 +840,11 @@ def _profile_has_required_fields(profile: BirthProfile) -> bool:
 
 
 def _readback_buttons(body_text: str) -> dict[str, Any]:
-    return build_interactive_buttons(
-        body_text,
-        [
-            {"id": "birth_confirm", "title": "Confirm"},
-            {"id": "birth_fix", "title": "Fix"},
-        ],
-    )
+    return build_interactive_buttons(body_text, birth_readback_buttons())
 
 
 def _format_city_candidates(candidates: list[dict[str, Any]]) -> str:
-    lines = ["Yeh shehar kai jagah milta hai. Kripya sahi number chunein:"]
+    lines = [render_reply(MessageKey.BIRTH_CITY_CANDIDATES_HEADER).text]
     for idx, cand in enumerate(candidates, start=1):
         city = cand.get("city") or ""
         state = cand.get("state") or ""
@@ -887,11 +855,12 @@ def _format_city_candidates(candidates: list[dict[str, Any]]) -> str:
 def _missing_fields_prompt(profile: BirthProfile) -> str:
     missing: list[str] = []
     if profile.birth_date is None:
-        missing.append("janam tithi (date)")
+        missing.append(render_reply(MessageKey.BIRTH_COLLECT_FIELD_DATE).text)
     if profile.birth_time is None:
-        missing.append("janam samay (time)")
+        missing.append(render_reply(MessageKey.BIRTH_COLLECT_FIELD_TIME).text)
     if profile.resolved_city is None:
-        missing.append("janam sthan (shehar)")
-    return (
-        f"Kripya apni {', '.join(missing)} batayein taaki hum aapki Kundli bana sakein."
-    )
+        missing.append(render_reply(MessageKey.BIRTH_COLLECT_FIELD_PLACE).text)
+    return render_reply(
+        MessageKey.BIRTH_COLLECT_MISSING_FIELDS,
+        missing_fields=", ".join(missing),
+    ).text

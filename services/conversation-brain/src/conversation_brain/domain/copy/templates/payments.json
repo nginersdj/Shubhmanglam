@@ -1,0 +1,102 @@
+{
+  "payments.confirmed": {
+    "hinglish": "Dhanyawad! Aapka payment safal raha aur {credits_granted} credits aapke wallet mein jud gaye hain (kul balance: {new_available_balance}). Main abhi aapki reading taiyaar kar raha hoon.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.credits_released.refund": {
+    "hinglish": "Namaste! Aapke wallet mein {credits_released} credit wapas kar diye gaye hain (kul balance: {new_available_balance}).",
+    "hindi": null,
+    "english": null
+  },
+  "payments.credits_released.auto": {
+    "hinglish": "Namaste! Pichli reading poori na ho pane ke kaaran {credits_released} credit aapke wallet mein surakshit wapas aa gaya hai (kul balance: {new_available_balance}).",
+    "hindi": null,
+    "english": null
+  },
+  "payments.resend_link_ack": {
+    "hinglish": "Zaroor ji, main aapka active payment link dobara bhej raha hoon.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.resend_link_success": {
+    "hinglish": "Yeh raha aapka naya payment link ji: {payment_url}",
+    "hindi": null,
+    "english": null
+  },
+  "payments.resend_link_failed": {
+    "hinglish": "Abhi naya payment link generate nahi ho paya ji. Kripya thodi der baad dubara koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.utr.cancelled": {
+    "hinglish": "Theek hai, payment verification cancel kar diya gaya hai. Aap jab chahein dobara pooch sakte hain.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.utr.invalid_format": {
+    "hinglish": "Kripya apna sahi 12-22 character ka UTR / reference number bhejein, ya baahar nikalne ke liye 'cancel' likhein.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.utr.unavailable": {
+    "hinglish": "Kshama karein, abhi payment verification uplabdh nahi hai. Kripya thodi der baad koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.utr.duplicate": {
+    "hinglish": "Yeh UTR pehle se submit ho chuka hai. Kripya sahi UTR dobara bhejein ya 'cancel' likhein.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.utr.rejected": {
+    "hinglish": "Yeh UTR valid nahi lag raha hai. Kripya sahi 12-22 character ka UTR dobara bhejein ya 'cancel' likhein.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.utr.transient_error": {
+    "hinglish": "Kshama karein, abhi UTR check karne mein samasya aa rahi hai. Kripya thodi der baad dobara bhejein.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.utr.submitted": {
+    "hinglish": "Dhanyawad! Aapka payment reference (UTR) mil gaya hai. Hamari team jaldi verify karke aapke wallet mein credits jod degi.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.entitlement.check_error": {
+    "hinglish": "Kshama karein, abhi credits check nahi ho pa rahe hain. Kripya thodi der baad dobara koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.paywall.insufficient_credits": {
+    "hinglish": "Is gehre prashna ki reading ke liye aapke wallet mein paryapt credits nahi hain. Kripya credits recharge karein.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.paywall.suppressed": {
+    "hinglish": "Ji, main aapki baat samajh raha hoon. Jab aap taiyaar hon, toh is gehre prashna ki poori reading ke liye credits jodkar mujhse pooch sakte hain.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.paywall.with_link": {
+    "hinglish": "Is gehre prashna ki poori reading ke liye kripya credits recharge karein: {payment_url}",
+    "hindi": null,
+    "english": null
+  },
+  "payments.paywall.hold_insufficient": {
+    "hinglish": "Aapke wallet mein paryapt credits nahi hain. Kripya credits recharge karein.",
+    "hindi": null,
+    "english": null
+  },
+  "payments.precautionary.reading_prompt": {
+    "hinglish": "Is gehre prashna ki reading mein {credits_required} credit lagega. Kya aap aage badhna chahte hain?",
+    "hindi": null,
+    "english": null
+  },
+  "payments.precautionary.cancelled": {
+    "hinglish": "Theek hai, koi credit nahi kata gaya hai. Aap jab chahein dobara pooch sakte hain.",
+    "hindi": null,
+    "english": null
+  }
+}

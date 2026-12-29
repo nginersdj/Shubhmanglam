@@ -5,6 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from conversation_brain.domain.copy import (
+    MessageKey,
+    precautionary_button_items,
+    render_reply,
+    wrap_interactive_buttons,
+)
+
 _HURRIED_MARKERS: tuple[str, ...] = (
     "jaldi",
     "turant",
@@ -79,30 +86,21 @@ _TOPIC_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
 )
 
-_PROBE_QUESTIONS_BY_TOPIC: dict[str, tuple[str, ...]] = {
+_PROBE_QUESTIONS_BY_TOPIC: dict[str, tuple[MessageKey, ...]] = {
     "career": (
-        (
-            "Aapke career mein abhi sabse badi chinta kya hai — "
-            "job switch, promotion, ya sthirta?"
-        ),
-        "Yeh sthiti kitne samay se chal rahi hai aur aap aage kya badlav chahte hain?",
-        "Kya aap koi khaas nirnay lene ke baare mein soch rahe hain?",
+        MessageKey.PROBING_QUESTION_CAREER_1,
+        MessageKey.PROBING_QUESTION_CAREER_2,
+        MessageKey.PROBING_QUESTION_CAREER_3,
     ),
     "marriage": (
-        (
-            "Kya aap shaadi ke samay ke baare mein jaanna chahte hain "
-            "ya rishte ki sthirta ke baare mein?"
-        ),
-        (
-            "Parivar ya partner ki taraf se koi vishesh chinta hai "
-            "jise aap samajhna chahte hain?"
-        ),
-        "Aap apne jeevan saathi ya rishte se sabse zyada kya ummeed rakhte hain?",
+        MessageKey.PROBING_QUESTION_MARRIAGE_1,
+        MessageKey.PROBING_QUESTION_MARRIAGE_2,
+        MessageKey.PROBING_QUESTION_MARRIAGE_3,
     ),
     "general": (
-        "Is samay aapke man mein sabse badi chinta ya prashna kya hai?",
-        "Yeh baat kitne samay se aapko pareshan kar rahi hai?",
-        "Aap is vishay mein sabse pehle kya spashtata chahte hain?",
+        MessageKey.PROBING_QUESTION_GENERAL_1,
+        MessageKey.PROBING_QUESTION_GENERAL_2,
+        MessageKey.PROBING_QUESTION_GENERAL_3,
     ),
 }
 
@@ -200,7 +198,7 @@ def evaluate_probing_turn(
     candidates = _PROBE_QUESTIONS_BY_TOPIC.get(
         topic, _PROBE_QUESTIONS_BY_TOPIC["general"]
     )
-    question = candidates[min(len(asked), len(candidates) - 1)]
+    question = render_reply(candidates[min(len(asked), len(candidates) - 1)]).text
     asked.append(question)
     updated = {
         "probe_count": next_count,
@@ -229,22 +227,12 @@ def build_interactive_buttons(
     buttons: list[dict[str, str]],
 ) -> dict[str, Any]:
     """Build an InteractiveButtonsPayload conforming to messaging-gateway.yaml."""
-    return {
-        "subtype": "buttons",
-        "body_text": body_text,
-        "buttons": buttons,
-    }
+    return wrap_interactive_buttons(body_text, buttons)
 
 
 def precautionary_buttons(body_text: str) -> dict[str, Any]:
     """Return standard Confirm/Cancel interactive button payload."""
-    return build_interactive_buttons(
-        body_text,
-        [
-            {"id": "precautionary_confirm", "title": "Confirm"},
-            {"id": "precautionary_cancel", "title": "Cancel"},
-        ],
-    )
+    return build_interactive_buttons(body_text, precautionary_button_items())
 
 
 def parse_precautionary_choice(

@@ -1,0 +1,167 @@
+{
+  "birth.age.clarify_child": {
+    "hinglish": "Kya yeh aapke bete/beti ke liye hai?",
+    "hindi": null,
+    "english": null
+  },
+  "birth.readback.summary": {
+    "hinglish": "Kripya apni janam details check kar lein: Date: {dob}, Time: {time}, Place: {place}. Agar sahi hai toh aage badhein, ya Fix par tap karein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.city.reprompt": {
+    "hinglish": "Kripya apna janam sthan (shehar) dobara batayein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.city.candidates_header": {
+    "hinglish": "Yeh shehar kai jagah milta hai. Kripya sahi number chunein:",
+    "hindi": null,
+    "english": null
+  },
+  "birth.city.location_error": {
+    "hinglish": "Kripya Bharat ka koi vishesh shehar ya zila (city/district) batayein jahan aapka janam hua tha.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.city.lookup_failed": {
+    "hinglish": "Kshama karein, abhi shehar khojne mein samasya aa rahi hai.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.city.ask_remaining": {
+    "hinglish": "Dhanyawad! Kripya baaki janam details (date aur time) batayein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.collect.invalid_date": {
+    "hinglish": "Kripya sahi janam tithi batayein (1900 ke baad aur bhavishya se pehle).",
+    "hindi": null,
+    "english": null
+  },
+  "birth.collect.missing_fields": {
+    "hinglish": "Kripya apni {missing_fields} batayein taaki hum aapki Kundli bana sakein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.collect.field_date": {
+    "hinglish": "janam tithi (date)",
+    "hindi": null,
+    "english": null
+  },
+  "birth.collect.field_time": {
+    "hinglish": "janam samay (time)",
+    "hindi": null,
+    "english": null
+  },
+  "birth.collect.field_place": {
+    "hinglish": "janam sthan (shehar)",
+    "hindi": null,
+    "english": null
+  },
+  "birth.collect.fix_prompt": {
+    "hinglish": "Kripya batayein ki kaunsi jaankari (date, time, ya shehar) sahi karni hai.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.collect.chart_create_failed": {
+    "hinglish": "Kshama karein, abhi Kundli banane mein samasya aa rahi hai. Kripya thodi der baad koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.collect.confirmed_ask_topic": {
+    "hinglish": "Dhanyawad! Aapki janam kundli taiyaar ho gayi hai. Ab batayein, aap kis vishay par jaanna chahte hain?",
+    "hindi": null,
+    "english": null
+  },
+  "birth.edit.invalid_date": {
+    "hinglish": "Kripya sahi janam tithi (1900 ke baad aur bhavishya se pehle) batayein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.edit.ask_which_field": {
+    "hinglish": "Kripya batayein ki aap kaunsi janam tithi ya samay badalna chahte hain.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.edit.confirm_city_first": {
+    "hinglish": "Kripya apna janam sthan (Indian shehar) pehle confirm karein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.edit.unavailable": {
+    "hinglish": "Abhi birth details update seva uplabdh nahi hai.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.edit.insufficient_credits": {
+    "hinglish": "Janam details dobara badalne ke liye credits chahiye. Kripya credits recharge karein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.edit.chart_update_failed": {
+    "hinglish": "Kshama karein, abhi aapki Kundli update nahi ho pa rahi hai. Kripya thodi der baad koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.edit.chart_update_failed_no_charge": {
+    "hinglish": "Kshama karein, abhi aapki Kundli update nahi ho pa rahi hai. Aapke koi credits nahi kate hain.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.edit.updated_success": {
+    "hinglish": "Aapki janam details safaltapoorvak update ho gayi hain.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.edit.precautionary_prompt": {
+    "hinglish": "Janam details update karne mein {credits_required} credit lagega. Kya aap aage badhna chahte hain?",
+    "hindi": null,
+    "english": null
+  },
+  "birth.precautionary.none_pending": {
+    "hinglish": "Koi pending confirmation nahi hai.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.precautionary.cancelled_no_change": {
+    "hinglish": "Theek hai, koi badlav nahi kiya gaya hai.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.precautionary.tap_confirm_cancel": {
+    "hinglish": "Kripya Confirm ya Cancel par tap karein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.precautionary.request_failed": {
+    "hinglish": "Kshama karein, request poori nahi ho saki.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.precautionary.system_error": {
+    "hinglish": "Kshama karein, abhi payment/credit system mein samasya aa rahi hai. Kripya thodi der baad dobara koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.chart.not_ready": {
+    "hinglish": "Aapka Kundli chart abhi taiyaar nahi hai. Kripya pehle apni janam details confirm karein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.chart.regen_failed": {
+    "hinglish": "Kshama karein, abhi aapka Kundli chart image tayar nahi ho pa raha hai. Kripya thodi der baad dobara koshish karein.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.chart.caption": {
+    "hinglish": "Yeh rahi aapki Janam Kundli.",
+    "hindi": null,
+    "english": null
+  },
+  "birth.legacy.incomplete_year": {
+    "hinglish": "Aapne janm ka saal adhoora likha hai ji. Kripya poora 4 digit ka year (jaise 1995) bhej dein.",
+    "hindi": null,
+    "english": null
+  }
+}

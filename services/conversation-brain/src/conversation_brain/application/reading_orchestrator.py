@@ -18,6 +18,7 @@ from shared.logging import get_logger
 from conversation_brain.application.birth_collection_service import TurnReply
 from conversation_brain.application.compaction_service import CompactionService
 from conversation_brain.domain.compaction_rules import estimate_message_tokens
+from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import (
     BirthProfile,
     ChatMessage,
@@ -78,14 +79,6 @@ logger = get_logger("conversation_brain.application.reading_orchestrator")
 
 _TURN_LEASE_SECONDS = 120
 _IMMEDIATE_SETTLEMENT_ATTEMPTS = 3
-_ENTITLEMENT_CHECK_ERROR_TEXT = (
-    "Kshama karein, abhi credits check nahi ho pa rahe hain. "
-    "Kripya thodi der baad dobara koshish karein."
-)
-_INSUFFICIENT_CREDITS_TEXT = (
-    "Is gehre prashna ki reading ke liye aapke wallet mein "
-    "paryapt credits nahi hain. Kripya credits recharge karein."
-)
 
 
 @dataclass(frozen=True)
@@ -117,10 +110,10 @@ def _resolve_entitled_action(ent: EntitlementCheckResult, requested_action: str)
 
 
 def _build_precautionary_prompt(credits_required: int) -> str:
-    return (
-        f"Is gehre prashna ki reading mein {credits_required} credit "
-        "lagega. Kya aap aage badhna chahte hain?"
-    )
+    return render_reply(
+        MessageKey.PAYMENTS_PRECAUTIONARY_READING_PROMPT,
+        credits_required=credits_required,
+    ).text
 
 
 def _extract_llm_text(response: dict[str, Any]) -> str:
@@ -332,7 +325,12 @@ class ReadingOrchestrator:
     ) -> tuple[TurnReply | None, ReadingExecutionRequest | None]:
         """Check paid entitlement and route to paywall or precautionary notice."""
         if self._orders_client is None:
-            return TurnReply(text="Namaste! Aap apna sawaal pooch sakte hain."), None
+            return (
+                TurnReply(
+                    text=render_reply(MessageKey.PROBING_WELCOME_ASK_QUESTION).text
+                ),
+                None,
+            )
 
         requested_action = _resolve_requested_action(profile)
         try:
@@ -352,7 +350,12 @@ class ReadingOrchestrator:
                     "user_id": user.user_id,
                 },
             )
-            return TurnReply(text=_ENTITLEMENT_CHECK_ERROR_TEXT), None
+            return (
+                TurnReply(
+                    text=render_reply(MessageKey.PAYMENTS_ENTITLEMENT_CHECK_ERROR).text
+                ),
+                None,
+            )
 
         if not ent.eligible:
             return (
@@ -419,11 +422,7 @@ class ReadingOrchestrator:
                 status=decision.reason,
             )
             return TurnReply(
-                text=(
-                    "Ji, main aapki baat samajh raha hoon. Jab aap "
-                    "taiyaar hon, toh is gehre prashna ki poori reading "
-                    "ke liye credits jodkar mujhse pooch sakte hain."
-                )
+                text=render_reply(MessageKey.PAYMENTS_PAYWALL_SUPPRESSED).text
             )
 
         state.last_paywall_pitch_at = now
@@ -477,12 +476,14 @@ class ReadingOrchestrator:
         )
         if payment_url:
             return TurnReply(
-                text=(
-                    "Is gehre prashna ki poori reading ke liye kripya "
-                    f"credits recharge karein: {payment_url}"
-                )
+                text=render_reply(
+                    MessageKey.PAYMENTS_PAYWALL_WITH_LINK,
+                    payment_url=payment_url,
+                ).text
             )
-        return TurnReply(text=_INSUFFICIENT_CREDITS_TEXT)
+        return TurnReply(
+            text=render_reply(MessageKey.PAYMENTS_PAYWALL_INSUFFICIENT_CREDITS).text
+        )
 
     def _stage_precautionary_prompt(
         self,
@@ -534,7 +535,12 @@ class ReadingOrchestrator:
         pending = state.pending_precautionary_json
         if not isinstance(pending, dict):
             state.stage = FlowStage.POST_OVERVIEW
-            return TurnReply(text="Koi pending confirmation nahi hai."), None
+            return (
+                TurnReply(
+                    text=render_reply(MessageKey.BIRTH_PRECAUTIONARY_NONE_PENDING).text
+                ),
+                None,
+            )
 
         choice = parse_precautionary_choice(text, interactive_reply)
         if choice == "cancel":
@@ -550,16 +556,15 @@ class ReadingOrchestrator:
             )
             return (
                 TurnReply(
-                    text=(
-                        "Theek hai, koi credit nahi kata gaya hai. "
-                        "Aap jab chahein dobara pooch sakte hain."
-                    )
+                    text=render_reply(MessageKey.PAYMENTS_PRECAUTIONARY_CANCELLED).text
                 ),
                 None,
             )
 
         if choice != "confirm":
-            prompt = "Kripya Confirm ya Cancel par tap karein."
+            prompt = render_reply(
+                MessageKey.BIRTH_PRECAUTIONARY_TAP_CONFIRM_CANCEL
+            ).text
             return (
                 TurnReply(
                     text=prompt,
@@ -576,7 +581,12 @@ class ReadingOrchestrator:
         if profile is None:
             state.pending_precautionary_json = None
             state.stage = FlowStage.POST_OVERVIEW
-            return TurnReply(text="Kshama karein, aapki profile nahi mil saki."), None
+            return (
+                TurnReply(
+                    text=render_reply(MessageKey.PROBING_READING_PROFILE_NOT_FOUND).text
+                ),
+                None,
+            )
 
         action_type = str(pending.get("action_type") or "deep_question")
         question = str(pending.get("question") or text)
@@ -612,10 +622,7 @@ class ReadingOrchestrator:
             await self._send_text(
                 req.item,
                 idempotency_key=f"msg:{req.item.turn_id}:apology:a1",
-                text=(
-                    "Kshama karein, abhi reading seva uplabdh nahi hai. "
-                    "Kripya thodi der baad dobara koshish karein."
-                ),
+                text=render_reply(MessageKey.PROBING_READING_SERVICE_UNAVAILABLE).text,
             )
             return
 
@@ -660,19 +667,17 @@ class ReadingOrchestrator:
                 await self._send_text(
                     req.item,
                     idempotency_key=f"msg:{req.item.turn_id}:wait:a1",
-                    text=(
-                        "Aapki pichli reading abhi taiyaar ho rahi hai, "
-                        "kripya thoda intezaar karein."
-                    ),
+                    text=render_reply(
+                        MessageKey.PROBING_READING_PREVIOUS_IN_PROGRESS
+                    ).text,
                 )
             else:
                 await self._send_text(
                     req.item,
                     idempotency_key=f"msg:{req.item.turn_id}:paywall:a1",
-                    text=(
-                        "Aapke wallet mein paryapt credits nahi hain. "
-                        "Kripya credits recharge karein."
-                    ),
+                    text=render_reply(
+                        MessageKey.PAYMENTS_PAYWALL_HOLD_INSUFFICIENT
+                    ).text,
                 )
             return
         except (OrdersTransientError, OrdersPermanentError) as exc:
@@ -693,10 +698,7 @@ class ReadingOrchestrator:
             await self._send_text(
                 req.item,
                 idempotency_key=f"msg:{req.item.turn_id}:apology:a1",
-                text=(
-                    "Kshama karein, abhi technical samasya ke kaaran reading "
-                    "shuru nahi ho saki. Kripya thodi der baad koshish karein."
-                ),
+                text=render_reply(MessageKey.PROBING_READING_HOLD_RESERVE_ERROR).text,
             )
             return
 
@@ -730,10 +732,9 @@ class ReadingOrchestrator:
                 await self._release_and_apologize(
                     req=req,
                     hold_id=hold_id,
-                    apology=(
-                        "Kshama karein, abhi aapki Kundli jaankari nahi mil pa "
-                        "rahi hai. Aapke koi credits nahi kate hain."
-                    ),
+                    apology=render_reply(
+                        MessageKey.PROBING_READING_CHART_FETCH_FAILED
+                    ).text,
                     alert_category="astrology_chart_failed",
                     alert_message="Failed to fetch or re-create Kundli chart",
                 )
@@ -757,10 +758,9 @@ class ReadingOrchestrator:
                 await self._release_and_apologize(
                     req=req,
                     hold_id=hold_id,
-                    apology=(
-                        "Kshama karein, abhi grah gochar (transits) seva mein "
-                        "samasya hai. Aapke koi credits nahi kate hain."
-                    ),
+                    apology=render_reply(
+                        MessageKey.PROBING_READING_TRANSITS_FAILED
+                    ).text,
                     alert_category="astrology_transits_failed",
                     alert_message=f"get_transits failed: {exc.domain_status}",
                 )
@@ -801,11 +801,7 @@ class ReadingOrchestrator:
                 await self._send_text(
                     req.item,
                     idempotency_key=f"msg:{req.item.turn_id}:refusal:a1",
-                    text=(
-                        "Kshama karein, main is prashna ka uttar is roop mein "
-                        "nahi de sakta. Aapke koi credits nahi kate hain; kripya "
-                        "apna prashna thoda alag tareeke se poochein."
-                    ),
+                    text=render_reply(MessageKey.PROBING_READING_REFUSAL).text,
                 )
                 return
 
@@ -813,10 +809,7 @@ class ReadingOrchestrator:
                 await self._release_and_apologize(
                     req=req,
                     hold_id=hold_id,
-                    apology=(
-                        "Kshama karein, abhi reading taiyaar karne mein technical "
-                        "samasya aa gayi hai. Aapke koi credits nahi kate hain."
-                    ),
+                    apology=render_reply(MessageKey.PROBING_READING_LLM_FAILED).text,
                     alert_category="llm_reading_failed",
                     alert_message="LLM reading generation failed",
                 )
@@ -865,11 +858,7 @@ class ReadingOrchestrator:
                 await self._send_text(
                     req.item,
                     idempotency_key=f"msg:{req.item.turn_id}:apology:a1",
-                    text=(
-                        "Kshama karein, reading taiyaar karne mein adhik samay "
-                        "lag gaya. Aapke koi credits nahi kate hain; kripya dobara "
-                        "koshish karein."
-                    ),
+                    text=render_reply(MessageKey.PROBING_READING_TIMEOUT_ABORT).text,
                 )
                 return
 
@@ -1131,7 +1120,7 @@ class ReadingOrchestrator:
                 message_type="image",
                 idempotency_key=f"msg:{turn_id}:chart:a1",
                 media_id=req.profile.chart_media_id,
-                caption="Yeh rahi aapki Janam Kundli.",
+                caption=render_reply(MessageKey.BIRTH_CHART_CAPTION).text,
                 turn_id=turn_id,
             )
             if chart_res.status != "Accepted":
@@ -1307,11 +1296,7 @@ class ReadingOrchestrator:
         await self._send_text(
             req.item,
             idempotency_key=f"msg:{turn_id}:apology:a1",
-            text=(
-                "Kshama karein, reading bhejne mein samasya aayi. "
-                "Aapke koi credits nahi kate hain; kripya thodi der baad "
-                "dobara koshish karein."
-            ),
+            text=render_reply(MessageKey.PROBING_READING_DELIVERY_FAILED).text,
         )
 
     async def _is_english_voice_enabled(self) -> bool:
@@ -1462,7 +1447,7 @@ class ReadingOrchestrator:
                     channel_user_id=user.channel_user_id,
                     message_type="text",
                     idempotency_key=f"msg:postpay:{job_id}:ent_err:a1",
-                    text=_ENTITLEMENT_CHECK_ERROR_TEXT,
+                    text=render_reply(MessageKey.PAYMENTS_ENTITLEMENT_CHECK_ERROR).text,
                 )
                 return
 
@@ -1472,7 +1457,9 @@ class ReadingOrchestrator:
                 channel_user_id=user.channel_user_id,
                 message_type="text",
                 idempotency_key=f"msg:postpay:{job_id}:paywall:a1",
-                text=_INSUFFICIENT_CREDITS_TEXT,
+                text=render_reply(
+                    MessageKey.PAYMENTS_PAYWALL_INSUFFICIENT_CREDITS
+                ).text,
             )
             return
 
@@ -1827,12 +1814,12 @@ class ReadingOrchestrator:
                 trace_id=trace_id,
                 turn_id=turn_id,
             )
-            return _extract_llm_text(resp) or "Ji, aapka prashna samajh aa gaya."
-        except Exception:
             return (
-                "Kshama karein, abhi uttar dene mein samasya aa rahi hai. "
-                "Kripya thodi der baad dobara poochein."
+                _extract_llm_text(resp)
+                or render_reply(MessageKey.PROBING_READING_FOLLOWUP_FALLBACK).text
             )
+        except Exception:
+            return render_reply(MessageKey.PROBING_READING_FOLLOWUP_ERROR).text
 
     async def _load_prompt_history(
         self,
