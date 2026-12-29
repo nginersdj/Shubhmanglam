@@ -1,5 +1,5 @@
 {
- "created": "2026-12-29T20:52:17",
+ "created": "2026-12-29T22:12:04",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -1017,16 +1017,16 @@
     ".github/workflows/ci.yml": "07582f49ce8639b779b129bcafce89a70ccf43d2",
     "AGENTS.md": "aaf9584f59dab8242713cc463e4ca35d7251efc7",
     "Makefile": "ae025e6b257b26e24b205d9902dd4ca428c34cd6",
-    "docker-compose.yml": "79b28c8a8b942f947404870cea87e1111306bc5a",
+    "docker-compose.yml": "d1f15dd791e4ba829bdbd519f07487bc72caaea3",
     "infra/postgres/init-dbs.sql": "3765d46734e5da7534b8ecad2624a119113c6436",
     "infra/tests/integration/test_ci_postgres_integration.py": "6357f947cba7a7cd01ec3ddafa14570c4c52355a",
     "infra/tests/integration/test_infra_integration.py": "39e7e694e4b8e8233a90b84a829fcf67c6d1645c",
     "infra/tests/unit/test_ci_postgres.py": "aba3991d55c1d20dfd9c696ebcaa46d84ac24368",
     "infra/tests/unit/test_scaffold.py": "44a7302c2fe38d0dd4e5bcd30377d36a02024492",
-    "pyproject.toml": "b94a85a323c691af1ae477f9894603d226ab2080"
+    "pyproject.toml": "9c8cf759611dd1750f604f77b52183d90057cc69"
    },
    "verified": true,
-   "doc_sha1": "1d94aee6ed648f635b0541ea410f13e62b9c4912"
+   "doc_sha1": "dd161b0c0cc907bbc018d78a4ca13bdcad384fec"
   },
   "modules/shared": {
    "title": "Shared Utilities (libs/shared)",
@@ -1178,6 +1178,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "5326cee190abd9e9e8f111c5e8c2dfc1b751b70d",
+ "repo_commit": "14c44cb9c4a22ebda18a14babba8ef43f54f8ee9",
  "repo_dirty_at_index": true
 }

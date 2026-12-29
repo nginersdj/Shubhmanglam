@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from conversation_brain.domain.prompts import PromptKey, PromptSpec, render_prompt
 from conversation_brain.ports.providers import ScriptureEnrichment
 
 _GRIEF_KEYWORDS: tuple[str, ...] = (
@@ -35,15 +36,6 @@ _BODY_WEIGHT_KEYWORDS: tuple[str, ...] = (
     "skinny",
     "obesity",
 )
-
-FOLLOWUP_CLASSIFIER_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "is_in_context_followup": {"type": "boolean"},
-        "detected_topic": {"type": "string"},
-    },
-    "required": ["is_in_context_followup", "detected_topic"],
-}
 
 
 @dataclass(frozen=True)
@@ -101,13 +93,9 @@ def build_followup_classifier_prompt(
     *,
     question: str,
     chart_context: dict[str, Any],
-) -> tuple[str, list[dict[str, str]], dict[str, Any]]:
-    """Build prompt and schema for in-context follow-up classification."""
-    instructions = (
-        "Determine whether the user's latest message is an in-context follow-up "
-        "to their previous reading topic or a new astrology topic. Return JSON "
-        "with boolean is_in_context_followup and string detected_topic."
-    )
+) -> tuple[PromptSpec, list[dict[str, str]]]:
+    """Build prompt spec and inputs for in-context follow-up classification."""
+    spec = render_prompt(PromptKey.FOLLOWUP_CLASSIFIER)
     context_summary = (
         f"Previous topic: {chart_context.get('topic', 'general')}. "
         f"Previous reading summary: {chart_context.get('reading_summary', '')}"
@@ -115,7 +103,7 @@ def build_followup_classifier_prompt(
     inputs = [
         {"role": "user", "content": f"{context_summary}\nLatest message: {question}"}
     ]
-    return instructions, inputs, FOLLOWUP_CLASSIFIER_SCHEMA
+    return spec, inputs
 
 
 def build_followup_chat_prompt(
@@ -123,13 +111,9 @@ def build_followup_chat_prompt(
     question: str,
     chart_context: dict[str, Any],
     language: str,
-) -> tuple[str, list[dict[str, str]]]:
-    """Build prompt for a free in-context follow-up answer via llm(chat)."""
-    instructions = (
-        f"You are Panditji replying warmly in {language}. Answer the user's "
-        "in-context follow-up briefly using the already fetched chart facts and "
-        "prior reading summary. Do not invent new planetary positions."
-    )
+) -> tuple[PromptSpec, list[dict[str, str]]]:
+    """Build prompt spec for a free in-context follow-up answer via llm(chat)."""
+    spec = render_prompt(PromptKey.FOLLOWUP_CHAT, language=language)
     inputs = [
         {
             "role": "user",
@@ -140,7 +124,7 @@ def build_followup_chat_prompt(
             ),
         }
     ]
-    return instructions, inputs
+    return spec, inputs
 
 
 def build_reading_prompt(
@@ -155,25 +139,19 @@ def build_reading_prompt(
     overrides: ReadingOverrides,
     history_messages: list[dict[str, str]] | None = None,
     summaries: list[str] | None = None,
-) -> tuple[str, list[dict[str, str]]]:
-    """Build instructions and inputs for free_reading or paid_reading generation."""
-    is_paid = action_type != "initial_overview"
-    parts: list[str] = [
-        f"You are Panditji delivering a Vedic astrology reading in {language}.",
-    ]
-    if is_paid:
-        parts.append(
-            "Deliver a structured 8-part paid reading separated by blank lines "
-            "(Part 1 through Part 8) grounded strictly in the provided chart, "
-            "transits, and scripture remedies."
-        )
-    else:
-        parts.append(
-            "Deliver a warm, concise initial Kundli overview (2-3 short sections) "
-            "grounded strictly in the provided chart and transits."
-        )
-    parts.extend(overrides.instruction_clauses)
-    instructions = " ".join(parts)
+) -> tuple[PromptSpec, list[dict[str, str]]]:
+    """Build prompt spec and inputs for free_reading or paid_reading generation."""
+    key = (
+        PromptKey.FREE_READING
+        if action_type == "initial_overview"
+        else PromptKey.PAID_READING
+    )
+    override_text = " ".join(overrides.instruction_clauses)
+    spec = render_prompt(
+        key,
+        language=language,
+        override_clauses=override_text,
+    )
 
     context_blocks: list[str] = [
         f"Topic: {topic}",
@@ -199,21 +177,18 @@ def build_reading_prompt(
     if history_messages:
         inputs.extend(history_messages)
     inputs.append({"role": "user", "content": "\n".join(context_blocks)})
-    return instructions, inputs
+    return spec, inputs
 
 
 def build_saar_prompt(
     *,
     reading_text: str,
     language: str,
-) -> tuple[str, list[dict[str, str]]]:
-    """Build prompt for the non-fatal bulleted SAAR takeaway summary."""
-    instructions = (
-        f"Create a concise bulleted SAAR (key takeaways) summary in {language} "
-        "based strictly on the paid reading below."
-    )
+) -> tuple[PromptSpec, list[dict[str, str]]]:
+    """Build prompt spec for the non-fatal bulleted SAAR takeaway summary."""
+    spec = render_prompt(PromptKey.READING_SAAR, language=language)
     inputs = [{"role": "user", "content": reading_text}]
-    return instructions, inputs
+    return spec, inputs
 
 
 def split_reading_parts(

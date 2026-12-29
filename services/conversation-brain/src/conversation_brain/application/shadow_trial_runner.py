@@ -12,34 +12,10 @@ from shared.logging import get_logger
 from conversation_brain.domain.entities import ShadowTrialLog
 from conversation_brain.domain.flows.agent_trial_flow import resolve_agent_trial_outcome
 from conversation_brain.domain.persona_guardrails import evaluate_draft
+from conversation_brain.domain.prompts import PromptKey, render_prompt
 from conversation_brain.ports.clients import LlmClient
 
 logger = get_logger("conversation_brain.application.shadow_trial_runner")
-
-_LIVE_AGENT_OUTPUT_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "reply_text": {"type": "string"},
-        "actions": {
-            "type": "array",
-            "items": {"type": "object"},
-        },
-        "reasoning_summary": {"type": "string"},
-    },
-    "required": ["reply_text"],
-}
-
-_QUALITY_JUDGE_OUTPUT_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "passed": {"type": "boolean"},
-        "flags": {
-            "type": "array",
-            "items": {"type": "string"},
-        },
-    },
-    "required": ["passed"],
-}
 
 _SAFE_ACTION_TYPES = frozenset(
     {
@@ -199,16 +175,19 @@ class ShadowTrialRunner:
         llm_failed = False
 
         try:
+            live_prompt = render_prompt(PromptKey.SHADOW_LIVE_AGENT)
+            logger.info(
+                "llm_prompt_invoked",
+                **live_prompt.log_fields(),
+                trace_id=trace_id,
+                turn_id=turn_id,
+            )
             resp = await self._llm_client.generate(
-                task_type="live_agent",
-                instructions=(
-                    "You are a warm, respectful Vedic astrology companion (Pandit ji). "
-                    "Return JSON with reply_text, actions (0-5 items), "
-                    "and reasoning_summary."
-                ),
+                task_type=live_prompt.task_type,
+                instructions=live_prompt.instructions,
                 inputs=[{"role": "user", "content": user_text}],
-                expected_output_format="structured_json",
-                output_schema=_LIVE_AGENT_OUTPUT_SCHEMA,
+                expected_output_format=live_prompt.expected_output_format,
+                output_schema=live_prompt.output_schema,
                 trace_id=trace_id,
                 turn_id=turn_id,
             )
@@ -242,18 +221,22 @@ class ShadowTrialRunner:
                 guardrail_flags.extend(gr.flags)
 
                 try:
+                    judge_prompt = render_prompt(PromptKey.SHADOW_QUALITY_JUDGE)
+                    logger.info(
+                        "llm_prompt_invoked",
+                        **judge_prompt.log_fields(),
+                        trace_id=trace_id,
+                        turn_id=turn_id,
+                    )
                     judge_resp = await self._llm_client.generate(
-                        task_type="quality_judge",
-                        instructions=(
-                            "Judge the draft reply for warmth, accuracy, and safety. "
-                            "Return JSON with passed (bool) and flags (list[str])."
-                        ),
+                        task_type=judge_prompt.task_type,
+                        instructions=judge_prompt.instructions,
                         inputs=[
                             {"role": "user", "content": user_text},
                             {"role": "assistant", "content": candidate_reply},
                         ],
-                        expected_output_format="structured_json",
-                        output_schema=_QUALITY_JUDGE_OUTPUT_SCHEMA,
+                        expected_output_format=judge_prompt.expected_output_format,
+                        output_schema=judge_prompt.output_schema,
                         trace_id=trace_id,
                         turn_id=turn_id,
                     )

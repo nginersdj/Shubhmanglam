@@ -19,14 +19,11 @@ from conversation_brain.domain.entities import (
     CompactedSummary,
     UserLongTermMemory,
 )
+from conversation_brain.domain.prompts import PromptKey, render_prompt
 from conversation_brain.ports.clients import LlmClient
 from conversation_brain.ports.repositories import BrainUnitOfWork
 
 DEFAULT_CONTEXT_WINDOW_TOKENS = 16_000
-_COMPACTION_INSTRUCTIONS = (
-    "Summarize the older conversation turns concisely while "
-    "preserving key facts, emotional context, and open worries."
-)
 
 logger = get_logger("conversation_brain.application.compaction")
 
@@ -124,11 +121,18 @@ class CompactionService:
         extra_log: dict[str, Any] | None = None,
     ) -> CompactedSummary | None:
         assert self._llm_client is not None
+        prompt = render_prompt(PromptKey.COMPACTION)
+        logger.info(
+            "llm_prompt_invoked",
+            **prompt.log_fields(),
+            trace_id=trace_id,
+            turn_id=turn_id,
+        )
         kwargs: dict[str, Any] = {
-            "task_type": "context_empathy",
-            "instructions": _COMPACTION_INSTRUCTIONS,
+            "task_type": prompt.task_type,
+            "instructions": prompt.instructions,
             "inputs": llm_inputs,
-            "expected_output_format": "plain_text",
+            "expected_output_format": prompt.expected_output_format,
         }
         if pass_correlation:
             kwargs["trace_id"] = trace_id

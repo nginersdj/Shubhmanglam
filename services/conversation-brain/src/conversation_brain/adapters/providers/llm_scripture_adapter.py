@@ -2,23 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from shared.logging import get_logger
 
+from conversation_brain.domain.prompts import PromptKey, render_prompt
 from conversation_brain.ports.clients import LlmClient
 from conversation_brain.ports.providers import ScriptureEnrichment
 
 logger = get_logger("conversation_brain.adapters.providers.llm_scripture")
-
-_SCRIPTURE_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "remedies": {"type": "array", "items": {"type": "string"}},
-        "scripture_notes": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": ["remedies", "scripture_notes"],
-}
 
 
 class LlmScriptureAdapter:
@@ -38,10 +28,16 @@ class LlmScriptureAdapter:
         turn_id: str | None = None,
     ) -> ScriptureEnrichment | None:
         constraint_text = ", ".join(constraints) if constraints else "none"
-        instructions = (
-            f"Provide gentle, traditional Vedic remedies and scripture notes in "
-            f"{language} grounded in classical Jyotish texts. Constraints: "
-            f"{constraint_text}. Return JSON with remedies and scripture_notes."
+        prompt = render_prompt(
+            PromptKey.SCRIPTURE_REMEDY,
+            language=language,
+            constraints=constraint_text,
+        )
+        logger.info(
+            "llm_prompt_invoked",
+            **prompt.log_fields(),
+            trace_id=trace_id,
+            turn_id=turn_id,
         )
         inputs = [
             {
@@ -51,11 +47,11 @@ class LlmScriptureAdapter:
         ]
         try:
             response = await self._llm_client.generate(
-                task_type="scripture_remedy_enrichment",
-                instructions=instructions,
+                task_type=prompt.task_type,
+                instructions=prompt.instructions,
                 inputs=inputs,
-                expected_output_format="structured_json",
-                output_schema=_SCRIPTURE_SCHEMA,
+                expected_output_format=prompt.expected_output_format,
+                output_schema=prompt.output_schema,
                 trace_id=trace_id,
                 turn_id=turn_id,
             )

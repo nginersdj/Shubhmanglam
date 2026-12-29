@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2026-12-29 14c44cb C1 compelted
+- files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/messaging-gateway-adapters.md, .codebase-kb/modules/messaging-gateway-application.md, .codebase-kb/modules/messaging-gateway-entry.md, docs/build/changes/CHG-001/change.md, docs/build/phases/C1/C1.2-fix1/report.md, docs/build/phases/C1/verify.md, docs/build/state.json, docs/tech/BUILD.md
+
 ## 2026-12-29 5326cee C1.2 fix1 done
 - files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/messaging-gateway-application.md, .codebase-kb/modules/messaging-gateway-domain.md, .codebase-kb/modules/messaging-gateway-entry.md, .env.example, docs/build/changes/CHG-002/change.md, docs/build/dag.json, docs/build/phases/C1/C1.2-fix1/cases.md, docs/build/phases/C1/C1.2-fix1/plan.md, docs/build/phases/C1/C1.2-fix1/report.md, docs/build/phases/C1/verify.md (+20 more)
 

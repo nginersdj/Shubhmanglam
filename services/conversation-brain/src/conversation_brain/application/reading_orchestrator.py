@@ -1007,13 +1007,10 @@ class ReadingOrchestrator:
         overrides: Any,
     ) -> tuple[str | None, bool]:
         assert self._llm_client is not None
-        task_type = (
-            "free_reading" if req.action_type == "initial_overview" else "paid_reading"
-        )
 
         for attempt in range(2):
             history_msgs, summaries = await self._load_prompt_history(req.user.user_id)
-            instructions, inputs = build_reading_prompt(
+            prompt, inputs = build_reading_prompt(
                 action_type=req.action_type,
                 question=req.question,
                 topic=req.topic,
@@ -1025,12 +1022,18 @@ class ReadingOrchestrator:
                 history_messages=history_msgs,
                 summaries=summaries,
             )
+            logger.info(
+                "llm_prompt_invoked",
+                **prompt.log_fields(),
+                trace_id=req.item.trace_id,
+                turn_id=req.item.turn_id,
+            )
             try:
                 resp = await self._llm_client.generate(
-                    task_type=task_type,
-                    instructions=instructions,
+                    task_type=prompt.task_type,
+                    instructions=prompt.instructions,
                     inputs=inputs,
-                    expected_output_format="plain_text",
+                    expected_output_format=prompt.expected_output_format,
                     trace_id=req.item.trace_id,
                     turn_id=req.item.turn_id,
                 )
@@ -1065,16 +1068,22 @@ class ReadingOrchestrator:
         reading_text: str,
     ) -> str | None:
         assert self._llm_client is not None
-        instructions, inputs = build_saar_prompt(
+        prompt, inputs = build_saar_prompt(
             reading_text=reading_text,
             language=req.user.language,
         )
+        logger.info(
+            "llm_prompt_invoked",
+            **prompt.log_fields(),
+            trace_id=req.item.trace_id,
+            turn_id=req.item.turn_id,
+        )
         try:
             resp = await self._llm_client.generate(
-                task_type="paid_reading",
-                instructions=instructions,
+                task_type=prompt.task_type,
+                instructions=prompt.instructions,
                 inputs=inputs,
-                expected_output_format="plain_text",
+                expected_output_format=prompt.expected_output_format,
                 trace_id=req.item.trace_id,
                 turn_id=req.item.turn_id,
             )
@@ -1761,17 +1770,23 @@ class ReadingOrchestrator:
         turn_id: str,
     ) -> bool:
         assert self._llm_client is not None
-        instructions, inputs, schema = build_followup_classifier_prompt(
+        prompt, inputs = build_followup_classifier_prompt(
             question=question,
             chart_context=chart_context,
         )
+        logger.info(
+            "llm_prompt_invoked",
+            **prompt.log_fields(),
+            trace_id=trace_id,
+            turn_id=turn_id,
+        )
         try:
             resp = await self._llm_client.generate(
-                task_type="context_empathy",
-                instructions=instructions,
+                task_type=prompt.task_type,
+                instructions=prompt.instructions,
                 inputs=inputs,
-                expected_output_format="structured_json",
-                output_schema=schema,
+                expected_output_format=prompt.expected_output_format,
+                output_schema=prompt.output_schema,
                 trace_id=trace_id,
                 turn_id=turn_id,
             )
@@ -1792,17 +1807,23 @@ class ReadingOrchestrator:
         turn_id: str,
     ) -> str:
         assert self._llm_client is not None
-        instructions, inputs = build_followup_chat_prompt(
+        prompt, inputs = build_followup_chat_prompt(
             question=question,
             chart_context=chart_context,
             language=language,
         )
+        logger.info(
+            "llm_prompt_invoked",
+            **prompt.log_fields(),
+            trace_id=trace_id,
+            turn_id=turn_id,
+        )
         try:
             resp = await self._llm_client.generate(
-                task_type="chat",
-                instructions=instructions,
+                task_type=prompt.task_type,
+                instructions=prompt.instructions,
                 inputs=inputs,
-                expected_output_format="plain_text",
+                expected_output_format=prompt.expected_output_format,
                 trace_id=trace_id,
                 turn_id=turn_id,
             )

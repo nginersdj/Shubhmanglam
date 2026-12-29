@@ -72,6 +72,7 @@ from conversation_brain.domain.priority_gates import (
     resolve_effective_flow,
 )
 from conversation_brain.domain.probing_rules import build_interactive_buttons
+from conversation_brain.domain.prompts import PromptKey, render_prompt
 from conversation_brain.domain.state_machine import (
     ConsentStatus,
     FlowStage,
@@ -93,16 +94,6 @@ TURN_LEASE_SECONDS = 120
 MAX_TURN_ATTEMPTS = 3
 
 logger = get_logger("conversation_brain.application.process_turn")
-
-_CONV_V2_OUTPUT_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "reply_text": {"type": "string"},
-        "extracted": {"type": "object"},
-        "live_sheet": {"type": "object"},
-    },
-    "required": ["reply_text"],
-}
 
 _NAME_FACT_RE = re.compile(
     r"(?:mera\s+naam|my\s+name\s+is)\s+([a-zA-Z\u0900-\u097F]+)",
@@ -1591,15 +1582,19 @@ class ProcessTurnUseCase:
         if self._llm_client is None:
             return None
         try:
+            prompt = render_prompt(PromptKey.CONV_V2_AGENT)
+            logger.info(
+                "llm_prompt_invoked",
+                **prompt.log_fields(),
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+            )
             resp = await self._llm_client.generate(
-                task_type="live_agent",
-                instructions=(
-                    "Conversational v2 Pandit ji flow. Return structured JSON with "
-                    "reply_text, extracted, and live_sheet."
-                ),
+                task_type=prompt.task_type,
+                instructions=prompt.instructions,
                 inputs=[{"role": "user", "content": text}],
-                expected_output_format="structured_json",
-                output_schema=_CONV_V2_OUTPUT_SCHEMA,
+                expected_output_format=prompt.expected_output_format,
+                output_schema=prompt.output_schema,
                 trace_id=item.trace_id,
                 turn_id=item.turn_id,
             )
@@ -1870,14 +1865,18 @@ class ProcessTurnUseCase:
             and self._llm_client is not None
         ):
             try:
+                prompt = render_prompt(PromptKey.PROBING_COMPANION)
+                logger.info(
+                    "llm_prompt_invoked",
+                    **prompt.log_fields(),
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                )
                 resp = await self._llm_client.generate(
-                    task_type="chat",
-                    instructions=(
-                        "Reply warmly as Pandit ji to brief small talk while keeping "
-                        "the conversation gentle and respectful."
-                    ),
+                    task_type=prompt.task_type,
+                    instructions=prompt.instructions,
                     inputs=[{"role": "user", "content": text}],
-                    expected_output_format="plain_text",
+                    expected_output_format=prompt.expected_output_format,
                     trace_id=item.trace_id,
                     turn_id=item.turn_id,
                 )
