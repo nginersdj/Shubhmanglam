@@ -146,7 +146,7 @@ paths:
               type: object
               properties:
                 tester_group: { type: string, nullable: true }
-                flow_override: { type: string, enum: [legacy, conv_v2, agent_trial], nullable: true }
+                flow_override: { type: string, enum: [legacy, conv_v2, agent_trial, goal_guided], nullable: true }
       responses:
         "200":
           description: User routing updated

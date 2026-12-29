@@ -204,11 +204,11 @@ async def test_4_2_fix1_04_real_brain_accepts_all_interactive_reply_envelopes() 
     """4.2-fix1#04: Live conversation-brain (:8004) accepts all 3 interactive types."""
     now = datetime.now(UTC)
     cases: list[tuple[str, dict[str, Any]]] = [
-        ("btn", {"type": "button_reply", "id": "b1", "title": "Yes"}),
+        ("btn", {"reply_type": "button_reply", "id": "b1", "title": "Yes"}),
         (
             "lst",
             {
-                "type": "list_reply",
+                "reply_type": "list_reply",
                 "id": "s1",
                 "title": "Morning",
                 "description": "6am-10am",
@@ -217,7 +217,7 @@ async def test_4_2_fix1_04_real_brain_accepts_all_interactive_reply_envelopes() 
         (
             "flw",
             {
-                "type": "flow_reply",
+                "reply_type": "flow_response",
                 "flow_token": "ft_fix1",
                 "response_json": {"dob": "1995-05-05"},
             },

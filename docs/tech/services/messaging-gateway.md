@@ -634,7 +634,7 @@ Per [events.md](../contracts/events.md):
 | `DATABASE_URL` | Yes | — | `postgresql+asyncpg://.../db_gateway` |
 | `INTERNAL_API_KEY` | Yes | — | Shared internal service key (`D-007`) |
 | `ADMIN_API_KEY` | Yes | — | Admin-ready endpoint key (`D-007`) |
-| `DEFAULT_CHANNEL` | Yes | `whatsapp` | Default channel on `GatewaySettings.default_channel` (`settings.py`), used only as fallback for admin blocklist/allowlist ID normalization; validated at startup to exist in `ChannelAdapterRegistry` |
+| `DEFAULT_CHANNEL` | No | `""` | Default channel on `GatewaySettings.default_channel` (`settings.py`), resolved to `"whatsapp"` in `bootstrap.py` when empty (`D-080`); used only as fallback for admin blocklist/allowlist ID normalization and validated at startup to exist in `ChannelAdapterRegistry` |
 | `GATEWAY_WHATSAPP__MODE` | No | `real` | `real \| fake` (`D-009`) — loaded by `WhatsAppSettings` in `adapters/providers/whatsapp/settings.py` |
 | `GATEWAY_WHATSAPP__API_BASE_URL` | No | `https://graph.facebook.com` | WhatsApp Cloud API base URL (`WhatsAppSettings`) |
 | `GATEWAY_WHATSAPP__API_VERSION` | No | `v21.0` | Graph API version (`WhatsAppSettings`) |
@@ -642,6 +642,7 @@ Per [events.md](../contracts/events.md):
 | `GATEWAY_WHATSAPP__ACCESS_TOKEN` | If `real` | `""` | Bearer token for Graph API & media download (`WhatsAppSettings`) |
 | `GATEWAY_WHATSAPP__APP_SECRET` | If `real` | `""` | HMAC-SHA256 webhook signature secret (`WhatsAppSettings`) |
 | `GATEWAY_WHATSAPP__VERIFY_TOKEN` | If `real` | `""` | Webhook GET verification token (`WhatsAppSettings`) |
+| `GATEWAY_WHATSAPP__TIMEOUT_SEC` | No | `9.0` | HTTP request timeout in seconds for WhatsApp Cloud API calls (`WhatsAppSettings`) |
 | `GATEWAY_WHATSAPP__FAKE_MEDIA_BASE_URL` | No | `""` | Base URL for `FakeWhatsAppAdapter` voice downloads in E2E/local fake mode (`WhatsAppSettings`) |
 | `MEDIA_STORAGE_URL` | No | `http://media-storage:8007` | Internal URL |
 | `VOICE_SPEECH_URL` | No | `http://voice-speech:8002` | Internal URL |

@@ -17,8 +17,14 @@ import httpx
 import pytest
 from messaging_gateway.adapters.providers.registry import ChannelAdapterRegistry
 from messaging_gateway.adapters.providers.whatsapp.fake import FakeWhatsAppAdapter
+from messaging_gateway.application.check_reachability_use_case import (
+    CheckReachabilityUseCase,
+)
 from messaging_gateway.application.fetch_voice_media_use_case import (
     FetchVoiceMediaUseCase,
+)
+from messaging_gateway.application.ingest_webhook_use_case import (
+    IngestWebhookUseCase,
 )
 from messaging_gateway.application.metrics import GatewayMetrics
 from messaging_gateway.application.send_message_use_case import (
@@ -299,6 +305,17 @@ async def test_chg_001_4_mock_sms_provider_works_end_to_end() -> None:
         lambda: _StatefulUoW(state, outbound_repo),
         registry,
     )
+    container.ingest_webhook = IngestWebhookUseCase(
+        lambda: _StatefulUoW(state, outbound_repo),
+        registry,
+        clock=lambda: now,
+        metrics=container.metrics,
+    )
+    container.check_reachability = CheckReachabilityUseCase(
+        lambda: _StatefulUoW(state, outbound_repo),
+        registry,
+        clock=lambda: now,
+    )
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -310,6 +327,25 @@ async def test_chg_001_4_mock_sms_provider_works_end_to_end() -> None:
             json={"messages": [{"id": "m1", "from": "sms: Alice ", "body": "hi"}]},
         )
         assert bad_auth.status_code == 401
+
+        # C1.2-fix1#04: valid authenticated POST /v1/webhooks/sms succeeds
+        ok_webhook = await client.post(
+            "/v1/webhooks/sms",
+            headers={"X-Sms-Token": "sms-tok-1"},
+            json={"messages": [{"id": "m1", "from": "sms: Alice ", "body": "hi"}]},
+        )
+        assert ok_webhook.status_code == 200
+        assert ok_webhook.json()["status"] == "Success"
+
+        # C1.2-fix1#04: reachability uses normalized ID & None window
+        reach = await client.get(
+            "/v1/users/sms/sms:%20Alice%20/reachability",
+            headers=INTERNAL_HEADERS,
+        )
+        assert reach.status_code == 200
+        reach_data = reach.json()["data"]
+        assert reach_data["reachable"] is True
+        assert reach_data["reason"] == "Window Open"
 
         # Custom send within 160 chars succeeds even though last inbound was 72h ago
         ok_send = await client.post(
@@ -347,7 +383,7 @@ async def test_chg_001_4_mock_sms_provider_works_end_to_end() -> None:
             json={"channel": "sms", "channel_user_id": "sms: Alice "},
         )
         assert typing.status_code == 200
-        assert sms.typing_calls == [("alice", "sms.in.1")]
+        assert sms.typing_calls == [("alice", "m1")]
 
     # FetchVoiceMediaUseCase uses channel-derived idempotency key "sms-voice:..."
     media_client = FakeMediaStorageClient(
@@ -694,3 +730,5 @@ async def test_chg_001_same_4_show_activity_tolerates_typing_error() -> None:
         )
     assert resp.status_code == 200
     assert resp.json()["status"] == "Success"
+    # C1.2-fix1#01: typing endpoint must report sent=False when provider error is caught
+    assert resp.json()["data"]["sent"] is False

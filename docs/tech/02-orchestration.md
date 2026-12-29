@@ -137,19 +137,20 @@ sequenceDiagram
 
 ---
 
-## 6. Durable Scheduled & Delayed Jobs (`D-015`)
+## 6. Durable Scheduled & Delayed Jobs (`D-015`, `D-082`)
 
-Every service runs an in-process async `worker/` loop polling its own Postgres tables with `SELECT ... FOR UPDATE SKIP LOCKED` (survives Docker restarts):
+Every service runs an async `worker/` loop polling its own Postgres tables with `SELECT ... FOR UPDATE SKIP LOCKED` (survives Docker restarts). `conversation-brain` runs its background loops in a dedicated `conversation-brain-worker` process (`conversation_brain.worker_main`, with API `ENABLE_WORKERS=false`) using a bounded concurrent turn pool (`TURN_WORKER_CONCURRENCY=20`), a separate reading bulkhead (`READING_CONCURRENCY=5`), adaptive polling (`0.1s`→`1.0s`), DB pool `20 + 10` (`pool_pre_ping=True`), and `30s` graceful `SIGTERM` drain with lease release on timeout (`D-082`):
 
 | Service | Job / Timer | Poll / Schedule | Restart Recovery |
 | :--- | :--- | :--- | :--- |
 | `messaging-gateway` | Inbound voice `Store Media` fetch + burst settling flush (`run_at`) | `1s` poll | Resumes overdue voice fetches & bursts immediately on restart |
 | `messaging-gateway` | 6-min stuck-voice safety sweep & `callback_outbox` dispatch | `15s` / `2s` poll | Resumes stuck-voice checks & pending Brain callbacks |
 | `messaging-gateway` | Daily dedup (7d), completed bursts (30d), `callback_outbox` (30d) & `outbound_messages` (90d) pruning | Daily `03:00 IST` | Idempotent prune |
-| `conversation-brain` | Per-user turn queue dequeue | `1s` poll | Releases stale locks (`locked_until < now()`) and resumes queued turns |
-| `conversation-brain` | `hold_settlement_outbox` (`commit`/`release` retry) | `5s` poll | Guarantees committed/released holds never get lost on transient `orders-payments` outage |
-| `conversation-brain` | `delayed_flow_jobs` (90s post-payment settle / 120s paid probe) | `15s` poll | Resumes pending timers; cancelled if user replied |
-| `conversation-brain` | 30-min self-harm care check-in | `30s` poll | Persisted `run_at`; checks `Check Reachability` before sending |
+| `conversation-brain-worker` | Per-user turn queue dequeue (concurrent pool `N=20`, reading bulkhead `N=5`, strict per-user `SKIP LOCKED`) | Adaptive `0.1s`–`1.0s` (zero-delay drain when busy) | Graceful `30s` `SIGTERM` drain + lease release on timeout; releases stale locks (`locked_until < now()`) and resumes queued turns |
+| `conversation-brain-worker` | `outbound_notifications` (atomic `payment-confirmed` / `credits-released` notices) | `2s` poll | Exponential backoff; checks `Check Reachability` & opt-out before idempotent send |
+| `conversation-brain-worker` | `hold_settlement_outbox` (`commit`/`release` retry) | `5s` poll | Guarantees committed/released holds never get lost on transient `orders-payments` outage |
+| `conversation-brain-worker` | `delayed_flow_jobs` (90s post-payment settle / 120s paid probe) | `15s` poll | Resumes pending timers; cancelled if user replied |
+| `conversation-brain-worker` | 30-min self-harm care check-in | `30s` poll | Persisted `run_at`; checks `Check Reachability` before sending |
 | `orders-payments` | 10-min orphan credit hold auto-release | `30s` poll | Releases holds where `last_heartbeat_at < now() - 10m` & enqueues callback |
 | `orders-payments` | 72-hr manual UPI claim expiry + stale `AWAITING_PAYMENT` order expiry (`link_expires_at` / `72h`) | `5m` poll | Expires unverified pending claims & stale unpaid orders |
 | `orders-payments` | Daily `credit_grants` lot expiry sweep (`ExpireCreditLotsUseCase`) | Daily `00:05 IST` | Decrements expired lots & appends `EXPIRY` ledger entries |

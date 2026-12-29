@@ -137,3 +137,32 @@
   - **Read:** `docs/build/changes/CHG-001/change.md`, `docs/tech/services/messaging-gateway.md`, `docs/tech/contracts/api/messaging-gateway.yaml`
   - **Deliverables:** Update `ports/providers.py` to final `ChannelAdapter` protocol; wire `ChannelAdapterRegistry` and `GatewaySettings.default_channel` (`DEFAULT_CHANNEL`, fail-fast validated at startup, zero `whatsapp_*` fields in `settings.py`) in `bootstrap.py`/`main.py`; cut over `api/router.py` to `/v1/webhooks/{channel}` (`404`/`405`/`403`/`401`); remove WhatsApp logic/fallbacks from `domain/rules.py` and `application/` (`{channel}-voice:` idempotency prefix, optional `channel` hint on admin blocklist/allowlist); remove old `whatsapp_adapter.py` and `fake_whatsapp_adapter.py` (no shims); add `import-linter` rule forbidding `adapters/providers/*` imports outside `bootstrap.py`; update `.env.example`, `docker-compose.yml`, `tests/e2e/docker-compose.e2e.yml`, `tests/e2e/conftest.py:326`, and all 12 locked gateway tests plus a mock second-provider test.
   - **Acceptance Tests:** `CHG-001#1`–`CHG-001#5`, `CHG-001#9`, `CHG-001#10`, `messaging-gateway#19`.
+
+### CHG-002 — Conversation Brain Maintainability, Flow Orchestration & Scalable Workers (`C2`, `D-082`, `D-083`, `REQ-CONV-027`–`032`)
+
+*(Gated on `C1.2-fix1` / `CHG-001` completing first.)*
+
+- [ ] **Task C2.1 — Centralize Prompts & Structured JSON Schemas (`domain/prompts/`)**
+  - **Read:** `docs/build/changes/CHG-002/change.md`, `docs/tech/brain-refactor-blueprint.md`, `docs/tech/services/conversation-brain.md`
+  - **Deliverables:** Create `domain/prompts/` (`registry.py`, `schemas.py`, versioned `.md` templates loaded via `importlib.resources`); migrate all 10 LLM call sites across 5 files; emit `prompt_id` and `prompt_version` in `structlog`; update/add unit & contract tests validating zero inline prompts outside `domain/prompts/`.
+  - **Acceptance Tests:** `CHG-002#1`, `conversation-brain#26`.
+
+- [ ] **Task C2.2 — Centralize Static Copy & Interactive Buttons (`domain/copy/`)**
+  - **Read:** `docs/build/changes/CHG-002/change.md`, `docs/tech/brain-refactor-blueprint.md`, `docs/tech/services/conversation-brain.md`
+  - **Deliverables:** Create `domain/copy/` (`catalog.py`, `buttons.py`, Hinglish-first JSON templates `gates.json`, `birth.json`, `payments.json`, `probing.json` with automatic fallback for `hindi`/`english`); migrate all 14 `domain/` and `application/` files and 3 button builders; add automated key, placeholder, fallback, and button-limit validation tests.
+  - **Acceptance Tests:** `CHG-002#2`, `conversation-brain#27`.
+
+- [ ] **Task C2.3a — Declarative `FlowNode` Graph, `StageTransitionGuard`, `PAID_PROBING`, Short DB Locks & Reading Module Split**
+  - **Read:** `docs/build/changes/CHG-002/change.md`, `docs/tech/brain-refactor-blueprint.md`, `docs/tech/services/conversation-brain.md`
+  - **Deliverables:** Create `domain/flows/` (`engine.py`, `transitions.py`, `graph_default.py`, `nodes/`) replacing the `ProcessTurnUseCase` waterfall; emit `NodeTrace` in `structlog` and export Mermaid diagram; enforce `ALLOWED_STAGE_TRANSITIONS` (`STRICT_STAGE_TRANSITIONS=true` in tests, `false` logs+alerts and applies in prod); wire `FlowStage.PAID_PROBING` in `delayed_flow_use_case.py`; move remaining slow LLM/HTTP calls outside `FOR UPDATE` UoW locks; split `ReadingOrchestrator` into `followup_service.py`, `entitlement_service.py`, and `reading_orchestrator.py`; update/add unit, contract, and Postgres integration tests.
+  - **Acceptance Tests:** `CHG-002#3`, `CHG-002#4`, `CHG-002#6`, `conversation-brain#28`, `conversation-brain#30`.
+
+- [ ] **Task C2.3b — Opt-In Goal-Guided Responder (`goal_guided`, `TurnBrief`, Multi-Slot Extraction & Detour Handling)**
+  - **Read:** `docs/build/changes/CHG-002/change.md`, `docs/tech/brain-refactor-blueprint.md`, `docs/tech/services/conversation-brain.md`, `docs/tech/contracts/api/conversation-brain.yaml`
+  - **Deliverables:** Implement opt-in `goal_guided` flow (`domain/flows/goal_guided_flow.py`, `application/goal_guided_responder.py`, `goal_guided_responder.md`, `GOAL_GUIDED_OUTPUT_SCHEMA`, `flow_override="goal_guided"`); build typed `TurnBrief` (`current_goal`, `collected_slots`, `missing_slots`, `mood`, `language`, `allowed_buttons`), multi-slot extraction with anti-hallucination check, natural detour handling, `<18`/`<12` age gate & out-of-lock city resolution, `evaluate_draft` + `domain/copy/` fallback, deterministic hard gates (`city_disambiguation`/`paid_probing` included), and skip duplicate `shadow` overlay; add comprehensive unit & contract tests.
+  - **Acceptance Tests:** `CHG-002#5`, `conversation-brain#29`.
+
+- [ ] **Task C2.4 — `InboundEvent` Intake, Atomic `outbound_notifications` (`ntf_`), Concurrent `worker_main` & Compose/E2E Split**
+  - **Read:** `docs/build/changes/CHG-002/change.md`, `docs/tech/brain-refactor-blueprint.md`, `docs/tech/services/conversation-brain.md`, `docs/tech/contracts/api/conversation-brain.yaml`
+  - **Deliverables:** Register `"ntf_"` in `libs/shared/src/shared/ids.py` (+ `test_ids.py`); add `outbound_notifications` directly into fresh `0001_initial_brain_schema.py` and `BrainUnitOfWork`; make `PaymentConfirmedUseCase` and `CreditsReleasedUseCase` (preserving `D-056`/`D-057` bidirectional `notified_released_holds` dedup) atomically enqueue `outbound_notifications` before external sends; add `OutboundNotificationUseCase` (`2s` poll, `60s` lease, `5s`→`300s` backoff, `Uncertain` → `delivered` + Ops alert); standardize `/v1/turns` and `/v1/callbacks/*` onto transport-agnostic `InboundEvent`; add dedicated `conversation_brain.worker_main` with bounded turn pool (`TURN_WORKER_CONCURRENCY=20`), reading bulkhead (`READING_CONCURRENCY=5`), adaptive `0.1s`–`1.0s` polling, DB pool `20+10` (`pool_pre_ping=True`), and `30s` `SIGTERM` drain + safe lease release; update `docker-compose.yml`, `tests/e2e/docker-compose.e2e.yml` (`conversation-brain` `ENABLE_WORKERS=false` + `conversation-brain-worker` with `stop_grace_period: 40s` and `depends_on: service_healthy`), `.env.example`, and all affected unit/contract/integration/E2E tests.
+  - **Acceptance Tests:** `CHG-002#7`, `CHG-002#8`, `CHG-002#9`, `CHG-002#10`, `conversation-brain#30`, `conversation-brain#31`.

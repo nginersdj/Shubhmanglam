@@ -46,4 +46,5 @@ class ShowActivityUseCase:
                 channel_user_id=mask_channel_user_id(normalized_user_id),
                 error_type=type(exc).__name__,
             )
+            return {"sent": False}
         return {"sent": True}

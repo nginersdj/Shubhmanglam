@@ -59,6 +59,11 @@
       "id": "C1",
       "title": "CHG-001: Messaging Gateway Provider Isolation",
       "depends_on": ["P9", "P10"]
+    },
+    {
+      "id": "C2",
+      "title": "CHG-002: Conversation Brain Maintainability, Flow Orchestration & Scalable Workers",
+      "depends_on": ["P8", "C1"]
     }
   ],
   "tasks": [
@@ -1428,6 +1433,162 @@
         "CHG-001#9",
         "CHG-001#10",
         "messaging-gateway#19"
+      ]
+    },
+    {
+      "id": "C1.2-fix1",
+      "phase": "C1",
+      "title": "Fix typing sent flag, httpx.HTTPError catch, test gaps & C1 docs, verify live stack",
+      "depends_on": ["C1.2"],
+      "folders": [
+        "services/messaging-gateway/",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-001/change.md",
+        ".env.example"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-001/change.md",
+        "docs/build/phases/C1/verify.md"
+      ],
+      "requirements": ["REQ-MSG-028"],
+      "acceptance_tests": [
+        "CHG-001#4",
+        "CHG-001#7",
+        "CHG-001#10",
+        "messaging-gateway#19"
+      ]
+    },
+    {
+      "id": "C2.1",
+      "phase": "C2",
+      "title": "Centralize all 10 LLM prompts & JSON schemas into domain/prompts/ with version logging",
+      "depends_on": ["C1.2-fix1"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/brain-refactor-blueprint.md",
+        "docs/build/changes/CHG-002/change.md"
+      ],
+      "requirements": ["REQ-CONV-027"],
+      "acceptance_tests": [
+        "CHG-002#1",
+        "conversation-brain#26"
+      ]
+    },
+    {
+      "id": "C2.2",
+      "phase": "C2",
+      "title": "Centralize static replies & interactive buttons into domain/copy/ (Hinglish-first with fallback)",
+      "depends_on": ["C2.1"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/brain-refactor-blueprint.md",
+        "docs/build/changes/CHG-002/change.md"
+      ],
+      "requirements": ["REQ-CONV-028"],
+      "acceptance_tests": [
+        "CHG-002#2",
+        "conversation-brain#27"
+      ]
+    },
+    {
+      "id": "C2.3a",
+      "phase": "C2",
+      "title": "Declarative FlowNode graph, StageTransitionGuard, PAID_PROBING, short DB locks & ReadingOrchestrator split",
+      "depends_on": ["C2.2"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/brain-refactor-blueprint.md",
+        "docs/build/changes/CHG-002/change.md"
+      ],
+      "requirements": ["REQ-CONV-029", "REQ-CONV-031"],
+      "acceptance_tests": [
+        "CHG-002#3",
+        "CHG-002#4",
+        "CHG-002#6",
+        "conversation-brain#28",
+        "conversation-brain#30"
+      ]
+    },
+    {
+      "id": "C2.3b",
+      "phase": "C2",
+      "title": "Opt-in Goal-Guided Responder (goal_guided, TurnBrief, multi-slot extraction & detour handling)",
+      "depends_on": ["C2.3a"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/conversation-brain.yaml",
+        "docs/tech/brain-refactor-blueprint.md",
+        "docs/build/changes/CHG-002/change.md"
+      ],
+      "requirements": ["REQ-CONV-030"],
+      "acceptance_tests": [
+        "CHG-002#5",
+        "conversation-brain#29"
+      ]
+    },
+    {
+      "id": "C2.4",
+      "phase": "C2",
+      "title": "InboundEvent intake, atomic outbound_notifications (ntf_), concurrent worker_main & Compose/E2E split",
+      "depends_on": ["C2.3b"],
+      "folders": [
+        "services/conversation-brain/",
+        "libs/shared/",
+        "docker-compose.yml",
+        ".env.example",
+        "tests/e2e/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/tech/contracts/api/conversation-brain.yaml",
+        "docs/tech/brain-refactor-blueprint.md",
+        "docs/build/changes/CHG-002/change.md"
+      ],
+      "requirements": ["REQ-CONV-031", "REQ-CONV-032"],
+      "acceptance_tests": [
+        "CHG-002#7",
+        "CHG-002#8",
+        "CHG-002#9",
+        "CHG-002#10",
+        "conversation-brain#30",
+        "conversation-brain#31"
       ]
     }
   ],

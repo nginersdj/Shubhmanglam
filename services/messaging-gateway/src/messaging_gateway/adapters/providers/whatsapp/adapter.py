@@ -260,7 +260,8 @@ class WhatsAppAdapter:
         try:
             async with self._acquire_client(3.0) as client:
                 resp = await client.post(url, json=body, headers=headers)
-        except httpx.TransportError as exc:
+        # httpx.InvalidURL inherits from Exception, not httpx.HTTPError.
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.warning(
                 "whatsapp_typing_failed",
                 channel=self.channel_name,

@@ -2,7 +2,7 @@
 
 Channel-neutral inbound/outbound Messaging Gateway microservice (`:8001`, `db_gateway`) for Shubhmanglam v1. In v1 it implements the WhatsApp Business Cloud API behind the `ChannelAdapter` protocol so future channels can be added without changing internal services.
 
-## Scope (Phase P9 — Tasks `4.1a`, `4.1b`, `4.2`, `4.2-fix1`; `CHG-001` — Tasks `C1.1`, `C1.2`)
+## Scope (Phase P9 — Tasks `4.1a`, `4.1b`, `4.2`, `4.2-fix1`; `CHG-001` — Tasks `C1.1`, `C1.2`, `C1.2-fix1`)
 
 - **Database & config:** Alembic schema (`db_gateway`, `0001_initial_gateway_schema`) creating all 10 tables (`service_config`, `blocklist_entries`, `allowlist_entries`, `channel_session_states`, `inbound_dedup_records`, `burst_buffers`, `burst_items`, `outbound_messages`, `notice_cooldowns`, `callback_outbox`) and startup idempotent seeding of all 18 `service_config` defaults (`RuntimeConfigStore`, 30s TTL cache invalidated immediately on `PATCH /v1/admin/config`). DB connect timeout is `5s`.
 - **Channel adapter isolation (`CHG-001`):** `ChannelAdapter` protocol behind `ChannelAdapterRegistry`, with `WhatsAppAdapter` (`GATEWAY_WHATSAPP__MODE=real`) and `FakeWhatsAppAdapter` (`GATEWAY_WHATSAPP__MODE=fake`) isolated under `adapters/providers/whatsapp/` and configured via `WhatsAppSettings` (`GATEWAY_WHATSAPP__*`). Provider-specific normalization, outbound limits, session window hours, challenge verification, webhook signature verification, and `flow_reply` mapping live on the adapter.

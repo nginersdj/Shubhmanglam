@@ -100,6 +100,6 @@ Single PostgreSQL 18 instance in local Docker Compose with **7 isolated logical 
 - **Health & Metrics:** Every service exposes `GET /healthz` (liveness), `GET /readyz` (Postgres connectivity), and `GET /v1/admin/metrics` (PRD-specified operational counters).
 - **Testing:** `pytest` + `pytest-asyncio` + `httpx.AsyncClient` (`ASGITransport`). Minimum **80% coverage** on `domain/` and `application/` (Vedic math parity, credit ledger/holds, safety/crisis gates, burst settling).
 - **Local Dev & CI:**
-  - `docker-compose.yml` launches `postgres:18-alpine` (with init script creating all 7 DBs) + all 7 service containers (each running Alembic migrations on startup).
+  - `docker-compose.yml` launches `postgres:18-alpine` (with init script creating all 7 DBs) + all 7 service containers (each API service running Alembic migrations on startup), plus a dedicated `conversation-brain-worker` container (`conversation_brain.worker_main`, `stop_grace_period: 40s`) starting via `depends_on: conversation-brain (condition: service_healthy)` without re-running Alembic alongside the `conversation-brain` API container (`ENABLE_WORKERS=false`) (`D-082`, `D-083`).
   - `Makefile` targets: `make up`, `make down`, `make lint` (`ruff` + `mypy --strict` + `import-linter`), `make test`.
   - GitHub Actions runs `make lint` and `make test` on every PR/push.

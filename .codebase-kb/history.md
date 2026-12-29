@@ -1,5 +1,11 @@
 # Push history (from git, newest first)
 
+## 2026-12-29 449159b Updated C1.2
+- files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/platform.md, .env.example, docker-compose.yml, docs/brain-chat-changes.md, docs/build/phases/C1/C1.1/cases.md, docs/build/phases/C1/C1.1/plan.md, docs/build/phases/C1/C1.1/report.md, docs/build/phases/C1/C1.2/cases.md, docs/build/phases/C1/C1.2/plan.md, docs/build/phases/C1/C1.2/report.md (+54 more)
+
+## 2026-12-29 7353855 c1.1 whatsapp fix
+- files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/platform.md, .env.example, docker-compose.yml, docs/brain-chat-changes.md, docs/build/phases/C1/C1.1/cases.md, docs/build/phases/C1/C1.1/plan.md, docs/build/phases/C1/C1.1/report.md, docs/build/phases/C1/C1.2/cases.md, docs/build/phases/C1/C1.2/plan.md, docs/build/phases/C1/C1.2/report.md (+54 more)
+
 ## 2026-12-28 0be2812 new changes
 - files in this push: .agents/agents/kb-mapper.md, .agents/agents/kb-retriever.md, .agents/agents/kb-synthesizer.md, .agents/agents/kb-updater.md, .agents/agents/kb-verifier.md, .agents/skills/codebase-kb/SKILL.md, .agents/skills/codebase-kb/agents/kb-mapper.md, .agents/skills/codebase-kb/agents/kb-retriever.md, .agents/skills/codebase-kb/agents/kb-synthesizer.md, .agents/skills/codebase-kb/agents/kb-updater.md, .agents/skills/codebase-kb/agents/kb-verifier.md, .agents/skills/codebase-kb/assets/kb-readme.md (+109 more)
 

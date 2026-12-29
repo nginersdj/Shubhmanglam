@@ -56,7 +56,8 @@ services/<service-name>/
 │   ├── env.py
 │   └── versions/                  # Service-owned migrations ONLY
 ├── src/<service_pkg>/
-│   ├── main.py                    # FastAPI app factory, lifespan (starts worker), routes
+│   ├── main.py                    # FastAPI app factory, lifespan (starts worker when ENABLE_WORKERS=true), routes
+│   ├── worker_main.py             # Optional dedicated worker entrypoint (used by conversation-brain-worker, D-082)
 │   ├── bootstrap.py               # Composition root: wires settings, DB, adapters, use cases
 │   ├── settings.py                # pydantic-settings env config + safe defaults
 │   ├── api/                       # CONTROLLER LAYER (HTTP only)
@@ -67,7 +68,7 @@ services/<service-name>/
 │   ├── application/               # CALLER / USE CASE LAYER
 │   │   ├── <feature>_use_case.py  # Orchestrates domain + ports + UnitOfWork transactions
 │   │   └── dto.py                 # Internal command/result dataclasses
-│   ├── domain/                    # PURE DOMAIN LAYER (zero I/O, zero FastAPI/SQLAlchemy)
+│   ├── domain/                    # PURE DOMAIN LAYER (zero network/DB I/O, zero FastAPI/SQLAlchemy; services like conversation-brain may organize prompts/, copy/, flows/nodes/ and load bundled read-only templates via importlib.resources, D-082/D-083)
 │   │   ├── entities.py            # Dataclasses / domain models
 │   │   ├── state_machine.py       # Explicit status enums & allowed transitions
 │   │   ├── rules.py               # Pure business rules (e.g. Vedic math, discount calc)
@@ -115,7 +116,7 @@ flowchart LR
 | `api/` (Controller) | Parse/validate Pydantic DTOs, check auth `Depends`, call `application/` use case, wrap result in `ApiResponse` | Contain business logic, query DB directly, call external APIs, raise raw `HTTPException` for domain errors |
 | `worker/` (Worker) | Poll Postgres scheduled/job tables (`FOR UPDATE SKIP LOCKED`), call `application/` use cases, handle worker backoff | Duplicate business logic from `application/`, bypass `UnitOfWork` |
 | `application/` (Caller) | Coordinate `domain/` rules + `ports/`, enforce `idempotency_key`, manage `UnitOfWork` transaction boundaries, emit alerts | Import FastAPI, SQLAlchemy ORM models, or `httpx` directly |
-| `domain/` | Pure Python entities, state machines, calculations, validation, raising `DomainError` | Import FastAPI, SQLAlchemy, `httpx`, `os.environ`, or perform any I/O |
+| `domain/` | Pure Python entities, state machines, calculations, validation, raising `DomainError`, loading bundled read-only package data via `importlib.resources` (`D-083`) | Import FastAPI, SQLAlchemy, `httpx`, `os.environ`, or perform network/DB/filesystem-write I/O |
 | `ports/` | Define `typing.Protocol` interfaces | Contain implementations |
 | `adapters/` | Implement `ports/` using SQLAlchemy, `httpx`, vendor SDKs, `pyswisseph`, `Pillow`, filesystem | Contain cross-entity business orchestration |
 

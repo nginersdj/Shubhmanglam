@@ -7,10 +7,11 @@ Status: READY
 
 `conversation-brain` is the channel-neutral central conversation orchestrator and sole user-facing speaker for the Shubhmanglam Pandit Vishnu Dwivedi Ji consultation experience. It owns canonical `user_id` (`usr_*`) mapping, consent/opt-out/abuse state, user preferences, birth profiles (`Kundli ID` + chart `Media ID` references), durable probing and conversation state, per-user turn serialization, lasting memory (~14 facts), sliding + compacted chat history, shadow trial logs, and internal 30-minute self-harm care check-ins (`db_brain`).
 
-It supports three pluggable conversation flows behind one unified orchestration core:
+It supports four pluggable conversation flows behind one unified orchestration core:
 - **Legacy Structured Flow** (full 6-stage + Mind Pass baseline)
 - **Conversational v2 Flow** (fluid post-consent, pre-overview birth collection & listening with automatic Legacy fallback)
 - **Agent Trial / Shadow Flow** (`Shadow`, `Live`, and `Lead` modes with built-in quality guardrails and Mind Pass fallback)
+- **Goal-Guided Responder Flow** (`goal_guided`, opt-in Event-State + `TurnBrief` LLM responder for conversational stages with deterministic safety/money/consent/precautionary gates, `evaluate_draft` guardrails, and `domain/copy/` fallback — `D-082`)
 
 ### Explicitly Out of Scope (v1)
 - **WhatsApp / channel plumbing:** Blocklist, allowlist, global pause, 3,000-char inbound cap, burst settling, inbound deduplication, 24-hour customer service window tracking, and outbound formatting/delivery (`messaging-gateway`).
@@ -30,7 +31,7 @@ It supports three pluggable conversation flows behind one unified orchestration 
 
 ## 2. Requirements Covered
 
-Covers **`REQ-CONV-001` through `REQ-CONV-026`** (from `docs/tech/inventory.md` §3.4 and `prds/04-conversation-and-pandit-brain-service.md`):
+Covers **`REQ-CONV-001` through `REQ-CONV-032`** (from `docs/tech/inventory.md` §3.4, `prds/04-conversation-and-pandit-brain-service.md`, and `CHG-002` / `D-082`):
 
 - `REQ-CONV-001`–`REQ-CONV-002`: Channel-neutral orchestration; Legacy Structured, Conversational v2, and pluggable Agent Trial / Shadow flows.
 - `REQ-CONV-003`–`REQ-CONV-005`: Full Legacy 6-stage + Mind Pass; Conversational v2 anti-hallucination & automatic Legacy fallback; Agent Trial/Shadow (`Shadow`/`Live`/`Lead` modes, guardrails, Mind Pass fallback).
@@ -41,6 +42,12 @@ Covers **`REQ-CONV-001` through `REQ-CONV-026`** (from `docs/tech/inventory.md` 
 - `REQ-CONV-016`–`REQ-CONV-018`: Durable pre-reading probing (`D-014`) + configurable post-payment 90s settle & optional 120s paid probe wait (zero credit hold during wait); Free readings (2–3 msgs + chart image); Paid readings (6–7 min / 850–1,000+ words across 8 parts + `SAAR`), strict chart grounding, grief/body/minor overrides.
 - `REQ-CONV-019`–`REQ-CONV-021`: Uniform `Check Entitlement → Precautionary Notice (new paid genre) → Reserve Hold (post-probe) → 60s Heartbeat (15m cap) → Commit (Part 1 Accepted/Uncertain) / Release Hold` (`D-014`); clickable payment links & anti-spam paywall (3/day, 6h gap) + UTR side-flow; Sole Speaker rule + `Check Reachability` before async replies.
 - `REQ-CONV-022`–`REQ-CONV-026`: Pandit Vishnu Dwivedi Ji persona & smart language switching (Hinglish default; 2 consecutive non-Hinglish msgs switch button); modality & self-contained voice splitting (`<=4,000` chars), 180s voice-to-text fallback; reusable Kundli `Media ID` lifecycle; standalone config + admin-ready APIs + Controller/Caller/Worker layering; complete downstream failure fallback matrix. *(Note: per approved `D-013`, inbound voice STT & stuck-voice timer handling are executed by `messaging-gateway` prior to `POST /v1/turns`.)*
+- `REQ-CONV-027` (`CHG-002`, `D-082`): Centralized versioned prompt registry (`domain/prompts/`: `.md` templates, `schemas.py`, `registry.py`) across all 10 LLM call sites, emitting `prompt_id` and `prompt_version` in `structlog` logs.
+- `REQ-CONV-028` (`CHG-002`, `D-082`): Centralized static copy & interactive button catalog (`domain/copy/`: `MessageKey`, `buttons.py`, Hinglish-first JSON templates with automatic fallback for `hindi`/`english`, and automated key/placeholder/button validation).
+- `REQ-CONV-029` (`CHG-002`, `D-082`): Declarative `FlowNode` graph (`domain/flows/`: `engine.py`, `graph_default.py`, `nodes/`), centralized `ALLOWED_STAGE_TRANSITIONS` guard (`STRICT_STAGE_TRANSITIONS=true` in tests, `false` + log/alert in prod), per-turn `NodeTrace` in `structlog`, Mermaid diagram export, and wired `FlowStage.PAID_PROBING`.
+- `REQ-CONV-030` (`CHG-002`, `D-082`): Opt-in `goal_guided` Responder flow driven by a typed `TurnBrief` (`current_goal`, `collected_slots`, `missing_slots`, `mood`, `language`, `allowed_buttons`) with multi-slot extraction, natural detour handling, deterministic safety/money/consent/precautionary gates, `evaluate_draft` validation, `domain/copy/` fallback, and no duplicate `shadow` overlay.
+- `REQ-CONV-031` (`CHG-002`, `D-082`): Short DB transactions (slow LLM/HTTP calls executed outside `FOR UPDATE` UoW locks), split reading modules (follow-ups, entitlements/paywall, reading generation & delivery), and transport-agnostic `InboundEvent` intake boundary.
+- `REQ-CONV-032` (`CHG-002`, `D-082`): Dedicated concurrent worker (`conversation_brain.worker_main`, API `ENABLE_WORKERS=false`, `TURN_WORKER_CONCURRENCY=20`, `READING_CONCURRENCY=5`, adaptive `0.1s`–`1.0s` polling, DB pool `20 + 10` with `pool_pre_ping=True`, `30s` `SIGTERM` drain with lease release), split Docker/E2E worker container, and atomic `outbound_notifications` outbox (folded into `0001_initial_brain_schema.py`) for `PaymentConfirmedUseCase` and `CreditsReleasedUseCase`.
 
 ---
 
@@ -51,7 +58,7 @@ Follows the approved system baseline (`docs/tech/00-baseline.md`) with zero unap
 - **Runtime & Framework:** Python `3.13.x`, `uv` workspace, FastAPI `>=0.168, <0.169`, Uvicorn (`uvicorn[standard]`), Pydantic `>=2.14, <2.15`, `pydantic-settings` (`D-002`).
 - **HTTP Client:** Async `httpx >= 0.28` wrapped via `libs/shared/http_client.py` propagating `X-Trace-Id`, `X-Turn-Id`, `X-Idempotency-Key`, `X-Caller-Service`, `X-Internal-Api-Key` (`D-002`, `D-006`, `D-007`).
 - **Database & Migrations:** Dedicated logical database `db_brain` on shared `postgres:18-alpine`, SQLAlchemy `>=2.1, <2.2` (`sqlalchemy[asyncio]`) + `asyncpg` + Alembic `>=1.20` (`D-003`).
-- **Locks, Queue & Delayed Jobs:** PostgreSQL-backed per-user advisory/row locks, `turn_queue_items`, `crisis_checkin_jobs`, and `delayed_flow_jobs` polled via `SELECT ... FOR UPDATE SKIP LOCKED` in-process `worker/` (`D-004`, `D-015`). No Redis or external broker in v1.
+- **Locks, Queue & Delayed Jobs:** PostgreSQL-backed per-user advisory/row locks, `turn_queue_items`, `outbound_notifications`, `hold_settlement_outbox`, `crisis_checkin_jobs`, and `delayed_flow_jobs` polled via `SELECT ... FOR UPDATE SKIP LOCKED` by dedicated `conversation-brain-worker` (`worker_main.py`, `D-004`, `D-015`, `D-082`). No Redis or external broker in v1.
 - **Observability, Config & Alerts:** `structlog` JSON to `stdout`, `RuntimeConfigStore` (`service_config` table + 30s cache), `AlertSink` (`StdoutJsonAlertSink` + optional `WebhookAlertSink`) (`D-009`, `D-010`).
 - **Quality Gates:** `pytest`, `pytest-asyncio`, `ruff`, `mypy --strict`, `import-linter` (`D-010`, `D-012`).
 
@@ -70,29 +77,34 @@ services/conversation-brain/
 │   ├── env.py
 │   └── versions/
 ├── src/conversation_brain/
-│   ├── main.py                              # FastAPI app factory, lifespan (starts worker loop)
-│   ├── bootstrap.py                         # Composition root: wires DB, HTTP clients, adapters, use cases
+│   ├── main.py                              # FastAPI app factory, lifespan (API runs with ENABLE_WORKERS=false in split topology)
+│   ├── worker_main.py                       # Dedicated concurrent worker entrypoint (D-082)
+│   ├── bootstrap.py                         # Composition root: wires DB (pool_size/max_overflow/pre_ping), HTTP clients, adapters, use cases
 │   ├── settings.py                          # pydantic-settings env vars + safe defaults
 │   ├── api/                                 # CONTROLLER LAYER (HTTP only)
-│   │   ├── router.py                        # /v1/turns, /v1/callbacks/*
+│   │   ├── router.py                        # /v1/turns, /v1/callbacks/* -> deserializes into transport-agnostic InboundEvent
 │   │   ├── admin_router.py                  # /v1/admin/users/*, /v1/admin/config, /v1/admin/metrics
 │   │   ├── health_router.py                 # /healthz, /readyz
 │   │   └── schemas.py                       # Pydantic DTOs (ConfigDict(extra="ignore"))
 │   ├── application/                         # CALLER / USE CASE LAYER
 │   │   ├── receive_turn_use_case.py         # Dedup -> Pre-queue deterministic Crisis Gate -> Lock/Enqueue
-│   │   ├── process_turn_use_case.py         # Full turn pipeline: Gates -> Consent -> Flow -> Reading -> Deliver
-│   │   ├── reading_orchestrator.py          # Entitlement -> Precautionary Notice -> Hold + 60s Heartbeat -> Chart/LLM/TTS -> Commit/Release
+│   │   ├── process_turn_use_case.py         # Two-phase turn pipeline: Phase A in-txn FlowRunner + Phase B post-commit effects
+│   │   ├── followup_service.py              # In-context follow-up classification & 0-credit follow-up chat (split from ReadingOrchestrator)
+│   │   ├── entitlement_service.py           # Entitlement checks, paywall pack selection, precautionary confirm staging
+│   │   ├── reading_orchestrator.py          # Hold + 60s Heartbeat -> Chart/LLM/TTS -> Commit/Release (bounded by READING_CONCURRENCY)
+│   │   ├── goal_guided_responder.py         # Opt-in Goal-Guided Responder (TurnBrief -> LLM -> anti-hallucination + evaluate_draft -> fallback)
 │   │   ├── delivery_status_use_case.py      # Monotonic delivery status updates + post-Accepted failure ops alert
-│   │   ├── payment_confirmed_use_case.py    # Dedup -> Reachability -> Confirm msg -> Schedule 90s settle job
-│   │   ├── credits_released_use_case.py     # Dedup -> Skip caller_release dup -> Reachability -> Warm notice
+│   │   ├── payment_confirmed_use_case.py    # Atomic txn: Dedup + outbound_notifications + 90s settle delayed_flow_job
+│   │   ├── credits_released_use_case.py     # Atomic txn: Dedup + caller_release check + outbound_notifications
+│   │   ├── outbound_notification_use_case.py # Drains outbound_notifications (Reachability-gated, idempotent)
 │   │   ├── crisis_checkin_use_case.py       # 30m check-in worker handler (Reachability-gated)
-│   │   ├── delayed_flow_use_case.py         # 90s post-payment settle & 120s paid-probe timeout handler
-│   │   ├── admin_user_use_case.py           # Operator resume + manual PII deletion (cascades Media batch-delete)
+│   │   ├── delayed_flow_use_case.py         # 90s post-payment settle (transitions to PAID_PROBING) & 120s paid-probe timeout handler
+│   │   ├── admin_user_use_case.py           # Operator resume + routing + manual PII deletion (cascades Media batch-delete)
 │   │   ├── shadow_trial_runner.py           # Async/non-blocking Shadow, Live, Lead trial execution + guardrails
-│   │   └── dto.py                           # Internal command/result dataclasses
+│   │   └── dto.py                           # Transport-agnostic InboundEvent types + internal command/result dataclasses
 │   ├── domain/                              # PURE DOMAIN LAYER (zero I/O, zero FastAPI/SQLAlchemy)
 │   │   ├── entities.py                      # UserAccount, BirthProfile, ConversationState, Memory, Turn
-│   │   ├── state_machine.py                 # ConsentStatus, ProfileConfirmStatus, FlowStage, TurnStatus, JobStatus
+│   │   ├── state_machine.py                 # ConsentStatus, ProfileConfirmStatus, FlowStage (incl. PAID_PROBING), TurnStatus, JobStatus
 │   │   ├── crisis_gate.py                   # Pure deterministic regex/keyword/obfuscation Crisis & Safety classifier (0 LLM)
 │   │   ├── priority_gates.py                # Abuse 2-strike, Opt-Out/Auto-Resume, Reply-Mode, Hard Refusals
 │   │   ├── birth_rules.py                   # 5 uncertainty rules, partial date stitching, dayparts, 18+ / <12 checks
@@ -100,10 +112,23 @@ services/conversation-brain/
 │   │   ├── script_splitter.py               # Self-contained voice segment splitting (<=4,000 chars) & text chunking (<=4,096)
 │   │   ├── compaction_rules.py              # 60% context-window trigger & recency-weighted message selection
 │   │   ├── paywall_rules.py                 # Anti-spam cadence (3/day, 6h gap), simple-ack suppression
-│   │   ├── persona_guardrails.py            # Agent trial guardrails, Pandit ji vocabulary/tone checks, topic overrides
-│   │   ├── flows/                           # Pure flow decision logic (Legacy, Conversational v2, Agent Trial)
+│   │   ├── persona_guardrails.py            # Agent trial & Goal-Guided guardrails, Pandit ji vocabulary/tone checks, topic overrides
+│   │   ├── copy/                            # Single home for all static replies & buttons (D-082)
+│   │   │   ├── catalog.py                   # MessageKey enum + render_reply(key, lang, **vars) with hinglish fallback
+│   │   │   ├── buttons.py                   # Centralized interactive button builders
+│   │   │   └── templates/                   # JSON templates (gates.json, birth.json, payments.json, probing.json)
+│   │   ├── prompts/                         # Single home for all LLM prompts & JSON schemas (D-082)
+│   │   │   ├── registry.py                  # PromptKey enum + render_prompt(key, **vars) -> PromptSpec(prompt_id, version, ...)
+│   │   │   ├── schemas.py                   # CONV_V2, GOAL_GUIDED, LIVE_AGENT, QUALITY_JUDGE, FOLLOWUP, SCRIPTURE schemas
+│   │   │   └── templates/                   # Versioned Markdown (.md) templates with header metadata
+│   │   ├── flows/                           # Declarative FlowNode graph, guards & flow adapters (D-082)
+│   │   │   ├── engine.py                    # FlowNode protocol, TurnContext, NodeResult, FlowRunner, NodeTrace, Mermaid export
+│   │   │   ├── transitions.py               # ALLOWED_STAGE_TRANSITIONS + StageTransitionGuard
+│   │   │   ├── graph_default.py             # ~40-line declarative flow sequence (single source of truth)
+│   │   │   ├── nodes/                       # 1 focused file per step (gates, language, utr, conv_v2, goal_guided, birth, city, probing, reading...)
 │   │   │   ├── legacy_flow.py
 │   │   │   ├── conv_v2_flow.py
+│   │   │   ├── goal_guided_flow.py          # TurnBrief & deterministic slot/detour reducer
 │   │   │   └── agent_trial_flow.py
 │   │   └── errors.py                        # Subclasses of shared.DomainError
 │   ├── ports/                               # INTERFACES (Python Protocols)
@@ -126,8 +151,8 @@ services/conversation-brain/
 │   │   └── providers/
 │   │       ├── llm_scripture_adapter.py     # Implements ScriptureKnowledgePort via LlmClient(task_type=scripture_remedy_enrichment)
 │   │       └── fake_scripture_adapter.py    # Deterministic fake ScriptureKnowledgePort for unit/contract tests
-│   └── worker/                              # WORKER LAYER (in-process async loops, D-015)
-│       ├── runner.py                        # 1s poll (turn_queue_items), 5s poll (hold_settlement_outbox), 15s poll (delayed_flow_jobs), 30s poll (crisis_checkin_jobs)
+│   └── worker/                              # WORKER LAYER (dedicated concurrent async loops, D-015, D-082)
+│       ├── runner.py                        # Bounded turn pool (N=20, adaptive 0.1s-1.0s), reading bulkhead (N=5), 2s outbound_notifications, 5s hold_settlement_outbox, 15s delayed_flow_jobs, 30s crisis_checkin_jobs, 30s SIGTERM drain
 │       └── tasks.py                         # Thin wrappers calling application/ use cases
 └── tests/
     ├── unit/                                # Pure domain/ + application/ tests with fakes (>=80% coverage)
@@ -136,7 +161,7 @@ services/conversation-brain/
 ```
 
 ### Key Interfaces (`ports/`)
-- `BrainUnitOfWork`: Async context manager exposing `users`, `profiles`, `states`, `turn_queue`, `memories`, `chat_messages`, `compacted_summaries`, `shadow_logs`, `crisis_jobs`, `delayed_jobs`, `processed_events`, `hold_settlement_outbox`, `notified_released_holds`, and `commit()`/`rollback()`.
+- `BrainUnitOfWork`: Async context manager exposing `users`, `profiles`, `states`, `turn_queue`, `memories`, `chat_messages`, `compacted_summaries`, `shadow_logs`, `crisis_jobs`, `delayed_jobs`, `processed_events`, `hold_settlement_outbox`, `outbound_notifications`, `notified_released_holds`, and `commit()`/`rollback()`.
 - `MessagingGatewayClient`: `send_message(...)`, `show_typing(...)`, `check_reachability(...)`.
 - `VoiceSpeechClient`: `generate_tts(...)` (TTS only; STT is Gateway-side per `D-013`).
 - `LlmClient`: `generate(task_type, instructions, inputs, expected_output_format, output_schema, ...)`.
@@ -175,9 +200,9 @@ Follows `docs/tech/02-orchestration.md` and `docs/tech/contracts/flows.md` (`D-0
         - Part 1 `Accepted` → `POST /v1/holds/{hold_id}/commit` (`X-Idempotency-Key: commit:<turn_id>`). Deliver Part 2+ & `SAAR` best-effort (up to 2 retries on `Failed`, then text fallback; Ops alert if text also fails).
         - Part 1 `Uncertain` → `POST /v1/holds/{hold_id}/commit` optimistically + emit Ops alert (`AlertSink`); never blindly resend Part 1; deliver Part 2+ & `SAAR` best-effort.
         - Pre-send failure, Part 1 `Failed`, `Window Closed`, or `Hold Expired / Not Found` → insert `notified_released_holds` *before* calling `release` on `Failed` (not `Window Closed`), call `POST /v1/holds/{hold_id}/release` (`X-Idempotency-Key: release:<turn_id>`, `reason="caller_release"`), and send warm Pandit ji apology (if window open).
-4. **Async Callback & Scheduled Job Coordination (`D-015`):**
-   - `POST /v1/callbacks/payment-confirmed`: Dedup by `event_id` → call `messaging-gateway` `Check Reachability` → if reachable & not opted out, send warm confirmation and schedule a `delayed_flow_jobs` row (`post_payment_settle`, `run_at = now + 90s`, zero credit hold).
-   - `POST /v1/callbacks/credits-released`: Dedup by `event_id` → skip user message if `release_reason == "caller_release"` and Brain already notified user in-turn → else `Check Reachability` → send 1 warm Pandit ji notice.
+4. **Async Callback & Scheduled Job Coordination (`D-015`, `D-082`, `D-083`):**
+   - `POST /v1/callbacks/payment-confirmed`: Atomically dedup by `event_id` in `processed_events`, enqueue `outbound_notifications(notification_type='payment_confirmed')`, and schedule `delayed_flow_jobs(job_type='post_payment_settle', run_at=now+90s)` (zero credit hold) in one DB transaction. `OutboundNotificationUseCase` checks `Check Reachability` & `is_opted_out` and sends idempotently.
+   - `POST /v1/callbacks/credits-released`: Atomically dedup by `event_id` in `processed_events`; check `notified_released_holds` for both `caller_release` and `timeout_auto_release` (`D-056`); if not already notified, enqueue `outbound_notifications(notification_type='credits_released')` (and insert `hold_id` into `notified_released_holds` in the same transaction for `timeout_auto_release`, `D-057`). `OutboundNotificationUseCase` checks `Check Reachability` & `is_opted_out` and sends idempotently.
    - 30-minute Crisis Check-In (`crisis_checkin_jobs`): Worker polls every 30s → `Check Reachability` → if reachable & not opted out, send warm human-care check-in text (0 credits).
 
 ### Time Budget (Paid Reading Flow)
@@ -221,7 +246,7 @@ Canonical user identity, channel mapping, consent, opt-out, abuse, and preferenc
 | `last_detected_non_hinglish` | `VARCHAR(16)` | `NULL` | `english` or `hindi` |
 | `reply_mode` | `VARCHAR(16)` | `NOT NULL DEFAULT 'voice'` | `voice`, `text`, `both` |
 | `tester_group` | `VARCHAR(64)` | `NULL` | Optional tester cohort for flow/trial routing |
-| `flow_override` | `VARCHAR(32)` | `NULL` | `legacy`, `conv_v2`, `agent_trial` |
+| `flow_override` | `VARCHAR(32)` | `NULL` | `legacy`, `conv_v2`, `agent_trial`, `goal_guided` |
 | `active_profile_id` | `VARCHAR(40)` | `NULL` | Soft ref to `birth_profiles.profile_id` |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
@@ -266,7 +291,7 @@ Durable per-user workflow state, probing state (`D-014`), precautionary confirma
 | Column | Type | Constraints | Notes |
 | :--- | :--- | :--- | :--- |
 | `user_id` | `VARCHAR(40)` | `PK FK -> user_accounts.user_id ON DELETE CASCADE` | |
-| `active_flow` | `VARCHAR(32)` | `NOT NULL DEFAULT 'legacy'` | `legacy`, `conv_v2`, `agent_trial` |
+| `active_flow` | `VARCHAR(32)` | `NOT NULL DEFAULT 'legacy'` | `legacy`, `conv_v2`, `agent_trial`, `goal_guided` |
 | `stage` | `VARCHAR(40)` | `NOT NULL DEFAULT 'onboarding'` | See Section 7 state machine |
 | `has_received_free_overview` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Gates Conversational v2 & post-overview paywall |
 | `probing_state_json` | `JSONB` | `NOT NULL DEFAULT '{}'` | Durable probe count, asked questions, worry, topic (`D-014`) |
@@ -408,9 +433,13 @@ Restart-safe scheduled jobs (`D-015`).
 
 - **Indexes:** `INDEX (status, run_at) WHERE status IN ('pending', 'processing')` on both tables.
 
-### 4.9 `processed_events`, `hold_settlement_outbox`, `notified_released_holds` & `service_config`
+### 4.9 `processed_events`, `hold_settlement_outbox`, `outbound_notifications`, `notified_released_holds` & `service_config`
 - `processed_events`: `event_id VARCHAR(40) PK`, `event_type VARCHAR(64) NOT NULL`, `processed_at TIMESTAMPTZ NOT NULL DEFAULT now()` (90-day callback dedup).
 - `hold_settlement_outbox`: `id VARCHAR(40) PK`, `hold_id VARCHAR(40) NOT NULL`, `action VARCHAR(16) NOT NULL` (`commit`|`release`), `idempotency_key VARCHAR(128) NOT NULL UNIQUE`, `reason VARCHAR(64) NULL`, `status VARCHAR(24) NOT NULL DEFAULT 'pending'` (`pending`|`delivered`|`dead_letter`), `attempts INT NOT NULL DEFAULT 0`, `run_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `locked_until TIMESTAMPTZ NULL`, `last_error TEXT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`. Polled every `5s` by `worker/` with exponential backoff (`5s → 10s → 20s → ...`, cap `300s`, **max `20` attempts**); HTTP `404`/`400` from `orders-payments` transitions immediately to `dead_letter` + emits `critical` alert (`D-025`).
+- `outbound_notifications` (`D-082`, `D-083`, folded into `0001_initial_brain_schema.py`): `id VARCHAR(40) PK` (`ntf_*`, registered in `libs/shared/src/shared/ids.py`), `user_id VARCHAR(40) NOT NULL FK -> user_accounts.user_id ON DELETE CASCADE`, `channel VARCHAR(32) NOT NULL`, `channel_user_id VARCHAR(128) NOT NULL`, `notification_type VARCHAR(32) NOT NULL` (`payment_confirmed`|`credits_released`), `idempotency_key VARCHAR(128) NOT NULL UNIQUE`, `payload_json JSONB NOT NULL DEFAULT '{}'`, `status VARCHAR(24) NOT NULL DEFAULT 'pending'` (`pending`|`delivered`|`skipped_unreachable`|`dead_letter`), `attempts INT NOT NULL DEFAULT 0`, `run_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `locked_until TIMESTAMPTZ NULL`, `last_error TEXT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `completed_at TIMESTAMPTZ NULL`. Index: `INDEX (status, run_at) WHERE status = 'pending'`. Polled every `2s` by `conversation-brain-worker` via `FOR UPDATE SKIP LOCKED` (`60s` lease):
+  - Checks `user.is_opted_out` and `messaging-gateway` `Check Reachability`: if `is_opted_out=True` or `Window Closed` / `Blocked` / `Disallowed`, marks `skipped_unreachable`.
+  - If `Check Reachability` or `POST /v1/messages` returns a transient network/5xx error or definite `Failed`: retries with exponential backoff (`5s → 10s → 20s → ...`, cap `300s`, max `10` attempts → `dead_letter` + Ops alert).
+  - If `POST /v1/messages` returns `Accepted`: marks `delivered`. If `Uncertain`: marks `delivered` + emits Ops alert (**0 retries**, preserving `D-014`/`REQ-MSG-025`).
 - `notified_released_holds`: `hold_id VARCHAR(40) PK`, `notified_at TIMESTAMPTZ NOT NULL DEFAULT now()` (30-day retention; lets `CreditsReleasedUseCase` reliably suppress duplicate `caller_release` notices after `active_hold_id` is cleared).
 - `service_config`: `key VARCHAR(128) PK`, `value_json JSONB NOT NULL`, `updated_at TIMESTAMPTZ NOT NULL`, `updated_by VARCHAR(128) NOT NULL` (`D-009`).
 
@@ -451,7 +480,7 @@ All responses use the uniform JSON envelope `{schema_version, status, data, erro
 - **Step 4 (Per-User Serialization):** Persist `turn_queue_items(status='queued')`. If `active_turn_id` is active and `active_turn_is_paid == True` (and `last_wait_notice_at` cooldown ≥ 5m), send 1 *"Pandit ji is preparing your answer"* notice. Signal worker immediately and return `200` within `<100ms` so Gateway's 5s forward budget is never breached.
 
 ### 6.2 Worker Turn Processing (`ProcessTurnUseCase`)
-Worker polls `turn_queue_items` (`status='queued'`) via `SELECT ... FOR UPDATE SKIP LOCKED` ensuring at most 1 active turn per `user_id`, claiming a **`120s` lease** (`locked_until = now() + 120s`, renewed every `60s` alongside the hold heartbeat; **max `3` attempts** before marking `status='failed'` + emitting ops alert, `D-025`). On claim, resets `conversation_states.suppress_delivery = False` for the new turn.
+Worker polls `turn_queue_items` (`status='queued'`) via `SELECT ... FOR UPDATE SKIP LOCKED` ensuring at most 1 active turn per `user_id`, claiming a **`120s` lease** (`locked_until = now() + 120s`, renewed every `60s` alongside the hold heartbeat; **max `3` attempts** before marking `status='failed'` + emitting ops alert, `D-025`). On claim, resets `conversation_states.suppress_delivery = False` for the new turn. On `SIGTERM`, `conversation-brain-worker` stops claiming new work, drains in-flight tasks up to `WORKER_SHUTDOWN_DRAIN_SEC` (`30s`, with Docker `stop_grace_period: 40s`), and on drain timeout resets unfinished `turn_queue_items` to `status='queued'`, `locked_until=NULL` (preserving `attempts`) and clears `active_turn_id`/`active_turn_locked_until`/`active_turn_is_paid` without blindly releasing `active_hold_id` (`D-083`).
 1. **Typing Indicator:** Best-effort `messaging-gateway` `POST /v1/activity/typing`.
 2. **Priority Gates (`REQ-CONV-006`–`REQ-CONV-009`, `D-019`) — Strict Order & Decision Table:**
 
@@ -475,17 +504,19 @@ Worker polls `turn_queue_items` (`status='queued'`) via `SELECT ... FOR UPDATE S
    - **Chart Image Request:** Verify `chart_media_id` liveness via `MediaClient.check_media_info(chart_media_id)`; reuse if active, or call `POST /v1/kundlis/{id}/chart-image` (`force_regenerate=true`) once if expired/deleted.
    - **Repeat Last Reading:** Resend `last_reading_cache_json` text, 0 credits.
 5. **Context Compaction (`REQ-CONV-014`):** At `>=60%` of context budget, summarize oldest messages via `llm` (`context_empathy`) into `compacted_summaries`.
-6. **Flow Routing (`REQ-CONV-002`–`005`, `D-025`):** Resolve effective flow strictly by precedence **`user.flow_override > tester_flow_overrides[tester_group] > default_flow`**. Route to `conv_v2` (pre-overview only, auto-fallback to `legacy` on error), `legacy` (birth collection, durable probing, free overview, paywall/paid reading, side-talk, Stage 6 Mind Pass), and optional `agent_trial` (`Shadow`/`Live`/`Lead` with guardrails & Mind Pass fallback).
+6. **Flow Routing (`REQ-CONV-002`–`005`, `REQ-CONV-029`–`031`, `D-025`, `D-082`):** Resolve effective flow strictly by precedence **`user.flow_override > tester_flow_overrides[tester_group] > default_flow`**. Turn execution runs through the declarative `FlowRunner` (`domain/flows/graph_default.py` + `nodes/`), enforces `ALLOWED_STAGE_TRANSITIONS` via `StageTransitionGuard`, emits a structured `NodeTrace` in `structlog`, and keeps slow LLM/HTTP calls outside the `FOR UPDATE` UoW lock. Supports `legacy`, `conv_v2` (pre-overview only, auto-fallback to `legacy` on error), opt-in `goal_guided` (§6.8), and `agent_trial` (`Shadow`/`Live`/`Lead` with guardrails & Mind Pass fallback).
 
 #### `llm` `task_type` Mapping Table
+All LLM calls load instructions and JSON schemas from `domain/prompts/` (`PromptKey`) and log `prompt_id` + `prompt_version` in `structlog` (`D-082`):
+
 | Brain Step | `llm` `task_type` | `expected_output_format` |
 | :--- | :--- | :--- |
 | General chat, side-talk, 0-credit follow-up | `chat` | `plain_text` |
 | Short notices / paywall / apologies | `short_notice` | `plain_text` |
 | Intent/emotion, follow-up vs new-topic classifier, child-context check, compaction | `context_empathy` | `structured_json` (compaction: `plain_text`) |
-| Agent Trial (`Shadow`/`Live`/`Lead`) & Conv v2 turn | `live_agent` | `structured_json` |
+| Agent Trial (`Shadow`/`Live`/`Lead`), Conv v2 turn, & Goal-Guided Responder (`goal_guided`) | `live_agent` | `structured_json` |
 | Initial free overview reading | `free_reading` | `plain_text` |
-| Paid pre-reading probe question | `paid_probe` | `plain_text` |
+| Paid pre-reading probe question | *(Static copy from `domain/copy/`, 0 LLM call; `D-082`)* | — |
 | Paid 8-part reading & `SAAR` summary | `paid_reading` | `plain_text` |
 | Agent Trial quality guardrail judge | `quality_judge` | `structured_json` |
 | V1 scripture & remedy enrichment (`LlmScriptureAdapter`) | `scripture_remedy_enrichment` | `structured_json` |
@@ -524,11 +555,11 @@ Worker polls `turn_queue_items` (`status='queued'`) via `SELECT ... FOR UPDATE S
 
 ### 6.4 Callbacks & Admin Operations
 - **`DeliveryStatusUseCase`:** Dedup by `event_id` in `processed_events`. Look up `chat_messages` by `gateway_message_id`. Apply monotonic transition (`Accepted -> Delivered -> Read`, or `Failed`/`Uncertain`). If `Failed` arrives *after* `Accepted`, emit Ops alert (do not auto-refund; Admin handles reversals).
-- **`PaymentConfirmedUseCase`:** Dedup by `event_id`. Call `messaging-gateway` `Check Reachability`. If `reachable == False` or `user.is_opted_out == True`: drop notice silently. Else send warm Pandit ji payment confirmation and insert `delayed_flow_jobs(job_type='post_payment_settle', run_at=now+90s)` (0 credit hold).
-- **`CreditsReleasedUseCase`:** Dedup by `event_id`. If `release_reason == 'caller_release'` and `hold_id` exists in `notified_released_holds`, skip duplicate notice. Else call `Check Reachability`; if reachable & not opted out, send 1 warm Pandit ji notice.
+- **`PaymentConfirmedUseCase` (`D-082`):** In one atomic DB transaction: dedup by `event_id` in `processed_events`, enqueue `outbound_notifications(notification_type='payment_confirmed', idempotency_key=f'msg:payconfirm:{order_id}:a1')`, and insert `delayed_flow_jobs(job_type='post_payment_settle', run_at=now+90s)` (0 credit hold). No external gateway send happens before DB commit; `OutboundNotificationUseCase` drains the row idempotently after checking `Check Reachability` and `is_opted_out`.
+- **`CreditsReleasedUseCase` (`D-056`, `D-057`, `D-082`, `D-083`):** In one atomic DB transaction: dedup by `event_id` in `processed_events`; if `release_reason in ('caller_release', 'timeout_auto_release')` and `hold_id` exists in `notified_released_holds`, skip notice; else enqueue `outbound_notifications(notification_type='credits_released', idempotency_key=f'msg:credrel:{event_id}:a1')` and, when `release_reason == 'timeout_auto_release'`, also insert `hold_id` into `notified_released_holds` in the same transaction. `OutboundNotificationUseCase` drains the row idempotently after checking `Check Reachability` and `is_opted_out`.
 - **`AdminUserUseCase`:**
   - `resume(user_id, operator_id)`: Sets `abuse_paused = False`, `abuse_strike_count = 0`, `is_underage_blocked = False`, logs audit event.
-  - `update_routing(user_id, tester_group, flow_override, operator_id)`: Updates `user_accounts.tester_group` and/or `flow_override` (`legacy`, `conv_v2`, `agent_trial`, or `null`). Effective flow precedence: `user.flow_override > tester_flow_overrides[tester_group] > default_flow`.
+  - `update_routing(user_id, tester_group, flow_override, operator_id)`: Updates `user_accounts.tester_group` and/or `flow_override` (`legacy`, `conv_v2`, `agent_trial`, `goal_guided`, or `null`). Effective flow precedence: `user.flow_override > tester_flow_overrides[tester_group] > default_flow`.
   - `delete(user_id, operator_id)`: Collects ONLY user-private non-null `audio_media_id`s from `chat_messages` (never shared `chart_media_id`s owned by `astrology-kundli`), deletes `user_accounts` (cascading all `db_brain` tables and unlinking `chart_media_id` in one txn), then — **only if `len(audio_media_ids) > 0`** (respecting `media-storage` `minItems: 1`) — calls `media-storage` `POST /v1/media/batch-delete` (`X-Idempotency-Key: del-user:<user_id>`, best-effort with Ops alert on failure).
 
 ### 6.5 Legacy 6-Stage + Mind Pass, Birth Uncertainty & Post-Confirm Edit (`D-022`, `D-023`)
@@ -552,7 +583,31 @@ Worker polls `turn_queue_items` (`status='queued'`) via `SELECT ... FOR UPDATE S
   - `Live`: Uses `live_agent` reply only if `persona_guardrails` and `quality_judge` pass; otherwise falls back to Legacy + Mind Pass.
   - `Lead`: `live_agent` drives tool/flow decisions with Mind Pass safety fallback on any guardrail violation.
 - **`delayed_flow_jobs` (`90s` / `120s`):**
-  - `post_payment_settle` (`run_at = now + 90s`, scheduled on `payment.confirmed`): checks `Check Reachability`; if user hasn't replied and `paid_probe_enabled=True`, asks 1 focused paid probe and schedules `paid_probe_timeout` (`+120s`, 0 credits held). If user already gave a clear pre-payment question (`pending_payment_question`) and `paid_probe_enabled=False` (or `paid_probe_timeout` fires), initiates `ReadingOrchestrator` **with precautionary notice skipped only if user explicitly confirmed credit deduction before paying**, otherwise sends precautionary notice first.
+  - `post_payment_settle` (`run_at = now + 90s`, scheduled on `payment.confirmed`): checks `Check Reachability`; if user hasn't replied and `paid_probe_enabled=True`, transitions `conversation_states.stage` to `FlowStage.PAID_PROBING` via `StageTransitionGuard`, asks 1 focused paid probe from `domain/copy/`, and schedules `paid_probe_timeout` (`+120s`, 0 credits held). If user already gave a clear pre-payment question (`pending_payment_question`) and `paid_probe_enabled=False` (or `paid_probe_timeout` fires), initiates `ReadingOrchestrator` **with precautionary notice skipped only if user explicitly confirmed credit deduction before paying**, otherwise sends precautionary notice first.
+
+### 6.8 Goal-Guided Responder Flow (`goal_guided`, opt-in — `REQ-CONV-030`, `D-082`)
+- Activated only when effective flow resolves to `goal_guided` (`user.flow_override > tester_flow_overrides[tester_group] > default_flow`); default flow (`legacy`) remains unchanged until opted in.
+- **Strict Deterministic Gates First:** Crisis/Self-Harm, Domestic Violence, Abuse 2-strike / `abuse_paused`, Opt-Out / Auto-Resume, Reply-Mode commands, Sexual Advances, Hard Refusals, Consent Gate, Underage (`<18`) / Child-Safe (`<12`) guards, Payment/UTR side-flow, Precautionary Credit Notices, `city_disambiguation`, and `paid_probing` always run deterministically from `domain/copy/` and are never delegated to the LLM (`D-083`).
+- **Structured `TurnBrief` Input (assembled outside DB lock):**
+  - `current_goal`: `collect_birth_details` | `confirm_birth_details` | `probe_worry` | `post_overview_chat`
+  - `collected_slots`: typed map of already-collected/confirmed fields (`display_name`, `birth_date`, `birth_time`, `time_accuracy`, `birthplace`, `resolved_city`, `worry`, `topic`, `relationship`)
+  - `missing_slots`: ordered list of required fields still needed for `current_goal`
+  - `mood`: derived from deterministic mood/emotion rules + `user_long_term_memories.current_mood` (0 extra LLM calls — `neutral`, `anxious`, `grief`, `hurried`, `frustrated`)
+  - `language`: active user language (`hinglish` | `hindi` | `english`)
+  - `allowed_buttons`: explicit list of interactive button specs permitted on this turn (empty when no buttons are allowed)
+  - Plus compacted summary, recent turns, and long-term memory facts.
+- **Structured JSON Output (`GOAL_GUIDED_OUTPUT_SCHEMA` via `goal_guided_responder.md`, `task_type="live_agent"`):**
+  - `reply_text`: natural Pandit ji reply in `language`
+  - `extracted_slots`: dict of **zero or more** slots extracted from the current user message (**multi-slot extraction** — e.g., DOB + time + city + worry provided in one message)
+  - `detour_handled`: boolean indicating side-talk / emotional tangent was acknowledged naturally without losing `current_goal` or `collected_slots`
+  - `selected_buttons`: optional list of button IDs strictly restricted to `allowed_buttons`
+  - `goal_signal`: `continue` | `ready_for_confirm` | `ready_for_reading` | `escalate_deterministic`
+- **Deterministic Reducer, Guardrails & Fallback:**
+  - Anti-hallucination validator verifies every field in `extracted_slots` against the user's message before the deterministic reducer applies it; all stage updates pass through `StageTransitionGuard`.
+  - If `extracted_slots` supplies a DOB, the reducer runs the deterministic `<18`/`<12` age gate (if `<18` triggers, discards LLM `reply_text` and responds with the deterministic `domain/copy/` underage refusal). If `extracted_slots` supplies `birthplace`, location resolution (`astrology-kundli`) executes outside the DB lock before advancing to confirmation or `city_disambiguation` (`D-063`, `D-083`).
+  - `reply_text` is validated by `evaluate_draft` (`domain/persona_guardrails.py`), and `selected_buttons` are verified against `allowed_buttons`.
+  - On `goal_signal == "escalate_deterministic"`, or on any LLM error, invalid JSON schema, disallowed button ID, hallucinated slot, or `evaluate_draft` rejection: discard the LLM draft, preserve already-saved slots, and fall back cleanly to the deterministic `FlowNode` / `domain/copy/` reply for the current stage.
+  - `goal_guided` turns skip the post-commit `shadow` trial overlay (same as `conv_v2`).
 
 ---
 
@@ -580,6 +635,8 @@ stateDiagram-v2
 ```
 
 ### 7.3 Conversation Stage (`conversation_states.stage`)
+All stage transitions are guarded by `StageTransitionGuard` (`ALLOWED_STAGE_TRANSITIONS`, `D-082`, `D-083`). Idempotent self-transitions (`stage -> stage`) are always allowed. Under `STRICT_STAGE_TRANSITIONS=true` (pytest), any disallowed edge raises an error; under `STRICT_STAGE_TRANSITIONS=false` (prod), a disallowed edge emits a structured error log + alert and **applies** the transition so live users are never stranded.
+
 ```mermaid
 stateDiagram-v2
     [*] --> onboarding
@@ -587,13 +644,19 @@ stateDiagram-v2
     birth_collection --> city_disambiguation : Ambiguous city from astrology-kundli
     city_disambiguation --> birth_collection : Picked or max 2 attempts -> top match
     birth_collection --> probing : Profile confirmed
+    birth_collection --> post_overview : Returning confirmed edit or family profile completion
+    probing --> birth_collection : User corrects birth detail or adds family profile
     probing --> generating_reading : Stop condition met (2-3 probes / hurried / detailed)
     generating_reading --> post_overview : Initial overview delivered
+    post_overview --> birth_collection : Post-confirm edit or new family profile
+    post_overview --> generating_reading : Direct reading generation (pre-confirmed or free retry)
     post_overview --> awaiting_precautionary_confirm : New paid astrology genre requested
     awaiting_precautionary_confirm --> generating_reading : User confirms credit deduction
     awaiting_precautionary_confirm --> post_overview : User cancels
     post_overview --> paid_probing : Payment confirmed & optional paid probe enabled
-    paid_probing --> generating_reading : User replies OR 120s timeout fires
+    paid_probing --> awaiting_precautionary_confirm : Paid probe finished, needs credit confirm
+    paid_probing --> generating_reading : User replies OR 120s timeout fires (pre-confirmed)
+    paid_probing --> post_overview : Paid probe cancelled or fallback
     generating_reading --> post_overview : Reading delivered or hold released
 ```
 
@@ -627,7 +690,7 @@ Single-layer retry ownership (`D-014`): `conversation-brain` never duplicates ve
 
 | Dependency | Endpoints Called | Timeout | Brain Retry Policy | Fallback When Down / Error |
 | :--- | :--- | :-: | :--- | :--- |
-| `messaging-gateway` (`:8001`) | `POST /v1/messages`, `POST /v1/activity/typing`, `GET /v1/users/{ch}/{id}/reachability` | `15s` / `5s` | **0 retries on `Uncertain`** (`REQ-MSG-025`); Part 2+ `Failed`: max 2 retries then text fallback | Part 1 `Failed`/`Window Closed` → `Release Hold`; Part 1 `Uncertain` → optimistic `Commit` + Ops alert; `typing` ignored; `reachability` error drops async notice safely |
+| `messaging-gateway` (`:8001`) | `POST /v1/messages`, `POST /v1/activity/typing`, `GET /v1/users/{ch}/{id}/reachability` | `15s` / `5s` | **0 retries on `Uncertain`** (`REQ-MSG-025`); Part 2+ `Failed`: max 2 retries then text fallback; `outbound_notifications` `Check Reachability` / send 5xx retries with backoff (max 10 → `dead_letter`) | Part 1 `Failed`/`Window Closed` → `Release Hold`; Part 1 `Uncertain` → optimistic `Commit` + Ops alert; `typing` ignored; `crisis_checkin` / `delayed_flow` reachability error drops safely |
 | `voice-speech` (`:8002`) | `POST /v1/tts` *(STT is Gateway-side per `D-013`)* | `185s` | **0 retries** (owned by `voice-speech`) | Auto text fallback for that self-contained part + Ops alert on `Budget Exceeded`/`Service Disabled` |
 | `llm` (`:8003`) | `POST /v1/generate` | `50s` interactive / `130s` long-form (above `llm`'s `45s`/`120s` ceilings) | **0 generic retries**; 1 compaction retry ONLY on `Invalid Input / Limit Exceeded` | `Refused / Blocked by Provider` → safe alternative; `All Providers Failed`/`Formatting Error` (`502`)/`Budget Exceeded`/`Service Disabled` → `Release Hold`, warm apology + Ops alert; `scripture_remedy_enrichment` error → chart facts alone; `SAAR` error → non-fatal (deliver main reading + warning alert) |
 | `astrology-kundli` (`:8005`) | `POST /v1/locations/resolve`, `POST /v1/kundlis`, `GET /v1/kundlis/{id}`, `GET /v1/kundlis/{id}/transits`, `POST /v1/kundlis/{id}/chart-image` | `25s` / `10s` | **0 retries** (backup owned by `astrology-kundli`) | `Not Found` → silently re-create from saved birth details; `Partial Result`/`Image Storage Failed` → proceed with core reading + Ops alert; `Needs Location / Boundary Review` → ask user (0 credits); `Quota`/`Disabled`/`All Failed` → `Release Hold`, warm pause + Ops alert |
@@ -670,6 +733,13 @@ Single-layer retry ownership (`D-014`): `conversation-brain` never duplicates ve
 | `MEDIA_STORAGE_URL` | Yes | `http://media-storage:8007` | Media service base URL |
 | `ALERT_WEBHOOK_URL` | No | `""` | Optional `WebhookAlertSink` (`D-009`) |
 | `LOG_LEVEL` | No | `INFO` | `structlog` level |
+| `ENABLE_WORKERS` | No | `false` | API container runs `false`; dedicated worker uses `conversation_brain.worker_main` (`D-082`) |
+| `TURN_WORKER_CONCURRENCY` | No | `20` | Max concurrent user turns per worker process (`asyncio.Semaphore`, `D-082`) |
+| `READING_CONCURRENCY` | No | `5` | Max concurrent heavy `ReadingOrchestrator` runs per worker process (`D-082`) |
+| `DB_POOL_SIZE` | No | `20` | SQLAlchemy async connection pool size (`D-082`) |
+| `DB_MAX_OVERFLOW` | No | `10` | SQLAlchemy async pool max overflow (`pool_pre_ping=True`, `D-082`) |
+| `WORKER_SHUTDOWN_DRAIN_SEC` | No | `30` | Graceful `SIGTERM` in-flight drain budget before releasing leases (`D-082`) |
+| `STRICT_STAGE_TRANSITIONS` | No | `false` | `true` in pytest (raises on invalid transition); `false` in prod (logs + alerts, `D-082`) |
 
 ### Runtime Config (`service_config` Defaults, Hot-Updatable via `PATCH /v1/admin/config`)
 `default_flow="legacy"`, `tester_flow_overrides={}`, `agent_trial_mode="off"`, `default_language="hinglish"`, `language_auto_switch_streak=2`, `default_reply_mode="voice"`, `english_voice_enabled=false`, `in_chat_birth_form_enabled=true` (Web Form dropped, `D-NA-01`), `consent_decline_cooldown_hours=24`, `auto_confirm_readback_count=2`, `max_city_disambiguation_attempts=2`, `max_free_probes=2` (max 3), `max_free_followups_per_reading=5` (`D-022`), `paid_probe_enabled=true`, `paid_probe_timeout_sec=120`, `post_payment_settle_sec=90`, `hold_heartbeat_interval_sec=60`, `hold_max_ceiling_sec=900`, `voice_fallback_timeout_sec=180`, `voice_part_max_chars=4000`, `context_compaction_threshold_pct=60`, `paywall_daily_cap=3`, `paywall_min_gap_hours=6`, `abuse_handover_strikes=2` (`abuse_window_hours=24`), `underage_cutoff_years=18`, `child_safe_cutoff_years=12`, `crisis_helplines={"self_harm":"14416","emergency":"112","women":"181"}`, `birth_uncertainty_defaults={"morning":"09:00:00","afternoon":"14:00:00","evening":"19:00:00","night":"22:00:00","unknown":"12:00:00","month_only_day":15,"year_only_month_day":"07-01"}` (`D-023`).
@@ -705,9 +775,15 @@ Single-layer retry ownership (`D-014`): `conversation-brain` never duplicates ve
 | 23 | `REQ-CONV-015` | Paid reading holds per-user lock (`active_turn_is_paid=true`) | Turn 2 arrives | Queued in `turn_queue_items`; sends 1 rate-limited (5m) wait notice; processed after Turn 1 finishes |
 | 24 | `REQ-CONV-020` | User has `pending_payment_order_id` and submits 12-char UTR | Turn processed | Calls `orders-payments` `POST /v1/manual-claims`; clears `pending_utr_claim` on `Success`; handles `Duplicate Claim / UTR` politely |
 | 25 | `F-023`, `D-025` | User has 2 voice messages + 1 shared `chart_media_id` (and another user has 0 audio IDs) | `DELETE /v1/admin/users/{id}` called | Cascades `db_brain` PII, calls `media-storage` `batch-delete` ONLY for user-private audio IDs (never `chart_media_id`; skips `batch-delete` when 0 audio IDs) |
+| 26 | `REQ-CONV-027` (`D-082`) | Any of the 10 LLM call sites executes | `llm_client.generate(...)` is called | Instructions & JSON schema load from `domain/prompts/` (`PromptKey` + `.md` + `schemas.py`), zero inline prompt strings exist outside `domain/prompts/`, and `structlog` emits `prompt_id` + `prompt_version` |
+| 27 | `REQ-CONV-028` (`D-082`) | Static copy or buttons are built in `hinglish`, `hindi`, or `english` | `render_reply(key, lang, **vars)` / `domain/copy/buttons.py` runs | All 14 modules use `MessageKey` + JSON templates; missing `hindi`/`english` entries fall back cleanly to `hinglish`; automated validation checks every key, placeholder, and button limit |
+| 28 | `REQ-CONV-029` (`D-082`) | A turn runs through `FlowRunner`, an invalid stage jump is attempted, or paid probe fires | Flow executes under `STRICT_STAGE_TRANSITIONS=true` vs `false` | Declarative `graph_default.py` executes focused `FlowNode`s, emits `NodeTrace` in `structlog`, exports valid Mermaid; invalid transitions raise in strict mode and log+alert in prod; `delayed_flow_use_case` transitions to `FlowStage.PAID_PROBING` |
+| 29 | `REQ-CONV-030` (`D-082`) | User is routed to opt-in `goal_guided` flow | User sends multi-slot birth details + tangent, crisis/consent/payment input, or LLM/guardrail fails | `TurnBrief` (`current_goal`, `collected_slots`, `missing_slots`, `mood`, `language`, `allowed_buttons`) drives multi-slot extraction & detour handling; hard gates stay deterministic; `evaluate_draft` + anti-hallucination guard fall back cleanly to `domain/copy/`; skips duplicate `shadow` overlay |
+| 30 | `REQ-CONV-031` (`D-082`) | Slow LLM/HTTP calls run during turn processing, and REST turns/callbacks arrive | Turn & callback intake run | Slow LLM/HTTP calls execute outside `FOR UPDATE` UoW locks; reading logic is split into focused modules (follow-ups, entitlements, reading delivery); `/v1/turns` & `/v1/callbacks/*` deserialize into transport-agnostic `InboundEvent` |
+| 31 | `REQ-CONV-032` (`D-082`) | `payment-confirmed`/`credits-released` callbacks arrive, or multiple users + heavy readings run on `conversation-brain-worker` | Callbacks crash/retry, concurrent turns run, or `SIGTERM` arrives | Callbacks atomically commit `processed_events` + `outbound_notifications` before external sends; up to `20` distinct users run concurrently while 1 user stays serialized (`SKIP LOCKED`), readings capped at `5`, empty queue backs off `0.1s`→`1.0s`, `SIGTERM` drains up to `30s` and releases leases; Docker/E2E Compose run split worker container |
 
 ---
 
 ## 14. Open Questions
 
-None — all decisions are APPROVED (`D-001`–`D-025`, `D-NA-01`–`D-NA-03`) and all cross-service contracts are aligned.
+None — all decisions are APPROVED (`D-001`–`D-025`, `D-082`, `D-083`, `D-NA-01`–`D-NA-03`) and all cross-service contracts are aligned.

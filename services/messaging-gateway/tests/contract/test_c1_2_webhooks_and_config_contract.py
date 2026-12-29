@@ -355,6 +355,110 @@ async def test_messaging_gateway_19_unknown_channel_404_across_endpoints() -> No
         assert r_alw.status_code == 404
         _assert_error_envelope(r_alw.json())
 
+        # C1.2-fix1#05: omitted channel falls back to DEFAULT_CHANNEL normalizer
+        from types import TracebackType
+
+        from messaging_gateway.application.admin_use_cases import (
+            ManageAllowlistUseCase,
+            ManageBlocklistUseCase,
+        )
+        from messaging_gateway.domain.entities import AllowlistEntry, BlocklistEntry
+
+        stored_blocklist: dict[str, BlocklistEntry] = {}
+        stored_allowlist: dict[str, AllowlistEntry] = {}
+
+        class _FakeBlockRepo:
+            async def upsert(
+                self, channel_user_id: str, reason: str | None, created_by: str
+            ) -> BlocklistEntry:
+                entry = BlocklistEntry(
+                    id="blk_1",
+                    channel_user_id=channel_user_id,
+                    reason=reason,
+                    created_by=created_by,
+                )
+                stored_blocklist[channel_user_id] = entry
+                return entry
+
+            async def remove(self, channel_user_id: str) -> bool:
+                return stored_blocklist.pop(channel_user_id, None) is not None
+
+        class _FakeAllowRepo:
+            async def upsert(
+                self,
+                channel_user_id: str,
+                is_tester: bool,
+                note: str | None,
+                updated_by: str,
+            ) -> AllowlistEntry:
+                entry = AllowlistEntry(
+                    id="alw_1",
+                    channel_user_id=channel_user_id,
+                    is_tester=is_tester,
+                    note=note,
+                    updated_by=updated_by,
+                )
+                stored_allowlist[channel_user_id] = entry
+                return entry
+
+            async def remove(self, channel_user_id: str) -> bool:
+                return stored_allowlist.pop(channel_user_id, None) is not None
+
+        class _FakeAdminUoW:
+            def __init__(self) -> None:
+                self.blocklist = _FakeBlockRepo()
+                self.allowlist = _FakeAllowRepo()
+
+            async def __aenter__(self) -> _FakeAdminUoW:
+                return self
+
+            async def __aexit__(
+                self,
+                exc_type: type[BaseException] | None,
+                exc_val: BaseException | None,
+                exc_tb: TracebackType | None,
+            ) -> None:
+                _ = (exc_type, exc_val, exc_tb)
+
+            async def commit(self) -> None:
+                return None
+
+        app.state.container.manage_blocklist = ManageBlocklistUseCase(
+            lambda: _FakeAdminUoW(),  # type: ignore[arg-type,return-value]
+            registry,
+            default_channel="whatsapp",
+        )
+        app.state.container.manage_allowlist = ManageAllowlistUseCase(
+            lambda: _FakeAdminUoW(),  # type: ignore[arg-type,return-value]
+            registry,
+            default_channel="whatsapp",
+        )
+
+        r_blk_default = await client.post(
+            "/v1/admin/blocklist",
+            headers=ADMIN_HEADERS,
+            json={
+                "action": "add",
+                "channel_user_id": "+91 98765-43210",
+            },
+        )
+        assert r_blk_default.status_code == 200
+        assert r_blk_default.json()["status"] == "Success"
+        assert "919876543210" in stored_blocklist
+
+        r_alw_default = await client.post(
+            "/v1/admin/allowlist",
+            headers=ADMIN_HEADERS,
+            json={
+                "action": "add",
+                "channel_user_id": "+91 98765-43210",
+                "is_tester": True,
+            },
+        )
+        assert r_alw_default.status_code == 200
+        assert r_alw_default.json()["status"] == "Success"
+        assert "919876543210" in stored_allowlist
+
 
 @pytest.mark.asyncio
 async def test_chg_001_same_1_interactive_validation_422_vs_400_and_200() -> None:

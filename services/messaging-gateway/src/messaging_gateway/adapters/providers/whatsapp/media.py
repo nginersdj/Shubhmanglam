@@ -41,15 +41,16 @@ async def resolve_whatsapp_media_download(
     headers = {"Authorization": auth_header}
     try:
         resp = await client.get(url, headers=headers)
-    except httpx.TransportError as exc:
+    # httpx.InvalidURL inherits from Exception, not httpx.HTTPError.
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         logger.warning(
-            "whatsapp_media_resolve_transport_error",
+            "whatsapp_media_resolve_http_error",
             channel="whatsapp",
             error_type=type(exc).__name__,
         )
         return MediaResolveResult(
             ok=False,
-            retryable=True,
+            retryable=not isinstance(exc, httpx.InvalidURL),
             error_code=type(exc).__name__,
             source=None,
         )
