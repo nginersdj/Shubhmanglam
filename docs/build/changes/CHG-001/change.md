@@ -1,6 +1,6 @@
 # CHG-001: Messaging Gateway Provider Isolation
 
-Status: planned
+Status: verified
 Size: Full
 Date: 2026-12-28
 

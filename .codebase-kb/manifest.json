@@ -1,5 +1,5 @@
 {
- "created": "2026-12-29T19:39:00",
+ "created": "2026-12-29T20:52:17",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -757,12 +757,18 @@
     "services/messaging-gateway/src/messaging_gateway/adapters/db/models.py": "184e55eb5e606aad9ac18b22d87cbbdf00c73b2c",
     "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py": "d67c01ce7ca0498421b6104418608e14adb929d9",
     "services/messaging-gateway/src/messaging_gateway/adapters/db/uow.py": "3b8376caf7af219b594692a638731faa2068b1c8",
-    "services/messaging-gateway/src/messaging_gateway/adapters/providers/__init__.py": "edc680b8230b1322d5205210ffa8627d567ce6ec",
-    "services/messaging-gateway/src/messaging_gateway/adapters/providers/fake_whatsapp_adapter.py": "485003899242957a606f7d39e22d684911d8d670",
-    "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp_adapter.py": "a700175790ffdd5d203dd9821c8d160ccd802991"
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/__init__.py": "8c40248eaea46b10631f74e89df5f387a1d6bfd0",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/registry.py": "c8c4c6fffdad4d22d0dd34bb33a9bb0862311418",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/__init__.py": "541dc8fe83de470d3653305e255635f9cb069702",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/adapter.py": "28f4ca6255d974fd653d3d4adc36203b9e1822ce",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/fake.py": "d5d342c7b241e2bfc61264dfc4d0db1e24f1e5a2",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/media.py": "6304f7a8c76f0c2ac9ca6555b2defc73b552d14e",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py": "cb6049b9d0747ee85a23ee26845263ac6ae651ad",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py": "52a714a07049d6e783cabb39805c611d02dd817d",
+    "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/webhook.py": "6f711d25ffe5629435fdb40502d3334987ba4e68"
    },
    "verified": true,
-   "doc_sha1": "f2eef7b11f35e675a4a5fa1380205a656c3e3664"
+   "doc_sha1": "a94a2cae37499bceb9c268907cc1057373ad0f83"
   },
   "modules/messaging-gateway-application": {
    "title": "Messaging Gateway \u2014 Application Layer",
@@ -783,10 +789,10 @@
     "services/messaging-gateway/src/messaging_gateway/application/metrics.py": "9780fd63ba3a87a1da4cc5cd4e4127672c1a9365",
     "services/messaging-gateway/src/messaging_gateway/application/prune_records_use_case.py": "2b619a99f60908a125109678e5ea32ec8647844d",
     "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py": "d241ce690d0b19aa72935112c77f1e1f7d1ff6f9",
-    "services/messaging-gateway/src/messaging_gateway/application/show_activity_use_case.py": "5ecc207706ddbadc5570493560dc63f006edca72"
+    "services/messaging-gateway/src/messaging_gateway/application/show_activity_use_case.py": "f286a254386a82af413728bdb2b4eb3b09d5379b"
    },
    "verified": true,
-   "doc_sha1": "23b72e8580afeaaf6441864bfeb2a22f44f238c8"
+   "doc_sha1": "e611a46a5ab6240f148ba3db9a398ea3225afdc3"
   },
   "modules/messaging-gateway-domain": {
    "title": "Messaging Gateway Domain & Ports",
@@ -821,7 +827,7 @@
    ],
    "files": {
     "services/messaging-gateway/Dockerfile": "512fd62b826162c8f74aebae6e0939d740265ab9",
-    "services/messaging-gateway/README.md": "2cd6336973cde4f5d85acd6f6122d567aca892ee",
+    "services/messaging-gateway/README.md": "20babe46a03715603288dfc6e9e42e67ed081980",
     "services/messaging-gateway/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
     "services/messaging-gateway/pyproject.toml": "db4f3532e1403039db9080011b7ce17cddb78f93",
     "services/messaging-gateway/src/messaging_gateway/__init__.py": "e7e40a5d94b2a39c53df8785ad228cdedf95f9a7",
@@ -839,7 +845,7 @@
     "services/messaging-gateway/src/messaging_gateway/worker/tasks.py": "4135acee9215cd3638377acba82ce5737d4d838e"
    },
    "verified": true,
-   "doc_sha1": "e41cb7d29f26901fadd8ff58084b492a4bae6f47"
+   "doc_sha1": "2d1dcb0d9eac47419a956b8fd2ec56d772d7224b"
   },
   "modules/orders-payments-adapters-1": {
    "title": "Orders-Payments Adapters (Schema, Defaults, Callbacks, Fake UoW)",
@@ -1172,6 +1178,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "449159b961a3dc6fad1944f84f3ce5f0c7c9032d",
+ "repo_commit": "5326cee190abd9e9e8f111c5e8c2dfc1b751b70d",
  "repo_dirty_at_index": true
 }

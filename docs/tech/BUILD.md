@@ -128,12 +128,12 @@
 
 ### CHG-001 — Messaging Gateway Provider Isolation (`C1`, `D-077`, `REQ-MSG-028`)
 
-- [ ] **Task C1.1 — Add domain DTOs, `ChannelAdapterRegistry` & `adapters/providers/whatsapp/` subpackage**
+- [x] **Task C1.1 — Add domain DTOs, `ChannelAdapterRegistry` & `adapters/providers/whatsapp/` subpackage**
   - **Read:** `docs/build/changes/CHG-001/change.md`, `docs/tech/services/messaging-gateway.md`, `docs/tech/contracts/api/messaging-gateway.yaml`
   - **Deliverables:** Add typed `Interactive*Payload`, `SendMessageCommand`, `MediaResolveResult`, and `MediaSourceInfo` in `domain/`; add `ChannelAdapterRegistry` in `adapters/providers/registry.py`; add `adapters/providers/whatsapp/{__init__,adapter,settings,webhook,payloads,media,fake}.py` (`WhatsAppSettings` with `env_prefix="GATEWAY_WHATSAPP__"`, `flow_reply` mapping, `verify_challenge` raising `403`/`405`, structured `MediaResolveResult`, best-effort `mark_read_and_typing`). Purely additive — existing callers keep running until `C1.2`.
   - **Acceptance Tests:** `CHG-001#6`, `CHG-001#7`, `CHG-001#8`.
 
-- [ ] **Task C1.2 — Cut over gateway wiring, `/v1/webhooks/{channel}`, `GATEWAY_WHATSAPP__*` env & tests**
+- [x] **Task C1.2 — Cut over gateway wiring, `/v1/webhooks/{channel}`, `GATEWAY_WHATSAPP__*` env & tests**
   - **Read:** `docs/build/changes/CHG-001/change.md`, `docs/tech/services/messaging-gateway.md`, `docs/tech/contracts/api/messaging-gateway.yaml`
   - **Deliverables:** Update `ports/providers.py` to final `ChannelAdapter` protocol; wire `ChannelAdapterRegistry` and `GatewaySettings.default_channel` (`DEFAULT_CHANNEL`, fail-fast validated at startup, zero `whatsapp_*` fields in `settings.py`) in `bootstrap.py`/`main.py`; cut over `api/router.py` to `/v1/webhooks/{channel}` (`404`/`405`/`403`/`401`); remove WhatsApp logic/fallbacks from `domain/rules.py` and `application/` (`{channel}-voice:` idempotency prefix, optional `channel` hint on admin blocklist/allowlist); remove old `whatsapp_adapter.py` and `fake_whatsapp_adapter.py` (no shims); add `import-linter` rule forbidding `adapters/providers/*` imports outside `bootstrap.py`; update `.env.example`, `docker-compose.yml`, `tests/e2e/docker-compose.e2e.yml`, `tests/e2e/conftest.py:326`, and all 12 locked gateway tests plus a mock second-provider test.
   - **Acceptance Tests:** `CHG-001#1`–`CHG-001#5`, `CHG-001#9`, `CHG-001#10`, `messaging-gateway#19`.

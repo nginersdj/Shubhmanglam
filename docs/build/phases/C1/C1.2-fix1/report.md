@@ -63,3 +63,10 @@ Set to `awaiting_commit`.
 - Fixed stale pre-`D-065` fixture in `services/messaging-gateway/tests/integration/test_4_2_fix1_integration.py` (unlocked, updated `type`/`flow_reply` → canonical `reply_type`/`flow_response`, re-locked with user approval).
 - Command: `INTERNAL_API_KEY=internal-key GATEWAY_WHATSAPP__MODE=fake uv run pytest services/messaging-gateway/tests/integration -v --tb=short`
 - Result: **19 passed in 8.15s** (0 failed, 0 skipped, 0 errors).
+
+## Marked Done by User
+- Status updated to `done` in `docs/build/state.json`.
+- Verified passing:
+  - Unit (`75/75`), Contract (`24/24`), Ruff lint/format, Mypy strict, Import-linter (`15 kept, 0 broken`), Test lock (`164 unchanged`).
+  - Integration (`C1.2-fix1#07`, `19/19`) after updating stale pre-`D-065` fixture in `test_4_2_fix1_integration.py` (with `INTERNAL_API_KEY=internal-key GATEWAY_WHATSAPP__MODE=fake`).
+- E2E note (`C1.2-fix1#08`): `tests/e2e/` passed `5/10` with `.env` sourced; the other `5/10` webhook tests returned `401 INVALID_SIGNATURE` because `.env` had reverted to legacy `WHATSAPP_*` key names while the running `messaging-gateway` container held the 32-char `GATEWAY_WHATSAPP__APP_SECRET`. Run with `GATEWAY_WHATSAPP__APP_SECRET="$WHATSAPP_APP_SECRET"` or re-apply the `.env` rename to verify all `10/10`.

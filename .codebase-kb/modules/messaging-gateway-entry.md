@@ -39,6 +39,7 @@ The FastAPI service exposes health probes, channel webhook endpoints, internal o
 - `GatewayWorkerRunner.start` spawns four polling tasks (`fetch_pending_voice`, `flush_due_bursts`, `dispatch_outbox`, `sweep_stuck_voice`) and optionally `gw-daily-prune` if `self._prune_old_records` is not `None`; `start` is a no-op if `self._tasks` is already non-empty. [services/messaging-gateway/src/messaging_gateway/worker/runner.py:105-149]
 - `GatewayWorkerRunner.stop` sets `_stop_event`, cancels all tasks, awaits `asyncio.gather(*self._tasks, return_exceptions=True)`, and clears `self._tasks`. [services/messaging-gateway/src/messaging_gateway/worker/runner.py:151-157]
 - The API controller and background worker package initializers contain module docstrings only. [services/messaging-gateway/src/messaging_gateway/api/__init__.py:1-1] [services/messaging-gateway/src/messaging_gateway/worker/__init__.py:1-1]
+- The service README documents migration (`uv run --directory services/messaging-gateway alembic upgrade head`), Docker Compose (`docker compose up -d --build messaging-gateway`), local `uvicorn` startup (`uv run uvicorn --factory messaging_gateway.main:create_app --host 0.0.0.0 --port 8001`), and test/lint commands (`pytest`, `ruff`, `mypy`, `lint-imports`, `docker compose config -q`). [services/messaging-gateway/README.md:68-106]
 
 ## 3. Public interface
 
@@ -123,6 +124,8 @@ All settings are defined on `GatewaySettings` with `model_config = SettingsConfi
 | `alert_webhook_url` | `""` | [services/messaging-gateway/src/messaging_gateway/settings.py:22-22] |
 | `log_level` | `"INFO"` | [services/messaging-gateway/src/messaging_gateway/settings.py:23-23] |
 
+The service README also documents adapter-level `GATEWAY_WHATSAPP__MODE`, `GATEWAY_WHATSAPP__API_BASE_URL`, `GATEWAY_WHATSAPP__API_VERSION`, `GATEWAY_WHATSAPP__TIMEOUT_SEC`, `GATEWAY_WHATSAPP__PHONE_NUMBER_ID`, `GATEWAY_WHATSAPP__ACCESS_TOKEN`, `GATEWAY_WHATSAPP__APP_SECRET`, `GATEWAY_WHATSAPP__VERIFY_TOKEN`, and `GATEWAY_WHATSAPP__FAKE_MEDIA_BASE_URL` settings. [services/messaging-gateway/README.md:53-61]
+
 ## 8. Errors and edge cases handled
 
 - `build_container` raises `ValueError` when `default_channel` (defaulting to `"whatsapp"`) is not registered in the `adapter_registry`. [services/messaging-gateway/src/messaging_gateway/bootstrap.py:122-127]
@@ -144,3 +147,4 @@ All settings are defined on `GatewaySettings` with `model_config = SettingsConfi
 - UNKNOWN: exact behaviour of `shared.auth.verify_internal_api_key`, `shared.auth.verify_admin_api_key`, `shared.errors.register_exception_handlers`, and `shared.config_store.RuntimeConfigStore` (defined outside this shard in `libs/shared`).
 - UNKNOWN: `GatewaySettings.log_level` is declared in `settings.py` but not passed to `configure_logging("messaging-gateway")` in `main.py`. [services/messaging-gateway/src/messaging_gateway/settings.py:23-23] [services/messaging-gateway/src/messaging_gateway/main.py:31-31]
 - UNKNOWN: PATCH `/v1/admin/config` accepts an untyped `dict[str, Any]` at the router boundary; schema validation happens inside the application use case (outside this shard). [services/messaging-gateway/src/messaging_gateway/api/admin_router.py:50-58]
+- Deferred items noted in the service README are full-stack `docker compose up` E2E verification across all 7 services and human verification against the real Meta WhatsApp Cloud API. [services/messaging-gateway/README.md:20-22]

@@ -12,7 +12,7 @@
     "P8": { "status": "verified" },
     "P9": { "status": "verified" },
     "P10": { "status": "verified" },
-    "C1": { "status": "in_progress" },
+    "C1": { "status": "verified" },
     "C2": { "status": "todo" }
   },
   "tasks": {
@@ -67,6 +67,6 @@
     "C2.3a": { "status": "todo", "round": 0, "base_commit": null },
     "C2.3b": { "status": "todo", "round": 0, "base_commit": null },
     "C2.4": { "status": "todo", "round": 0, "base_commit": null },
-    "C1.2-fix1": { "status": "awaiting_commit", "round": 2, "base_commit": "449159b961a3dc6fad1944f84f3ce5f0c7c9032d" }
+    "C1.2-fix1": { "status": "done", "round": 2, "base_commit": "449159b961a3dc6fad1944f84f3ce5f0c7c9032d", "commit": "5326cee190abd9e9e8f111c5e8c2dfc1b751b70d" }
   }
 }

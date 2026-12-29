@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2026-12-29 5326cee C1.2 fix1 done
+- files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/messaging-gateway-application.md, .codebase-kb/modules/messaging-gateway-domain.md, .codebase-kb/modules/messaging-gateway-entry.md, .env.example, docs/build/changes/CHG-002/change.md, docs/build/dag.json, docs/build/phases/C1/C1.2-fix1/cases.md, docs/build/phases/C1/C1.2-fix1/plan.md, docs/build/phases/C1/C1.2-fix1/report.md, docs/build/phases/C1/verify.md (+20 more)
+
 ## 2026-12-29 449159b Updated C1.2
 - files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/platform.md, .env.example, docker-compose.yml, docs/brain-chat-changes.md, docs/build/phases/C1/C1.1/cases.md, docs/build/phases/C1/C1.1/plan.md, docs/build/phases/C1/C1.1/report.md, docs/build/phases/C1/C1.2/cases.md, docs/build/phases/C1/C1.2/plan.md, docs/build/phases/C1/C1.2/report.md (+54 more)
 
