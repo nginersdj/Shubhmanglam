@@ -12,7 +12,8 @@ from shared.logging import get_logger
 
 from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import DelayedFlowJob
-from conversation_brain.domain.state_machine import DelayedJobStatus
+from conversation_brain.domain.flows.transitions import StageTransitionGuard
+from conversation_brain.domain.state_machine import DelayedJobStatus, FlowStage
 from conversation_brain.ports.clients import MessagingGatewayClient
 from conversation_brain.ports.repositories import BrainUnitOfWork
 
@@ -43,12 +44,14 @@ class DelayedFlowUseCase:
         gateway_client: MessagingGatewayClient,
         reading_orchestrator: PostPaymentReadingStarter,
         config_store: RuntimeConfigStore,
+        stage_guard: StageTransitionGuard | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._uow_factory = uow_factory
         self._gateway_client = gateway_client
         self._reading_orchestrator = reading_orchestrator
         self._config_store = config_store
+        self._stage_guard = stage_guard or StageTransitionGuard(strict=False)
         self._clock = clock
 
     async def run_due_jobs(self, *, limit: int = 20) -> int:
@@ -147,6 +150,14 @@ class DelayedFlowUseCase:
                     text=render_reply(MessageKey.PROBING_PAID_PROBE).text,
                 )
                 async with self._uow_factory() as uow:
+                    locked_state = await uow.states.get_for_update(job.user_id)
+                    if locked_state is not None:
+                        self._stage_guard.transition(
+                            locked_state,
+                            FlowStage.PAID_PROBING,
+                            reason="post_payment_paid_probe",
+                        )
+                        await uow.states.save(locked_state)
                     await uow.delayed_jobs.create(
                         DelayedFlowJob(
                             job_id=generate_id("djob_"),

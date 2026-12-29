@@ -181,3 +181,31 @@ class LlmError(BrainError):
             code=code,
             details=details,
         )
+
+
+class InvalidStageTransitionError(BrainError):
+    """Raised when STRICT_STAGE_TRANSITIONS=true and a transition is disallowed."""
+
+    def __init__(
+        self,
+        *,
+        source: str,
+        target: str,
+        reason: str = "",
+        user_id: str | None = None,
+    ) -> None:
+        msg = f"Invalid stage transition: {source} -> {target}"
+        if reason:
+            msg = f"{msg} ({reason})"
+        super().__init__(
+            http_status=409,
+            domain_status="Invalid Stage Transition",
+            message=msg,
+            code="INVALID_STAGE_TRANSITION",
+            details={
+                "source": source,
+                "target": target,
+                "reason": reason,
+                "user_id": user_id,
+            },
+        )

@@ -1,5 +1,5 @@
 {
- "created": "2026-12-30T01:59:56",
+ "created": "2026-12-30T02:47:11",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -379,8 +379,8 @@
     "services/conversation-brain/src/conversation_brain/application/hold_settlement_outbox_use_case.py": "399edaef185e17d521026f6ce333028d30bbaeb0",
     "services/conversation-brain/src/conversation_brain/application/payment_confirmed_use_case.py": "70469efbaaadef438f871122172d443232f57f06"
    },
-   "verified": true,
-   "doc_sha1": "9f88ffb65b2999d6c8e8aef49fb9786afb53d210"
+   "verified": false,
+   "doc_sha1": "93d09ba43e893f29e13e8900201301a65bb6f233"
   },
   "modules/conversation-brain-application-2": {
    "title": "Conversation Brain \u2014 ProcessTurnUseCase",
@@ -389,10 +389,10 @@
     "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "2c694470e136511846f9e6dfe1511282af3a53bf"
+    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "9d56ed9fac8263a6e71b1455982b2da5236ad239"
    },
    "verified": true,
-   "doc_sha1": "56bfd521db1361afb599dbab532bf9eb358cb6e5"
+   "doc_sha1": "4f45926ebadaeb5ce559c9c948c915d7fe141b21"
   },
   "modules/conversation-brain-application-3": {
    "title": "Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial)",
@@ -497,7 +497,7 @@
    ],
    "files": {
     "services/conversation-brain/Dockerfile": "aa89eee66966e591291e8e9ed6e6a704ee472f47",
-    "services/conversation-brain/README.md": "aa4e247a7549c222273241d37d7cc10908b0de14",
+    "services/conversation-brain/README.md": "3d9f2d82eb59e636d58a23d3e504a2105f368a13",
     "services/conversation-brain/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
     "services/conversation-brain/pyproject.toml": "7d626bb6fd9c65556395c3f7dc1323c608728b2c",
     "services/conversation-brain/src/conversation_brain/__init__.py": "7684d35ac94478710dc89ae62f6e6728355756d4",
@@ -1178,6 +1178,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "2e1ff4446ca806b7f5aad23f98fdd0c8887d9a9d",
+ "repo_commit": "5b2094d7a43dd3fbd4d0176e411d48643fb01130",
  "repo_dirty_at_index": true
 }

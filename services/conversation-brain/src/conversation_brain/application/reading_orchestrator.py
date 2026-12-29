@@ -17,6 +17,15 @@ from shared.logging import get_logger
 
 from conversation_brain.application.birth_collection_service import TurnReply
 from conversation_brain.application.compaction_service import CompactionService
+from conversation_brain.application.entitlement_service import (
+    EntitlementService,
+    build_precautionary_prompt,
+    resolve_entitled_action,
+    resolve_requested_action,
+)
+from conversation_brain.application.followup_service import (
+    FollowUpService,
+)
 from conversation_brain.domain.compaction_rules import estimate_message_tokens
 from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import (
@@ -34,7 +43,7 @@ from conversation_brain.domain.errors import (
     OrdersPermanentError,
     OrdersTransientError,
 )
-from conversation_brain.domain.paywall_rules import evaluate_paywall_pitch
+from conversation_brain.domain.flows.transitions import StageTransitionGuard
 from conversation_brain.domain.probing_rules import (
     detect_topic,
     evaluate_probing_turn,
@@ -44,8 +53,6 @@ from conversation_brain.domain.probing_rules import (
 )
 from conversation_brain.domain.reading_rules import (
     build_fetched_chart_context,
-    build_followup_chat_prompt,
-    build_followup_classifier_prompt,
     build_last_reading_cache,
     build_reading_prompt,
     build_saar_prompt,
@@ -93,41 +100,11 @@ class ReadingExecutionRequest:
     topic: str
 
 
-def _resolve_requested_action(profile: BirthProfile) -> str:
-    return (
-        "profile_unlock_and_reading"
-        if profile.relationship != "self"
-        else "deep_question"
-    )
-
-
-def _resolve_entitled_action(ent: EntitlementCheckResult, requested_action: str) -> str:
-    return (
-        "deep_question"
-        if ent.profile_already_unlocked
-        else str(ent.resolved_action_type or requested_action)
-    )
-
-
-def _build_precautionary_prompt(credits_required: int) -> str:
-    return render_reply(
-        MessageKey.PAYMENTS_PRECAUTIONARY_READING_PROMPT,
-        credits_required=credits_required,
-    ).text
-
-
 def _extract_llm_text(response: dict[str, Any]) -> str:
     val = response.get("result_text")
     if val is None:
         val = response.get("text")
     return str(val or "").strip()
-
-
-def _extract_llm_json(response: dict[str, Any]) -> dict[str, Any] | None:
-    val = response.get("result_json")
-    if not isinstance(val, dict):
-        val = response.get("structured_output")
-    return val if isinstance(val, dict) else None
 
 
 class ReadingOrchestrator:
@@ -146,6 +123,9 @@ class ReadingOrchestrator:
         alert_sink: AlertSink,
         config_store: RuntimeConfigStore,
         voice_client: VoiceSpeechClient | None = None,
+        stage_guard: StageTransitionGuard | None = None,
+        followup_service: FollowUpService | None = None,
+        entitlement_service: EntitlementService | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._uow_factory = uow_factory
@@ -158,7 +138,30 @@ class ReadingOrchestrator:
         self._alert_sink = alert_sink
         self._config_store = config_store
         self._voice_client = voice_client
+        self._stage_guard = stage_guard or StageTransitionGuard(
+            strict=False, alert_sink=alert_sink
+        )
+        self._followup_service = followup_service or FollowUpService(
+            llm_client=llm_client,
+            alert_sink=alert_sink,
+            config_store=config_store,
+        )
+        self._entitlement_service = entitlement_service or EntitlementService(
+            orders_client=orders_client,
+            alert_sink=alert_sink,
+            config_store=config_store,
+            stage_guard=self._stage_guard,
+            clock=clock,
+        )
         self._clock = clock
+
+    @property
+    def followup_service(self) -> FollowUpService:
+        return self._followup_service
+
+    @property
+    def entitlement_service(self) -> EntitlementService:
+        return self._entitlement_service
 
     async def handle_probing_turn(
         self,
@@ -179,7 +182,13 @@ class ReadingOrchestrator:
         state.probing_state_json = decision.updated_state
 
         if not decision.should_stop:
-            state.stage = FlowStage.PROBING
+            self._stage_guard.transition(
+                state,
+                FlowStage.PROBING,
+                reason="probing_continue",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+            )
             logger.info(
                 "probing_question_sent",
                 trace_id=item.trace_id,
@@ -201,7 +210,13 @@ class ReadingOrchestrator:
                 topic=decision.topic,
             )
 
-        state.stage = FlowStage.GENERATING_READING
+        self._stage_guard.transition(
+            state,
+            FlowStage.GENERATING_READING,
+            reason="probing_completed",
+            trace_id=item.trace_id,
+            turn_id=item.turn_id,
+        )
         logger.info(
             "probing_completed",
             trace_id=item.trace_id,
@@ -255,18 +270,19 @@ class ReadingOrchestrator:
 
         # Step 1: In-context follow-up classifier (0 credits when under cap / unlimited)
         ctx = state.fetched_chart_context_json
-        if isinstance(ctx, dict) and self._llm_client is not None:
+        if isinstance(ctx, dict) and self._followup_service.has_llm:
             used = int(ctx.get("free_followups_used") or 0)
-            under_cap = max_free_followups == 0 or used < max_free_followups
-            if under_cap:
-                is_followup = await self._classify_followup(
-                    question=text,
+            if self._followup_service.is_under_cap(
+                ctx, max_free_followups=max_free_followups
+            ):
+                verdict = await self._followup_service.classify(
+                    text=text,
                     chart_context=ctx,
                     trace_id=item.trace_id,
                     turn_id=item.turn_id,
                 )
-                if is_followup:
-                    answer = await self._answer_followup(
+                if verdict.is_in_context_followup:
+                    answer = await self._followup_service.answer(
                         question=text,
                         chart_context=ctx,
                         language=user.language,
@@ -297,22 +313,6 @@ class ReadingOrchestrator:
             topic=None,
         )
 
-    async def _emit_entitlement_failed_alert(
-        self,
-        *,
-        message: str,
-        context: dict[str, Any],
-    ) -> None:
-        await self._alert_sink.emit(
-            AlertPayload(
-                service="conversation-brain",
-                severity="error",
-                category="orders_entitlement_failed",
-                message=message,
-                context=context,
-            )
-        )
-
     async def _check_entitlement_and_prompt(
         self,
         *,
@@ -332,34 +332,33 @@ class ReadingOrchestrator:
                 None,
             )
 
-        requested_action = _resolve_requested_action(profile)
+        requested_action = resolve_requested_action(profile)
         try:
-            ent = await self._orders_client.check_entitlement(
+            ent = await self._entitlement_service.check_entitlement(
                 user_id=user.user_id,
                 action_type=requested_action,
                 profile_id=profile.profile_id,
                 trace_id=item.trace_id,
                 turn_id=item.turn_id,
             )
-        except (OrdersConflictError, OrdersTransientError, OrdersPermanentError) as exc:
-            await self._emit_entitlement_failed_alert(
-                message=f"Entitlement check failed: {exc.domain_status}",
-                context={
-                    "trace_id": item.trace_id,
-                    "turn_id": item.turn_id,
-                    "user_id": user.user_id,
-                },
-            )
+        except (OrdersConflictError, OrdersTransientError, OrdersPermanentError):
             return (
                 TurnReply(
                     text=render_reply(MessageKey.PAYMENTS_ENTITLEMENT_CHECK_ERROR).text
                 ),
                 None,
             )
+        if ent is None:
+            return (
+                TurnReply(
+                    text=render_reply(MessageKey.PROBING_WELCOME_ASK_QUESTION).text
+                ),
+                None,
+            )
 
         if not ent.eligible:
             return (
-                await self._handle_insufficient_credits(
+                await self._entitlement_service.handle_insufficient_credits(
                     user=user,
                     state=state,
                     item=item,
@@ -369,9 +368,9 @@ class ReadingOrchestrator:
             )
 
         resolved_topic = topic or detect_topic(text)
-        action_type = _resolve_entitled_action(ent, requested_action)
+        action_type = resolve_entitled_action(ent, requested_action)
         return (
-            self._stage_precautionary_prompt(
+            self._entitlement_service.stage_precautionary_prompt(
                 user=user,
                 state=state,
                 profile=profile,
@@ -382,143 +381,6 @@ class ReadingOrchestrator:
                 credits_required=ent.credits_required,
             ),
             None,
-        )
-
-    async def _handle_insufficient_credits(
-        self,
-        *,
-        user: UserAccount,
-        state: ConversationState,
-        item: TurnQueueItem,
-        text: str,
-    ) -> TurnReply:
-        """Apply paywall anti-spam cadence and optionally start a payment link."""
-        assert self._orders_client is not None
-        now = self._clock()
-        daily_cap = int(await self._config_store.get("paywall_daily_cap"))
-        min_gap_hours = int(await self._config_store.get("paywall_min_gap_hours"))
-        decision = evaluate_paywall_pitch(
-            text=text,
-            now=now,
-            paywall_pitches_today=state.paywall_pitches_today,
-            paywall_pitch_date_ist=state.paywall_pitch_date_ist,
-            last_paywall_pitch_at=state.last_paywall_pitch_at,
-            non_ack_turns_since_pitch=state.non_ack_turns_since_pitch,
-            paywall_daily_cap=daily_cap,
-            paywall_min_gap_hours=min_gap_hours,
-        )
-        state.paywall_pitches_today = decision.updated_pitches_today
-        state.paywall_pitch_date_ist = decision.updated_pitch_date_ist
-        state.non_ack_turns_since_pitch = decision.updated_non_ack_turns
-        state.pending_payment_question = text
-
-        if not decision.allow_pitch:
-            logger.info(
-                "paid_reading_paywall_suppressed",
-                trace_id=item.trace_id,
-                turn_id=item.turn_id,
-                user_id=user.user_id,
-                stage=state.stage.value,
-                status=decision.reason,
-            )
-            return TurnReply(
-                text=render_reply(MessageKey.PAYMENTS_PAYWALL_SUPPRESSED).text
-            )
-
-        state.last_paywall_pitch_at = now
-        offers: list[dict[str, Any]] = []
-        try:
-            offers = await self._orders_client.get_catalog_offers(
-                user_id=user.user_id,
-                trace_id=item.trace_id,
-            )
-        except (OrdersConflictError, OrdersTransientError, OrdersPermanentError):
-            offers = []
-
-        payment_url: str | None = None
-        if offers:
-            first_offer = offers[0]
-            pack_id = str(first_offer.get("pack_id") or first_offer.get("id") or "")
-            if pack_id:
-                try:
-                    started = await self._orders_client.start_payment(
-                        user_id=user.user_id,
-                        pack_id=pack_id,
-                        idempotency_key=f"pay:{item.turn_id}",
-                        trace_id=item.trace_id,
-                    )
-                    raw_url = started.get("payment_url")
-                    if isinstance(raw_url, str) and raw_url.strip():
-                        payment_url = raw_url.strip()
-                    payment_mode = started.get("payment_mode") or started.get("mode")
-                    if payment_mode == "manual_upi":
-                        oid = started.get("order_id")
-                        if isinstance(oid, str) and oid.strip():
-                            state.pending_payment_order_id = oid.strip()
-                            state.pending_utr_claim = True
-                            merged_sheet = dict(state.live_sheet_json or {})
-                            merged_sheet["pending_payment_pack_id"] = pack_id
-                            state.live_sheet_json = merged_sheet
-                except (
-                    OrdersConflictError,
-                    OrdersTransientError,
-                    OrdersPermanentError,
-                ):
-                    payment_url = None
-
-        logger.info(
-            "paid_reading_paywall_pitched",
-            trace_id=item.trace_id,
-            turn_id=item.turn_id,
-            user_id=user.user_id,
-            stage=state.stage.value,
-            status="insufficient_credits",
-        )
-        if payment_url:
-            return TurnReply(
-                text=render_reply(
-                    MessageKey.PAYMENTS_PAYWALL_WITH_LINK,
-                    payment_url=payment_url,
-                ).text
-            )
-        return TurnReply(
-            text=render_reply(MessageKey.PAYMENTS_PAYWALL_INSUFFICIENT_CREDITS).text
-        )
-
-    def _stage_precautionary_prompt(
-        self,
-        *,
-        user: UserAccount,
-        state: ConversationState,
-        profile: BirthProfile,
-        item: TurnQueueItem,
-        text: str,
-        topic: str,
-        action_type: str,
-        credits_required: int,
-    ) -> TurnReply:
-        """Persist pending precautionary confirmation and return interactive reply."""
-        state.pending_precautionary_json = {
-            "action_type": action_type,
-            "credits_required": credits_required,
-            "profile_id": profile.profile_id,
-            "question": text,
-            "topic": topic,
-        }
-        state.stage = FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
-        logger.info(
-            "precautionary_notice_sent",
-            trace_id=item.trace_id,
-            turn_id=item.turn_id,
-            user_id=user.user_id,
-            stage=FlowStage.AWAITING_PRECAUTIONARY_CONFIRM.value,
-            status="awaiting_confirm",
-        )
-        prompt = _build_precautionary_prompt(credits_required)
-        return TurnReply(
-            text=prompt,
-            message_type="interactive",
-            interactive=precautionary_buttons(prompt),
         )
 
     async def handle_precautionary_reply(
@@ -534,7 +396,13 @@ class ReadingOrchestrator:
         """Handle Confirm / Cancel for a pending paid reading precautionary notice."""
         pending = state.pending_precautionary_json
         if not isinstance(pending, dict):
-            state.stage = FlowStage.POST_OVERVIEW
+            self._stage_guard.transition(
+                state,
+                FlowStage.POST_OVERVIEW,
+                reason="precautionary_none_pending",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+            )
             return (
                 TurnReply(
                     text=render_reply(MessageKey.BIRTH_PRECAUTIONARY_NONE_PENDING).text
@@ -545,7 +413,13 @@ class ReadingOrchestrator:
         choice = parse_precautionary_choice(text, interactive_reply)
         if choice == "cancel":
             state.pending_precautionary_json = None
-            state.stage = FlowStage.POST_OVERVIEW
+            self._stage_guard.transition(
+                state,
+                FlowStage.POST_OVERVIEW,
+                reason="precautionary_cancelled",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+            )
             logger.info(
                 "precautionary_cancelled",
                 trace_id=item.trace_id,
@@ -580,7 +454,13 @@ class ReadingOrchestrator:
             profile = await uow.profiles.get_by_id(user.active_profile_id)
         if profile is None:
             state.pending_precautionary_json = None
-            state.stage = FlowStage.POST_OVERVIEW
+            self._stage_guard.transition(
+                state,
+                FlowStage.POST_OVERVIEW,
+                reason="precautionary_profile_not_found",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+            )
             return (
                 TurnReply(
                     text=render_reply(MessageKey.PROBING_READING_PROFILE_NOT_FOUND).text
@@ -593,7 +473,13 @@ class ReadingOrchestrator:
         topic = str(pending.get("topic") or detect_topic(question))
 
         state.pending_precautionary_json = None
-        state.stage = FlowStage.GENERATING_READING
+        self._stage_guard.transition(
+            state,
+            FlowStage.GENERATING_READING,
+            reason="precautionary_confirmed",
+            trace_id=item.trace_id,
+            turn_id=item.turn_id,
+        )
         logger.info(
             "precautionary_confirmed",
             trace_id=item.trace_id,
@@ -844,10 +730,17 @@ class ReadingOrchestrator:
                             await uow.notified_released_holds.record(hold_id)
                         st = await uow.states.get_for_update(req.user.user_id)
                         if st is not None and st.stage == FlowStage.GENERATING_READING:
-                            st.stage = (
+                            target_stage = (
                                 FlowStage.POST_OVERVIEW
                                 if st.has_received_free_overview
                                 else FlowStage.PROBING
+                            )
+                            self._stage_guard.transition(
+                                st,
+                                target_stage,
+                                reason="reading_aborted_hold_expired",
+                                trace_id=req.item.trace_id,
+                                turn_id=req.item.turn_id,
                             )
                             await uow.states.save(st)
                         await uow.commit()
@@ -1222,7 +1115,13 @@ class ReadingOrchestrator:
                 if st is not None:
                     if req.action_type == "initial_overview":
                         st.has_received_free_overview = True
-                    st.stage = FlowStage.POST_OVERVIEW
+                    self._stage_guard.transition(
+                        st,
+                        FlowStage.POST_OVERVIEW,
+                        reason="reading_completed",
+                        trace_id=req.item.trace_id,
+                        turn_id=req.item.turn_id,
+                    )
                     st.probing_state_json = {}
                     st.last_reading_cache_json = build_last_reading_cache(
                         parts=parts,
@@ -1413,35 +1312,28 @@ class ReadingOrchestrator:
         if profile is None:
             return
 
-        requested_action = _resolve_requested_action(profile)
+        requested_action = resolve_requested_action(profile)
         topic = detect_topic(question)
         trace_id = generate_id("trc_")
 
         ent: EntitlementCheckResult | None = None
         if self._orders_client is not None:
             try:
-                ent = await self._orders_client.check_entitlement(
+                ent = await self._entitlement_service.check_entitlement(
                     user_id=user_id,
                     action_type=requested_action,
                     profile_id=profile.profile_id,
                     trace_id=trace_id,
+                    extra_context={
+                        "job_id": job_id,
+                        "profile_id": profile.profile_id,
+                    },
                 )
             except (
                 OrdersConflictError,
                 OrdersTransientError,
                 OrdersPermanentError,
-            ) as exc:
-                await self._emit_entitlement_failed_alert(
-                    message=(
-                        f"Post-payment entitlement check failed: {exc.domain_status}"
-                    ),
-                    context={
-                        "trace_id": trace_id,
-                        "user_id": user_id,
-                        "job_id": job_id,
-                        "profile_id": profile.profile_id,
-                    },
-                )
+            ):
                 await self._gateway_client.send_message(
                     channel=user.channel,
                     channel_user_id=user.channel_user_id,
@@ -1464,7 +1356,7 @@ class ReadingOrchestrator:
             return
 
         action_type = (
-            _resolve_entitled_action(ent, requested_action)
+            resolve_entitled_action(ent, requested_action)
             if ent is not None
             else requested_action
         )
@@ -1482,11 +1374,16 @@ class ReadingOrchestrator:
                         "question": question,
                         "topic": topic,
                     }
-                    st.stage = FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
+                    self._stage_guard.transition(
+                        st,
+                        FlowStage.AWAITING_PRECAUTIONARY_CONFIRM,
+                        reason="post_payment_precautionary",
+                        trace_id=trace_id,
+                    )
                     await uow.states.save(st)
                 await uow.commit()
 
-            prompt = _build_precautionary_prompt(credits_required)
+            prompt = build_precautionary_prompt(credits_required)
             await self._gateway_client.send_message(
                 channel=user.channel,
                 channel_user_id=user.channel_user_id,
@@ -1724,10 +1621,15 @@ class ReadingOrchestrator:
         async with self._uow_factory() as uow:
             st = await uow.states.get_for_update(user_id)
             if st is not None and st.stage == FlowStage.GENERATING_READING:
-                st.stage = (
+                target_stage = (
                     FlowStage.POST_OVERVIEW
                     if st.has_received_free_overview
                     else FlowStage.PROBING
+                )
+                self._stage_guard.transition(
+                    st,
+                    target_stage,
+                    reason="reading_reset_after_abort",
                 )
                 await uow.states.save(st)
             await uow.commit()
@@ -1747,79 +1649,6 @@ class ReadingOrchestrator:
             text=text,
             turn_id=item.turn_id,
         )
-
-    async def _classify_followup(
-        self,
-        *,
-        question: str,
-        chart_context: dict[str, Any],
-        trace_id: str,
-        turn_id: str,
-    ) -> bool:
-        assert self._llm_client is not None
-        prompt, inputs = build_followup_classifier_prompt(
-            question=question,
-            chart_context=chart_context,
-        )
-        logger.info(
-            "llm_prompt_invoked",
-            **prompt.log_fields(),
-            trace_id=trace_id,
-            turn_id=turn_id,
-        )
-        try:
-            resp = await self._llm_client.generate(
-                task_type=prompt.task_type,
-                instructions=prompt.instructions,
-                inputs=inputs,
-                expected_output_format=prompt.expected_output_format,
-                output_schema=prompt.output_schema,
-                trace_id=trace_id,
-                turn_id=turn_id,
-            )
-        except Exception:
-            return False
-        parsed = _extract_llm_json(resp)
-        if not parsed:
-            return False
-        return bool(parsed.get("is_in_context_followup", False))
-
-    async def _answer_followup(
-        self,
-        *,
-        question: str,
-        chart_context: dict[str, Any],
-        language: str,
-        trace_id: str,
-        turn_id: str,
-    ) -> str:
-        assert self._llm_client is not None
-        prompt, inputs = build_followup_chat_prompt(
-            question=question,
-            chart_context=chart_context,
-            language=language,
-        )
-        logger.info(
-            "llm_prompt_invoked",
-            **prompt.log_fields(),
-            trace_id=trace_id,
-            turn_id=turn_id,
-        )
-        try:
-            resp = await self._llm_client.generate(
-                task_type=prompt.task_type,
-                instructions=prompt.instructions,
-                inputs=inputs,
-                expected_output_format=prompt.expected_output_format,
-                trace_id=trace_id,
-                turn_id=turn_id,
-            )
-            return (
-                _extract_llm_text(resp)
-                or render_reply(MessageKey.PROBING_READING_FOLLOWUP_FALLBACK).text
-            )
-        except Exception:
-            return render_reply(MessageKey.PROBING_READING_FOLLOWUP_ERROR).text
 
     async def _load_prompt_history(
         self,

@@ -453,8 +453,8 @@ async def test_c2_2_06_delayed_flow_paid_probe_uses_copy_catalog_without_llm() -
     # Confirm the sent text matches the paid probe template from domain/copy/.
     assert sent_text == render_reply(MessageKey.PROBING_PAID_PROBE, "hinglish").text
     assert "chinta" in sent_text.lower() or "chintit" in sent_text.lower()
-    # FlowStage remains untouched in C2.2 (PAID_PROBING wiring is C2.3a).
-    assert store.states[uid].stage == FlowStage.POST_OVERVIEW
+    # C2.3a wires FlowStage.PAID_PROBING when paid probe is sent.
+    assert store.states[uid].stage == FlowStage.PAID_PROBING
 
 
 def test_c2_2_07_safety_and_money_gate_copy_preserves_helplines_and_semantics() -> None:

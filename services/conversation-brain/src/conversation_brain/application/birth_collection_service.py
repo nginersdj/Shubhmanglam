@@ -38,6 +38,7 @@ from conversation_brain.domain.errors import (
     OrdersPermanentError,
     OrdersTransientError,
 )
+from conversation_brain.domain.flows.transitions import StageTransitionGuard
 from conversation_brain.domain.probing_rules import (
     build_interactive_buttons,
     parse_precautionary_choice,
@@ -70,10 +71,14 @@ class BirthCollectionService:
         astrology_client: AstrologyClient | None,
         orders_client: OrdersClient | None,
         alert_sink: AlertSink,
+        stage_guard: StageTransitionGuard | None = None,
     ) -> None:
         self._astrology_client = astrology_client
         self._orders_client = orders_client
         self._alert_sink = alert_sink
+        self._stage_guard = stage_guard or StageTransitionGuard(
+            strict=False, alert_sink=alert_sink
+        )
 
     async def handle_birth_collection(
         self,
@@ -143,7 +148,11 @@ class BirthCollectionService:
         profile = await uow.profiles.get_by_id(profile_id) if profile_id else None
         if profile is None or not candidates:
             state.pending_city_candidates_json = None
-            state.stage = FlowStage.BIRTH_COLLECTION
+            self._stage_guard.transition(
+                state,
+                FlowStage.BIRTH_COLLECTION,
+                reason="city_disambiguation_missing_candidates",
+            )
             return TurnReply(text=render_reply(MessageKey.BIRTH_CITY_REPROMPT).text)
 
         chosen_idx = parse_city_choice(text, interactive_reply, len(candidates))
@@ -166,7 +175,11 @@ class BirthCollectionService:
         profile.longitude = float(chosen.get("longitude") or 0.0)
         profile.timezone = str(chosen.get("timezone") or "Asia/Kolkata")
         state.pending_city_candidates_json = None
-        state.stage = FlowStage.BIRTH_COLLECTION
+        self._stage_guard.transition(
+            state,
+            FlowStage.BIRTH_COLLECTION,
+            reason="city_disambiguation_resolved",
+        )
 
         if _profile_has_required_fields(profile):
             profile.confirmation_status = ProfileConfirmStatus.PENDING_CONFIRM.value
@@ -205,7 +218,11 @@ class BirthCollectionService:
         )
         await uow.profiles.create(profile)
         user.active_profile_id = profile.profile_id
-        state.stage = FlowStage.BIRTH_COLLECTION
+        self._stage_guard.transition(
+            state,
+            FlowStage.BIRTH_COLLECTION,
+            reason="new_family_profile",
+        )
 
         return await self._collect_and_progress(
             uow,
@@ -252,7 +269,11 @@ class BirthCollectionService:
                 text=render_reply(MessageKey.BIRTH_EDIT_ASK_WHICH_FIELD).text
             )
         if profile.latitude is None or profile.longitude is None:
-            state.stage = FlowStage.BIRTH_COLLECTION
+            self._stage_guard.transition(
+                state,
+                FlowStage.BIRTH_COLLECTION,
+                reason="post_confirm_edit_missing_city",
+            )
             return TurnReply(
                 text=render_reply(MessageKey.BIRTH_EDIT_CONFIRM_CITY_FIRST).text
             )
@@ -315,7 +336,11 @@ class BirthCollectionService:
             "longitude": profile.longitude,
             "timezone": profile.timezone,
         }
-        state.stage = FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
+        self._stage_guard.transition(
+            state,
+            FlowStage.AWAITING_PRECAUTIONARY_CONFIRM,
+            reason="post_confirm_edit_precautionary",
+        )
         prompt = render_reply(
             MessageKey.BIRTH_EDIT_PRECAUTIONARY_PROMPT,
             credits_required=ent.credits_required,
@@ -338,7 +363,11 @@ class BirthCollectionService:
     ) -> TurnReply:
         pending = state.pending_precautionary_json
         if not isinstance(pending, dict):
-            state.stage = FlowStage.POST_OVERVIEW
+            self._stage_guard.transition(
+                state,
+                FlowStage.POST_OVERVIEW,
+                reason="precautionary_missing_pending",
+            )
             return TurnReply(
                 text=render_reply(MessageKey.BIRTH_PRECAUTIONARY_NONE_PENDING).text
             )
@@ -346,7 +375,11 @@ class BirthCollectionService:
         choice = parse_precautionary_choice(text, interactive_reply)
         if choice == "cancel":
             state.pending_precautionary_json = None
-            state.stage = FlowStage.POST_OVERVIEW
+            self._stage_guard.transition(
+                state,
+                FlowStage.POST_OVERVIEW,
+                reason="precautionary_edit_cancelled",
+            )
             return TurnReply(
                 text=render_reply(
                     MessageKey.BIRTH_PRECAUTIONARY_CANCELLED_NO_CHANGE
@@ -371,7 +404,11 @@ class BirthCollectionService:
             or self._orders_client is None
         ):
             state.pending_precautionary_json = None
-            state.stage = FlowStage.POST_OVERVIEW
+            self._stage_guard.transition(
+                state,
+                FlowStage.POST_OVERVIEW,
+                reason="precautionary_edit_unavailable",
+            )
             return TurnReply(
                 text=render_reply(MessageKey.BIRTH_PRECAUTIONARY_REQUEST_FAILED).text
             )
@@ -380,7 +417,11 @@ class BirthCollectionService:
         lon_raw = pending.get("longitude")
         if lat_raw is None or lon_raw is None:
             state.pending_precautionary_json = None
-            state.stage = FlowStage.BIRTH_COLLECTION
+            self._stage_guard.transition(
+                state,
+                FlowStage.BIRTH_COLLECTION,
+                reason="precautionary_edit_missing_city",
+            )
             return TurnReply(
                 text=render_reply(MessageKey.BIRTH_EDIT_CONFIRM_CITY_FIRST).text
             )
@@ -404,7 +445,11 @@ class BirthCollectionService:
         )
         if kundli is None:
             state.pending_precautionary_json = None
-            state.stage = FlowStage.POST_OVERVIEW
+            self._stage_guard.transition(
+                state,
+                FlowStage.POST_OVERVIEW,
+                reason="precautionary_edit_chart_failed",
+            )
             return TurnReply(
                 text=render_reply(
                     MessageKey.BIRTH_EDIT_CHART_UPDATE_FAILED_NO_CHARGE
@@ -422,14 +467,22 @@ class BirthCollectionService:
             )
         except OrdersConflictError:
             state.pending_precautionary_json = None
-            state.stage = FlowStage.POST_OVERVIEW
+            self._stage_guard.transition(
+                state,
+                FlowStage.POST_OVERVIEW,
+                reason="precautionary_edit_insufficient_credits",
+            )
             return TurnReply(
                 text=render_reply(MessageKey.PAYMENTS_PAYWALL_HOLD_INSUFFICIENT).text
             )
         except (OrdersTransientError, OrdersPermanentError) as exc:
             await self._emit_orders_alert(item=item, reason=exc.domain_status)
             state.pending_precautionary_json = None
-            state.stage = FlowStage.POST_OVERVIEW
+            self._stage_guard.transition(
+                state,
+                FlowStage.POST_OVERVIEW,
+                reason="precautionary_edit_orders_error",
+            )
             return TurnReply(
                 text=render_reply(MessageKey.BIRTH_PRECAUTIONARY_SYSTEM_ERROR).text
             )
@@ -446,7 +499,11 @@ class BirthCollectionService:
         await uow.profiles.save(profile)
 
         state.pending_precautionary_json = None
-        state.stage = FlowStage.POST_OVERVIEW
+        self._stage_guard.transition(
+            state,
+            FlowStage.POST_OVERVIEW,
+            reason="precautionary_edit_completed",
+        )
         return TurnReply(text=render_reply(MessageKey.BIRTH_EDIT_UPDATED_SUCCESS).text)
 
     async def _collect_and_progress(
@@ -664,7 +721,11 @@ class BirthCollectionService:
                     )
 
         await uow.profiles.save(profile)
-        state.stage = FlowStage.PROBING
+        self._stage_guard.transition(
+            state,
+            FlowStage.PROBING,
+            reason="birth_profile_confirmed",
+        )
         return TurnReply(
             text=render_reply(MessageKey.BIRTH_COLLECT_CONFIRMED_ASK_TOPIC).text
         )
@@ -718,7 +779,11 @@ class BirthCollectionService:
                 "attempts": 0,
                 "candidates": cand_dicts,
             }
-            state.stage = FlowStage.CITY_DISAMBIGUATION
+            self._stage_guard.transition(
+                state,
+                FlowStage.CITY_DISAMBIGUATION,
+                reason="city_lookup_ambiguous",
+            )
             await uow.profiles.save(profile)
             return TurnReply(text=_format_city_candidates(cand_dicts))
 

@@ -336,6 +336,7 @@ class SqlAlchemyConversationStateRepository:
             select(ConversationStateModel)
             .where(ConversationStateModel.user_id == user_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_state(row) if row is not None else None

@@ -37,6 +37,8 @@ from conversation_brain.application.delayed_flow_use_case import DelayedFlowUseC
 from conversation_brain.application.delivery_status_use_case import (
     DeliveryStatusUseCase,
 )
+from conversation_brain.application.entitlement_service import EntitlementService
+from conversation_brain.application.followup_service import FollowUpService
 from conversation_brain.application.hold_settlement_outbox_use_case import (
     HoldSettlementOutboxUseCase,
 )
@@ -45,6 +47,7 @@ from conversation_brain.application.payment_confirmed_use_case import (
 )
 from conversation_brain.application.process_turn_use_case import ProcessTurnUseCase
 from conversation_brain.application.receive_turn_use_case import ReceiveTurnUseCase
+from conversation_brain.domain.flows.transitions import StageTransitionGuard
 from conversation_brain.ports.clients import (
     AstrologyClient,
     LlmClient,
@@ -222,6 +225,21 @@ def build_container(
     resolved_alerts = alert_sink or build_alert_sink(
         webhook_url=resolved_settings.alert_webhook_url
     )
+    stage_guard = StageTransitionGuard(
+        strict=resolved_settings.strict_stage_transitions,
+        alert_sink=resolved_alerts,
+    )
+    followup_service = FollowUpService(
+        llm_client=llm_client,
+        alert_sink=resolved_alerts,
+        config_store=config_store,
+    )
+    entitlement_service = EntitlementService(
+        orders_client=orders_client,
+        alert_sink=resolved_alerts,
+        config_store=config_store,
+        stage_guard=stage_guard,
+    )
 
     receive_turn_uc = ReceiveTurnUseCase(
         uow_factory=uow_factory,
@@ -240,6 +258,9 @@ def build_container(
         orders_client=orders_client,
         media_client=media_client,
         scripture_port=resolved_scripture,
+        stage_guard=stage_guard,
+        followup_service=followup_service,
+        entitlement_service=entitlement_service,
     )
     outbox_uc = HoldSettlementOutboxUseCase(
         uow_factory=uow_factory,
@@ -276,6 +297,7 @@ def build_container(
         gateway_client=gateway_client,
         reading_orchestrator=process_turn_uc.reading_orchestrator,
         config_store=config_store,
+        stage_guard=stage_guard,
     )
     worker_runner = BrainWorkerRunner(
         process_turn_use_case=process_turn_uc,

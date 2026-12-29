@@ -21,6 +21,8 @@ from conversation_brain.application.birth_collection_service import (
 from conversation_brain.application.chart_reuse_service import ChartReuseService
 from conversation_brain.application.compaction_service import CompactionService
 from conversation_brain.application.dto import ProcessTurnResult
+from conversation_brain.application.entitlement_service import EntitlementService
+from conversation_brain.application.followup_service import FollowUpService
 from conversation_brain.application.reading_orchestrator import (
     ReadingExecutionRequest,
     ReadingOrchestrator,
@@ -54,6 +56,13 @@ from conversation_brain.domain.flows.conv_v2_flow import (
     should_skip_readback_on_estimate,
     verify_extracted_fields,
 )
+from conversation_brain.domain.flows.engine import (
+    FlowRunner,
+    NodeOutcome,
+    NodeResult,
+    TurnContext,
+)
+from conversation_brain.domain.flows.graph_default import build_default_flow
 from conversation_brain.domain.flows.legacy_flow import (
     MindPassDecision,
     apply_mind_pass_to_reply,
@@ -62,6 +71,7 @@ from conversation_brain.domain.flows.legacy_flow import (
     evaluate_side_talk,
     merge_memory_facts,
 )
+from conversation_brain.domain.flows.transitions import StageTransitionGuard
 from conversation_brain.domain.language_rules import (
     detect_explicit_language_request,
     evaluate_language_turn,
@@ -257,6 +267,9 @@ class ProcessTurnUseCase:
         orders_client: OrdersClient | None = None,
         media_client: MediaClient | None = None,
         scripture_port: ScriptureKnowledgePort | None = None,
+        stage_guard: StageTransitionGuard | None = None,
+        followup_service: FollowUpService | None = None,
+        entitlement_service: EntitlementService | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._uow_factory = uow_factory
@@ -269,6 +282,22 @@ class ProcessTurnUseCase:
         self._media_client = media_client
         self._scripture_port = scripture_port
         self._llm_client = llm_client
+        self._stage_guard = stage_guard or StageTransitionGuard(
+            strict=False, alert_sink=alert_sink
+        )
+        resolved_followup = followup_service or FollowUpService(
+            llm_client=llm_client,
+            alert_sink=alert_sink,
+            config_store=config_store,
+        )
+        resolved_entitlement = entitlement_service or EntitlementService(
+            orders_client=orders_client,
+            alert_sink=alert_sink,
+            config_store=config_store,
+            stage_guard=self._stage_guard,
+            clock=clock,
+        )
+        self._flow_runner = FlowRunner(build_default_flow())
         self._shadow_trial_runner = ShadowTrialRunner(
             llm_client=llm_client,
             alert_sink=alert_sink,
@@ -278,6 +307,7 @@ class ProcessTurnUseCase:
             astrology_client=astrology_client,
             orders_client=orders_client,
             alert_sink=alert_sink,
+            stage_guard=self._stage_guard,
         )
         self._chart_reuse_service = ChartReuseService(
             media_client=media_client,
@@ -299,6 +329,9 @@ class ProcessTurnUseCase:
             alert_sink=alert_sink,
             config_store=config_store,
             voice_client=voice_client,
+            stage_guard=self._stage_guard,
+            followup_service=resolved_followup,
+            entitlement_service=resolved_entitlement,
             clock=clock,
         )
 
@@ -531,7 +564,7 @@ class ProcessTurnUseCase:
 
         async with self._uow_factory() as uow:
             user = await uow.users.get_by_id(item.user_id)
-            state = await uow.states.get_for_update(item.user_id)
+            state = await uow.states.get(item.user_id)
             if user is None or state is None:
                 return
 
@@ -585,6 +618,15 @@ class ProcessTurnUseCase:
 
             stage_after = state.stage.value
             flow_after = state.active_flow
+            # Short Phase A2 lock: re-acquire row lock only for the final state write
+            # while preserving concurrent control fields (suppress_delivery / turn).
+            locked_state = await uow.states.get_for_update(item.user_id)
+            if locked_state is not None:
+                state.suppress_delivery = locked_state.suppress_delivery
+                state.active_turn_id = locked_state.active_turn_id
+                state.active_turn_locked_until = locked_state.active_turn_locked_until
+                state.active_hold_id = locked_state.active_hold_id
+                state.active_turn_is_paid = locked_state.active_turn_is_paid
             await uow.users.save(user)
             await uow.states.save(state)
             await uow.commit()
@@ -910,7 +952,13 @@ class ProcessTurnUseCase:
             user.consent_status == ConsentStatus.ACCEPTED
             and state.stage == FlowStage.ONBOARDING
         ):
-            state.stage = FlowStage.BIRTH_COLLECTION
+            self._stage_guard.transition(
+                state,
+                FlowStage.BIRTH_COLLECTION,
+                reason="consent_accepted_onboarding",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+            )
 
         interactive_reply_id = (
             str(interactive_reply.get("id"))
@@ -981,7 +1029,7 @@ class ProcessTurnUseCase:
                 reading_req,
                 handled_by_conv_v2,
                 pending_resend,
-            ) = await self._route_domain_turn(
+            ) = await self._run_flow_graph(
                 uow=uow,
                 user=user,
                 state=state,
@@ -1201,7 +1249,7 @@ class ProcessTurnUseCase:
         )
         return TurnReply(text=render_reply(MessageKey.PAYMENTS_UTR_SUBMITTED).text)
 
-    async def _route_domain_turn(
+    async def _run_flow_graph(
         self,
         *,
         uow: BrainUnitOfWork,
@@ -1227,33 +1275,6 @@ class ProcessTurnUseCase:
         bool,
         _PendingResendPaymentLink | None,
     ]:
-        # Conversational v2 path (strictly post-consent, pre-overview)
-        if state.active_flow == "conv_v2" and is_conv_v2_eligible(
-            consent_accepted=(user.consent_status == ConsentStatus.ACCEPTED),
-            has_received_free_overview=state.has_received_free_overview,
-        ):
-            conv_reply = await self._try_conv_v2_turn(
-                uow=uow,
-                user=user,
-                state=state,
-                text=text,
-                item=item,
-                pending_alerts=pending_alerts,
-            )
-            if conv_reply is not None:
-                return conv_reply, None, True, None
-            # Automatic fallback to Legacy for this turn, preserving profile
-            state.active_flow = "legacy"
-            logger.warning(
-                "conv_v2_fallback_to_legacy",
-                trace_id=item.trace_id,
-                turn_id=item.turn_id,
-                user_id=user.user_id,
-                flow="legacy",
-                stage=state.stage.value,
-                status="fallback",
-            )
-
         active_profile = (
             await uow.profiles.get_by_id(user.active_profile_id)
             if user.active_profile_id
@@ -1265,25 +1286,16 @@ class ProcessTurnUseCase:
             == ProfileConfirmStatus.CONFIRMED.value
         )
 
-        # Legacy side-talk & Mind Pass MUST run before pre-checks so angry /
-        # human-help messages are never bypassed.
-        (
-            legacy_side_reply,
-            mind_decision,
-        ) = await self._maybe_handle_legacy_side_talk_and_mind_pass(
-            uow=uow,
-            user=user,
-            state=state,
-            text=text,
-            item=item,
-            now=now,
-            profile_is_confirmed=profile_is_confirmed,
-            pending_alerts=pending_alerts,
-        )
-        if legacy_side_reply is not None:
-            return legacy_side_reply, None, False, None
+        outcome_box: dict[str, Any] = {
+            "reply": None,
+            "reading_req": None,
+            "handled_by_conv_v2": False,
+            "pending_resend": None,
+            "mind_decision": None,
+        }
 
         def _with_mind_pass(reply: TurnReply | None) -> TurnReply | None:
+            mind_decision = outcome_box["mind_decision"]
             if (
                 reply is not None
                 and reply.text
@@ -1299,122 +1311,172 @@ class ProcessTurnUseCase:
                 )
             return reply
 
-        # Legacy deterministic pre-checks (incomplete year, resend link)
-        if state.active_flow == "legacy":
-            has_paid_credits = (
-                prefetched_has_paid_credits
-                if state.stage
-                not in {
-                    FlowStage.POST_OVERVIEW,
-                    FlowStage.PROBING,
-                    FlowStage.AWAITING_PRECAUTIONARY_CONFIRM,
-                }
-                else False
-            )
-
-            precheck = evaluate_legacy_prechecks(
-                text,
-                has_confirmed_profile=profile_is_confirmed,
+        async def _node_conv_v2(ctx: TurnContext) -> NodeResult:
+            if state.active_flow == "conv_v2" and is_conv_v2_eligible(
+                consent_accepted=(user.consent_status == ConsentStatus.ACCEPTED),
                 has_received_free_overview=state.has_received_free_overview,
-                has_paid_credits=has_paid_credits,
-                has_pending_payment_link=bool(state.pending_payment_order_id),
+            ):
+                conv_reply = await self._try_conv_v2_turn(
+                    uow=uow,
+                    user=user,
+                    state=state,
+                    text=text,
+                    item=item,
+                    pending_alerts=pending_alerts,
+                )
+                if conv_reply is not None:
+                    outcome_box["reply"] = conv_reply
+                    outcome_box["handled_by_conv_v2"] = True
+                    return NodeResult(outcome=NodeOutcome.HANDLED, detail="conv_v2")
+                state.active_flow = "legacy"
+                logger.warning(
+                    "conv_v2_fallback_to_legacy",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                    user_id=user.user_id,
+                    flow="legacy",
+                    stage=state.stage.value,
+                    status="fallback",
+                )
+            return NodeResult(outcome=NodeOutcome.CONTINUE)
+
+        async def _node_side_talk(ctx: TurnContext) -> NodeResult:
+            (
+                legacy_side_reply,
+                mind_decision,
+            ) = await self._maybe_handle_legacy_side_talk_and_mind_pass(
+                uow=uow,
+                user=user,
+                state=state,
+                text=text,
+                item=item,
+                now=now,
+                profile_is_confirmed=profile_is_confirmed,
+                pending_alerts=pending_alerts,
             )
-            if precheck.kind == "resend_payment_link":
-                raw_preferred = (
-                    state.live_sheet_json.get("pending_payment_pack_id")
-                    if isinstance(state.live_sheet_json, dict)
-                    else None
+            outcome_box["mind_decision"] = mind_decision
+            if legacy_side_reply is not None:
+                outcome_box["reply"] = legacy_side_reply
+                return NodeResult(outcome=NodeOutcome.HANDLED, detail="side_talk")
+
+            if state.active_flow == "legacy":
+                has_paid_credits = (
+                    prefetched_has_paid_credits
+                    if state.stage
+                    not in {
+                        FlowStage.POST_OVERVIEW,
+                        FlowStage.PROBING,
+                        FlowStage.AWAITING_PRECAUTIONARY_CONFIRM,
+                    }
+                    else False
                 )
-                preferred_pack_id = (
-                    raw_preferred.strip()
-                    if isinstance(raw_preferred, str) and raw_preferred.strip()
-                    else None
+                precheck = evaluate_legacy_prechecks(
+                    text,
+                    has_confirmed_profile=profile_is_confirmed,
+                    has_received_free_overview=state.has_received_free_overview,
+                    has_paid_credits=has_paid_credits,
+                    has_pending_payment_link=bool(state.pending_payment_order_id),
                 )
-                return (
-                    None,
-                    None,
-                    False,
-                    _PendingResendPaymentLink(
+                if precheck.kind == "resend_payment_link":
+                    raw_preferred = (
+                        state.live_sheet_json.get("pending_payment_pack_id")
+                        if isinstance(state.live_sheet_json, dict)
+                        else None
+                    )
+                    preferred_pack_id = (
+                        raw_preferred.strip()
+                        if isinstance(raw_preferred, str) and raw_preferred.strip()
+                        else None
+                    )
+                    outcome_box["pending_resend"] = _PendingResendPaymentLink(
                         user_id=user.user_id,
                         preferred_pack_id=preferred_pack_id,
                         mind_decision=mind_decision,
                         apply_mind_pass=(state.stage == FlowStage.BIRTH_COLLECTION),
-                    ),
-                )
-            if (
-                precheck.kind not in {"none", "paid_question_ack"}
-                and precheck.reply_text
-            ):
-                return (
-                    _with_mind_pass(TurnReply(text=precheck.reply_text)),
-                    None,
-                    False,
-                    None,
-                )
+                    )
+                    return NodeResult(
+                        outcome=NodeOutcome.HANDLED,
+                        detail="resend_payment_link",
+                    )
+                if (
+                    precheck.kind not in {"none", "paid_question_ack"}
+                    and precheck.reply_text
+                ):
+                    outcome_box["reply"] = _with_mind_pass(
+                        TurnReply(text=precheck.reply_text)
+                    )
+                    return NodeResult(
+                        outcome=NodeOutcome.HANDLED,
+                        detail=f"precheck:{precheck.kind}",
+                    )
+            return NodeResult(outcome=NodeOutcome.CONTINUE)
 
-        if (
-            active_profile is not None
-            and profile_is_confirmed
-            and is_chart_request(text)
-        ):
-            outcome = await self._chart_reuse_service.resolve_chart_image(
-                uow,
-                profile=active_profile,
-                trace_id=item.trace_id,
-                turn_id=item.turn_id,
-            )
-            if outcome.media_id is not None:
-                return (
-                    TurnReply(
+        async def _node_chart_request(ctx: TurnContext) -> NodeResult:
+            if (
+                active_profile is not None
+                and profile_is_confirmed
+                and is_chart_request(text)
+            ):
+                outcome = await self._chart_reuse_service.resolve_chart_image(
+                    uow,
+                    profile=active_profile,
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                )
+                if outcome.media_id is not None:
+                    outcome_box["reply"] = TurnReply(
                         message_type="image",
                         media_id=outcome.media_id,
                         caption=render_reply(MessageKey.BIRTH_CHART_CAPTION).text,
-                    ),
-                    None,
-                    False,
-                    None,
-                )
-            return TurnReply(text=outcome.apology_text), None, False, None
+                    )
+                else:
+                    outcome_box["reply"] = TurnReply(text=outcome.apology_text)
+                return NodeResult(outcome=NodeOutcome.HANDLED, detail="chart_request")
+            return NodeResult(outcome=NodeOutcome.CONTINUE)
 
-        if (
-            state.pending_precautionary_json is not None
-            or state.stage == FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
-        ):
-            pending_action = (
-                str(state.pending_precautionary_json.get("action_type") or "")
-                if isinstance(state.pending_precautionary_json, dict)
-                else ""
-            )
-            if pending_action == "post_confirm_edit":
-                return (
-                    await self._birth_service.handle_precautionary_reply(
+        async def _node_precautionary(ctx: TurnContext) -> NodeResult:
+            if (
+                state.pending_precautionary_json is not None
+                or state.stage == FlowStage.AWAITING_PRECAUTIONARY_CONFIRM
+            ):
+                pending_action = (
+                    str(state.pending_precautionary_json.get("action_type") or "")
+                    if isinstance(state.pending_precautionary_json, dict)
+                    else ""
+                )
+                if pending_action == "post_confirm_edit":
+                    outcome_box[
+                        "reply"
+                    ] = await self._birth_service.handle_precautionary_reply(
                         uow,
                         user=user,
                         state=state,
                         item=item,
                         text=text,
                         interactive_reply=interactive_reply,
-                    ),
-                    None,
-                    False,
-                    None,
-                )
-            (
-                prec_reply,
-                prec_req,
-            ) = await self._reading_orchestrator.handle_precautionary_reply(
-                uow,
-                user=user,
-                state=state,
-                item=item,
-                text=text,
-                interactive_reply=interactive_reply,
-            )
-            return prec_reply, prec_req, False, None
+                    )
+                else:
+                    (
+                        prec_reply,
+                        prec_req,
+                    ) = await self._reading_orchestrator.handle_precautionary_reply(
+                        uow,
+                        user=user,
+                        state=state,
+                        item=item,
+                        text=text,
+                        interactive_reply=interactive_reply,
+                    )
+                    outcome_box["reply"] = prec_reply
+                    outcome_box["reading_req"] = prec_req
+                return NodeResult(outcome=NodeOutcome.HANDLED, detail="precautionary")
+            return NodeResult(outcome=NodeOutcome.CONTINUE)
 
-        if state.stage == FlowStage.CITY_DISAMBIGUATION:
-            return (
-                await self._birth_service.handle_city_disambiguation(
+        async def _node_birth_and_city(ctx: TurnContext) -> NodeResult:
+            if state.stage == FlowStage.CITY_DISAMBIGUATION:
+                outcome_box[
+                    "reply"
+                ] = await self._birth_service.handle_city_disambiguation(
                     uow,
                     user=user,
                     state=state,
@@ -1422,41 +1484,49 @@ class ProcessTurnUseCase:
                     text=text,
                     interactive_reply=interactive_reply,
                     max_attempts=max_city_attempts,
-                ),
-                None,
-                False,
-                None,
-            )
+                )
+                return NodeResult(
+                    outcome=NodeOutcome.HANDLED,
+                    detail="city_disambiguation",
+                )
 
-        if state.stage == FlowStage.BIRTH_COLLECTION and not profile_is_confirmed:
+            if state.stage == FlowStage.BIRTH_COLLECTION and not profile_is_confirmed:
+                if (
+                    self._astrology_client is None
+                    and self._orders_client is None
+                    and self._media_client is None
+                ):
+                    return NodeResult(
+                        outcome=NodeOutcome.HANDLED,
+                        detail="birth_clients_unavailable",
+                    )
+                birth_reply = await self._birth_service.handle_birth_collection(
+                    uow,
+                    user=user,
+                    state=state,
+                    item=item,
+                    text=text,
+                    interactive_reply=interactive_reply,
+                    reference_date=reference_date,
+                    defaults=uncertainty_defaults,
+                    auto_confirm_readback_count=auto_confirm_readback_count,
+                    underage_cutoff_years=underage_cutoff_years,
+                    child_safe_cutoff_years=child_safe_cutoff_years,
+                )
+                outcome_box["reply"] = _with_mind_pass(birth_reply)
+                return NodeResult(
+                    outcome=NodeOutcome.HANDLED,
+                    detail="birth_collection",
+                )
+
             if (
-                self._astrology_client is None
-                and self._orders_client is None
-                and self._media_client is None
+                active_profile is not None
+                and profile_is_confirmed
+                and is_post_confirm_edit_request(text)
             ):
-                return None, None, False, None
-            birth_reply = await self._birth_service.handle_birth_collection(
-                uow,
-                user=user,
-                state=state,
-                item=item,
-                text=text,
-                interactive_reply=interactive_reply,
-                reference_date=reference_date,
-                defaults=uncertainty_defaults,
-                auto_confirm_readback_count=auto_confirm_readback_count,
-                underage_cutoff_years=underage_cutoff_years,
-                child_safe_cutoff_years=child_safe_cutoff_years,
-            )
-            return _with_mind_pass(birth_reply), None, False, None
-
-        if (
-            active_profile is not None
-            and profile_is_confirmed
-            and is_post_confirm_edit_request(text)
-        ):
-            return (
-                await self._birth_service.handle_post_confirm_edit(
+                outcome_box[
+                    "reply"
+                ] = await self._birth_service.handle_post_confirm_edit(
                     uow,
                     user=user,
                     state=state,
@@ -1466,28 +1536,29 @@ class ProcessTurnUseCase:
                     interactive_reply=interactive_reply,
                     reference_date=reference_date,
                     defaults=uncertainty_defaults,
-                ),
-                None,
-                False,
-                None,
-            )
+                )
+                return NodeResult(
+                    outcome=NodeOutcome.HANDLED,
+                    detail="post_confirm_edit",
+                )
 
-        family_rel = detect_family_relationship(text)
-        if family_rel is not None:
-            probe = extract_birth_details(
-                text=text,
-                interactive_reply=interactive_reply,
-                reference_date=reference_date,
-                defaults=uncertainty_defaults,
-            )
-            if (
-                probe.birth_date is not None
-                or probe.partial_dob is not None
-                or probe.birth_time is not None
-                or probe.raw_birthplace is not None
-            ):
-                return (
-                    await self._birth_service.handle_new_family_profile(
+            family_rel = detect_family_relationship(text)
+            if family_rel is not None:
+                probe = extract_birth_details(
+                    text=text,
+                    interactive_reply=interactive_reply,
+                    reference_date=reference_date,
+                    defaults=uncertainty_defaults,
+                )
+                if (
+                    probe.birth_date is not None
+                    or probe.partial_dob is not None
+                    or probe.birth_time is not None
+                    or probe.raw_birthplace is not None
+                ):
+                    outcome_box[
+                        "reply"
+                    ] = await self._birth_service.handle_new_family_profile(
                         uow,
                         user=user,
                         state=state,
@@ -1499,14 +1570,19 @@ class ProcessTurnUseCase:
                         defaults=uncertainty_defaults,
                         underage_cutoff_years=underage_cutoff_years,
                         child_safe_cutoff_years=child_safe_cutoff_years,
-                    ),
-                    None,
-                    False,
-                    None,
-                )
+                    )
+                    return NodeResult(
+                        outcome=NodeOutcome.HANDLED,
+                        detail="family_profile",
+                    )
+            return NodeResult(outcome=NodeOutcome.CONTINUE)
 
-        if active_profile is not None and profile_is_confirmed:
-            if state.stage == FlowStage.PROBING:
+        async def _node_probing(ctx: TurnContext) -> NodeResult:
+            if (
+                active_profile is not None
+                and profile_is_confirmed
+                and state.stage == FlowStage.PROBING
+            ):
                 (
                     probe_reply,
                     probe_req,
@@ -1518,8 +1594,17 @@ class ProcessTurnUseCase:
                     text=text,
                     max_free_probes=max_free_probes,
                 )
-                return probe_reply, probe_req, False, None
-            if state.stage == FlowStage.POST_OVERVIEW:
+                outcome_box["reply"] = probe_reply
+                outcome_box["reading_req"] = probe_req
+                return NodeResult(outcome=NodeOutcome.HANDLED, detail="probing")
+            return NodeResult(outcome=NodeOutcome.CONTINUE)
+
+        async def _node_reading(ctx: TurnContext) -> NodeResult:
+            if (
+                active_profile is not None
+                and profile_is_confirmed
+                and state.stage in {FlowStage.POST_OVERVIEW, FlowStage.PAID_PROBING}
+            ):
                 (
                     post_reply,
                     post_req,
@@ -1531,17 +1616,46 @@ class ProcessTurnUseCase:
                     text=text,
                     max_free_followups=max_free_followups,
                 )
-                return post_reply, post_req, False, None
+                outcome_box["reply"] = post_reply
+                outcome_box["reading_req"] = post_req
+                return NodeResult(outcome=NodeOutcome.HANDLED, detail="post_overview")
 
-        return (
-            _with_mind_pass(
+            outcome_box["reply"] = _with_mind_pass(
                 TurnReply(
                     text=render_reply(MessageKey.PROBING_WELCOME_ASK_QUESTION).text
                 )
-            ),
-            None,
-            False,
-            None,
+            )
+            return NodeResult(outcome=NodeOutcome.HANDLED, detail="welcome_fallback")
+
+        async def _noop_continue(ctx: TurnContext) -> NodeResult:
+            return NodeResult(outcome=NodeOutcome.CONTINUE)
+
+        flow_ctx = TurnContext(
+            turn_id=item.turn_id,
+            user_id=user.user_id,
+            trace_id=item.trace_id,
+            handlers={
+                "priority_gates": _noop_continue,
+                "language": _noop_continue,
+                "compaction": _noop_continue,
+                "utr_side_flow": _noop_continue,
+                "balance_check": _noop_continue,
+                "conv_v2": _node_conv_v2,
+                "side_talk": _node_side_talk,
+                "chart_request": _node_chart_request,
+                "precautionary": _node_precautionary,
+                "birth_and_city": _node_birth_and_city,
+                "repeat_reading": _noop_continue,
+                "probing": _node_probing,
+                "reading": _node_reading,
+            },
+        )
+        await self._flow_runner.run(flow_ctx)
+        return (
+            outcome_box["reply"],
+            outcome_box["reading_req"],
+            outcome_box["handled_by_conv_v2"],
+            outcome_box["pending_resend"],
         )
 
     async def _try_conv_v2_turn(
@@ -1708,7 +1822,13 @@ class ProcessTurnUseCase:
                     and active_prof.latitude is not None
                     and active_prof.longitude is not None
                 ):
-                    state.stage = FlowStage.PROBING
+                    self._stage_guard.transition(
+                        state,
+                        FlowStage.PROBING,
+                        reason="conv_v2_stop_condition",
+                        trace_id=item.trace_id,
+                        turn_id=item.turn_id,
+                    )
 
             if merged_sheet:
                 state.live_sheet_json = merged_sheet

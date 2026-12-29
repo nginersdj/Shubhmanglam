@@ -72,3 +72,4 @@ class BrainSettings(BaseSettings):
     alert_webhook_url: str = ""
     log_level: str = "INFO"
     enable_workers: bool = False
+    strict_stage_transitions: bool = False
