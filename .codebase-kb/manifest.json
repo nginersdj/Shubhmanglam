@@ -1,5 +1,5 @@
 {
- "created": "2026-12-30T23:10:03",
+ "created": "2026-12-31T02:51:35",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -310,13 +310,13 @@
    ],
    "files": {
     "services/conversation-brain/alembic/env.py": "4a2fa8f02647f834e4aa982d5975cf1c94268d6a",
-    "services/conversation-brain/alembic/versions/0001_initial_brain_schema.py": "93d079073e67e1a623b48f3abdfceef253ad666a",
+    "services/conversation-brain/alembic/versions/0001_initial_brain_schema.py": "a036947059e462dfaa76e463464fa7419e1760b7",
     "services/conversation-brain/src/conversation_brain/adapters/__init__.py": "0a006c51de8fc9e66dd38519e041abceec2b4956",
     "services/conversation-brain/src/conversation_brain/adapters/clients/__init__.py": "75c7c361c98b1cbccf71e2dd9073680264275b3b",
     "services/conversation-brain/src/conversation_brain/adapters/clients/_json.py": "d56a82ffb92390c8ec77eddd417213b6ba7c84cf",
     "services/conversation-brain/src/conversation_brain/adapters/clients/astrology_client.py": "8754f2dee7e7cb0b94a6334ecc21f4d2f698a44a",
-    "services/conversation-brain/src/conversation_brain/adapters/clients/fakes.py": "d31c8e493a52e721eeb2c8a1cfca93b864f66c94",
-    "services/conversation-brain/src/conversation_brain/adapters/clients/gateway_client.py": "92e8c72a4b4aae5bf22d390e33ef0ebcc91d0da3",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/fakes.py": "40dd1a2a2206c4f293668d8e5f011d678357f9ce",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/gateway_client.py": "6bd23a8324b4ed353155d219eddfd7406f07bc18",
     "services/conversation-brain/src/conversation_brain/adapters/clients/llm_client.py": "e63734d1319633267ecce05ea0cf937ccdf6c57c",
     "services/conversation-brain/src/conversation_brain/adapters/clients/media_client.py": "b4c2310e6d5fad6b454dcee620f28ca3d33ca2b1",
     "services/conversation-brain/src/conversation_brain/adapters/clients/orders_client.py": "fc75eaabc6a31798401d32157ecc57b3d028ac98",
@@ -324,7 +324,7 @@
     "services/conversation-brain/src/conversation_brain/adapters/db/__init__.py": "c59b97b8238bf9d6128152f7ca99638a9c53ea21"
    },
    "verified": true,
-   "doc_sha1": "e4eb7e865df9f07297e9a6e23c29f3cb01343f87"
+   "doc_sha1": "0192b7e4953223f3a2a961b060c0b106753f72d3"
   },
   "modules/conversation-brain-adapters-2": {
    "title": "Conversation Brain DB & Scripture Provider Adapters",
@@ -1191,6 +1191,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "23d06d69349edd144a73479edd04a72f4c71e320",
+ "repo_commit": "012ae10305290a246e8ab01e7c55c12397a3c32f",
  "repo_dirty_at_index": true
 }

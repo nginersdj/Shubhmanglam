@@ -143,7 +143,7 @@ async def test_2_3c_17_dockerfile_compose_and_health_contract() -> None:
     assert "LLM_BASE_URL" in env_text
 
     healthcheck = svc.get("healthcheck", {})
-    assert "/healthz" in str(healthcheck)
+    assert "/readyz" in str(healthcheck)
 
     depends_on = svc.get("depends_on", {})
     dep_names = set(depends_on.keys() if isinstance(depends_on, dict) else depends_on)
