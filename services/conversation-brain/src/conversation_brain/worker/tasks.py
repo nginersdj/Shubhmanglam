@@ -12,6 +12,9 @@ from conversation_brain.application.dto import (
 from conversation_brain.application.hold_settlement_outbox_use_case import (
     HoldSettlementOutboxUseCase,
 )
+from conversation_brain.application.outbound_notification_use_case import (
+    OutboundNotificationUseCase,
+)
 from conversation_brain.application.process_turn_use_case import ProcessTurnUseCase
 
 
@@ -43,3 +46,11 @@ async def run_delayed_flow_tick(
     limit: int = 20,
 ) -> int:
     return await use_case.run_due_jobs(limit=limit)
+
+
+async def run_outbound_notification_tick(
+    use_case: OutboundNotificationUseCase,
+    *,
+    limit: int = 20,
+) -> int:
+    return await use_case.run_due(limit=limit)

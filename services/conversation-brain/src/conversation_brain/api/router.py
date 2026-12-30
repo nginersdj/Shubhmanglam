@@ -26,7 +26,11 @@ from conversation_brain.application.delivery_status_use_case import (
     DeliveryStatusCommand,
     DeliveryStatusUseCase,
 )
-from conversation_brain.application.dto import ReceiveTurnCommand, TurnItemDTO
+from conversation_brain.application.dto import (
+    InboundEvent,
+    ReceiveTurnCommand,
+    TurnItemDTO,
+)
 from conversation_brain.application.payment_confirmed_use_case import (
     PaymentConfirmedCommand,
     PaymentConfirmedUseCase,
@@ -75,12 +79,20 @@ async def receive_turn(
 ) -> ApiResponse[ReceiveTurnData]:
     trace_id = x_trace_id or signal.trace_id
     payload = signal.payload
-    command = ReceiveTurnCommand(
+    event = InboundEvent(
         event_id=signal.event_id,
+        event_type=signal.event_type,
+        trace_id=trace_id,
+        occurred_at=signal.occurred_at,
+        turn_id=payload.turn_id,
+        payload=payload.model_dump(mode="python"),
+    )
+    command = ReceiveTurnCommand(
+        event_id=event.event_id,
         turn_id=payload.turn_id,
         channel=payload.channel,
         channel_user_id=payload.channel_user_id,
-        trace_id=trace_id,
+        trace_id=event.trace_id,
         received_at=payload.received_at,
         items=[
             TurnItemDTO(
@@ -130,11 +142,19 @@ async def callback_delivery_status(
     _require_caller(caller_service, "messaging-gateway")
     trace_id = x_trace_id or signal.trace_id
     payload = signal.payload
-    command = DeliveryStatusCommand(
+    event = InboundEvent(
         event_id=signal.event_id,
+        event_type=signal.event_type,
+        trace_id=trace_id,
+        occurred_at=signal.occurred_at,
+        turn_id=payload.turn_id,
+        payload=payload.model_dump(mode="python"),
+    )
+    command = DeliveryStatusCommand(
+        event_id=event.event_id,
         message_id=payload.message_id,
         status=payload.status,
-        trace_id=trace_id,
+        trace_id=event.trace_id,
         turn_id=payload.turn_id,
         channel=payload.channel,
         channel_user_id=payload.channel_user_id,
@@ -167,8 +187,15 @@ async def callback_payment_confirmed(
     _require_caller(caller_service, "orders-payments")
     trace_id = x_trace_id or signal.trace_id
     payload = signal.payload
-    command = PaymentConfirmedCommand(
+    event = InboundEvent(
         event_id=signal.event_id,
+        event_type=signal.event_type,
+        trace_id=trace_id,
+        occurred_at=signal.occurred_at,
+        payload=payload.model_dump(mode="python"),
+    )
+    command = PaymentConfirmedCommand(
+        event_id=event.event_id,
         order_id=payload.order_id,
         user_id=payload.user_id,
         pack_id=payload.pack_id,
@@ -177,7 +204,7 @@ async def callback_payment_confirmed(
         verification_source=payload.verification_source,
         amount_minor=payload.amount.amount_minor,
         currency=payload.amount.currency,
-        trace_id=trace_id,
+        trace_id=event.trace_id,
     )
     with bind_log_context(trace_id=trace_id):
         outcome = await use_case.execute(command)
@@ -205,15 +232,22 @@ async def callback_credits_released(
     _require_caller(caller_service, "orders-payments")
     trace_id = x_trace_id or signal.trace_id
     payload = signal.payload
-    command = CreditsReleasedCommand(
+    event = InboundEvent(
         event_id=signal.event_id,
+        event_type=signal.event_type,
+        trace_id=trace_id,
+        occurred_at=signal.occurred_at,
+        payload=payload.model_dump(mode="python"),
+    )
+    command = CreditsReleasedCommand(
+        event_id=event.event_id,
         user_id=payload.user_id,
         hold_id=payload.hold_id,
         credits_released=payload.credits_released,
         new_available_balance=payload.new_available_balance,
         release_reason=payload.release_reason,
         note=payload.note,
-        trace_id=trace_id,
+        trace_id=event.trace_id,
     )
     with bind_log_context(trace_id=trace_id):
         outcome = await use_case.execute(command)

@@ -347,9 +347,9 @@ class ProcessTurnUseCase:
     def reading_orchestrator(self) -> ReadingOrchestrator:
         return self._reading_orchestrator
 
-    async def claim_and_process_next(self) -> ProcessTurnResult | None:
+    async def claim_next_due(self) -> TurnQueueItem | None:
+        """Claim the next due turn item without running it inline."""
         now = self._clock()
-
         async with self._uow_factory() as uow:
             item = await uow.turn_queue.claim_next_due(
                 now=now,
@@ -359,7 +359,26 @@ class ProcessTurnUseCase:
                 return None
 
             state = await uow.states.get_for_update(item.user_id)
-            if item.attempts > MAX_TURN_ATTEMPTS:
+            if item.attempts <= MAX_TURN_ATTEMPTS and state is not None:
+                state.active_turn_id = item.turn_id
+                state.active_turn_locked_until = item.locked_until
+                state.suppress_delivery = False
+                await uow.states.save(state)
+            await uow.commit()
+        return item
+
+    async def release_lease(self, turn_id: str) -> None:
+        """Release a turn processing lease safely on shutdown timeout."""
+        async with self._uow_factory() as uow:
+            await uow.turn_queue.release_lease(turn_id)
+            await uow.commit()
+
+    async def process_claimed(self, item: TurnQueueItem) -> ProcessTurnResult:
+        """Execute a previously claimed turn item and finalize its status."""
+        if item.attempts > MAX_TURN_ATTEMPTS:
+            now = self._clock()
+            async with self._uow_factory() as uow:
+                state = await uow.states.get_for_update(item.user_id)
                 item.status = TurnStatus.FAILED
                 item.locked_until = None
                 item.processed_at = now
@@ -371,39 +390,32 @@ class ProcessTurnUseCase:
                     await uow.states.save(state)
                 await uow.commit()
 
-                await self._alert_sink.emit(
-                    AlertPayload(
-                        service="conversation-brain",
-                        severity="error",
-                        category="turn_processing_failed",
-                        message="Turn exceeded maximum processing attempts",
-                        context={
-                            "turn_id": item.turn_id,
-                            "user_id": item.user_id,
-                            "trace_id": item.trace_id,
-                            "attempts": item.attempts,
-                        },
-                    )
+            await self._alert_sink.emit(
+                AlertPayload(
+                    service="conversation-brain",
+                    severity="error",
+                    category="turn_processing_failed",
+                    message="Turn exceeded maximum processing attempts",
+                    context={
+                        "turn_id": item.turn_id,
+                        "user_id": item.user_id,
+                        "trace_id": item.trace_id,
+                        "attempts": item.attempts,
+                    },
                 )
-                logger.warning(
-                    "turn_max_attempts_exceeded",
-                    trace_id=item.trace_id,
-                    turn_id=item.turn_id,
-                    user_id=item.user_id,
-                    status="failed",
-                )
-                return ProcessTurnResult(
-                    turn_id=item.turn_id,
-                    user_id=item.user_id,
-                    status=TurnStatus.FAILED.value,
-                )
-
-            if state is not None:
-                state.active_turn_id = item.turn_id
-                state.active_turn_locked_until = item.locked_until
-                state.suppress_delivery = False
-                await uow.states.save(state)
-            await uow.commit()
+            )
+            logger.warning(
+                "turn_max_attempts_exceeded",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=item.user_id,
+                status="failed",
+            )
+            return ProcessTurnResult(
+                turn_id=item.turn_id,
+                user_id=item.user_id,
+                status=TurnStatus.FAILED.value,
+            )
 
         try:
             await self._handle_claimed_turn(item)
@@ -474,6 +486,12 @@ class ProcessTurnUseCase:
             user_id=item.user_id,
             status=TurnStatus.COMPLETED.value,
         )
+
+    async def claim_and_process_next(self) -> ProcessTurnResult | None:
+        item = await self.claim_next_due()
+        if item is None:
+            return None
+        return await self.process_claimed(item)
 
     async def _handle_claimed_turn(self, item: TurnQueueItem) -> None:
         """Evaluate priority gates, persist state, send gate reply, and continue."""

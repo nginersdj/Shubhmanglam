@@ -12,7 +12,11 @@ from shared.logging import get_logger
 from conversation_brain.application.dto import OutboxBatchResult
 from conversation_brain.domain.entities import HoldSettlementOutboxItem
 from conversation_brain.domain.errors import OrdersPermanentError, OrdersTransientError
-from conversation_brain.domain.state_machine import OutboxAction, OutboxStatus
+from conversation_brain.domain.state_machine import (
+    OutboxAction,
+    OutboxStatus,
+    compute_backoff_seconds,
+)
 from conversation_brain.ports.clients import OrdersClient
 from conversation_brain.ports.repositories import BrainUnitOfWork
 
@@ -100,9 +104,10 @@ class HoldSettlementOutboxUseCase:
                     )
                     dead_lettered += 1
                 else:
-                    delay_seconds = min(
-                        BASE_BACKOFF_SECONDS * (2 ** (item.attempts - 1)),
-                        MAX_BACKOFF_SECONDS,
+                    delay_seconds = compute_backoff_seconds(
+                        item.attempts,
+                        base_seconds=BASE_BACKOFF_SECONDS,
+                        max_seconds=MAX_BACKOFF_SECONDS,
                     )
                     item.status = OutboxStatus.PENDING
                     item.locked_until = None

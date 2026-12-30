@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -175,7 +176,7 @@ async def test_3_2c_12_delivery_status_monotonic_dedup_and_post_accepted_alert()
 
 
 async def test_3_2c_13_payment_confirmed_reachability_dedup_optout_and_error() -> None:
-    """Case 3.2c#13: Reachable schedules +90s; dedup/closed/optout/error drop."""
+    """Case 3.2c#13 (C2.4/D-082): Enqueue atomically; drain handles reachability."""
     store = InMemoryBrainStore()
     uid = _seed_user(store)
     gw = FakeMessagingGatewayClient()
@@ -198,9 +199,12 @@ async def test_3_2c_13_payment_confirmed_reachability_dedup_optout_and_error() -
         trace_id="trc_p1",
     )
 
-    # (a) Reachable & not opted out -> sends confirm + schedules +90s job
+    # (a) Atomic enqueue + schedules +90s job; 0 inline gateway calls
     await uc.execute(cmd)
-    assert len(gw.sent_messages) == 1
+    assert len(gw.sent_messages) == 0
+    notifs = getattr(store, "outbound_notifications", None)
+    assert notifs is not None, "InMemoryBrainStore must expose outbound_notifications"
+    assert len(notifs) == 1
     jobs = [j for j in store.delayed_jobs.values() if j.user_id == uid]
     assert len(jobs) == 1
     assert jobs[0].job_type == "post_payment_settle"
@@ -208,10 +212,23 @@ async def test_3_2c_13_payment_confirmed_reachability_dedup_optout_and_error() -
 
     # (b) Duplicate event_id -> no-op
     await uc.execute(cmd)
-    assert len(gw.sent_messages) == 1
+    assert len(notifs) == 1
     assert len(store.delayed_jobs) == 1
 
-    # (c) Window Closed -> drop silently
+    # Drain delivers the enqueued notice
+    notif_uc_cls = importlib.import_module(
+        "conversation_brain.application.outbound_notification_use_case"
+    ).OutboundNotificationUseCase
+    notif_uc = notif_uc_cls(
+        uow_factory=lambda: InMemoryBrainUnitOfWork(store),
+        gateway_client=gw,
+        alert_sink=FakeAlertSink(),
+        clock=lambda: FIXED_NOW,
+    )
+    await notif_uc.run_due()
+    assert len(gw.sent_messages) == 1
+
+    # (c) Window Closed -> enqueued then skipped_unreachable on drain
     gw.reachability_by_user[("whatsapp", "919876543210")] = ReachabilityResult(
         reachable=False,
         reason="Window Closed",
@@ -230,9 +247,10 @@ async def test_3_2c_13_payment_confirmed_reachability_dedup_optout_and_error() -
             trace_id="trc_p2",
         )
     )
+    await notif_uc.run_due()
     assert len(gw.sent_messages) == 1
 
-    # (d) Opted out -> drop silently
+    # (d) Opted out -> enqueued then skipped_unreachable on drain
     store.users[uid].is_opted_out = True
     gw.reachability_by_user.clear()
     await uc.execute(
@@ -249,9 +267,10 @@ async def test_3_2c_13_payment_confirmed_reachability_dedup_optout_and_error() -
             trace_id="trc_p3",
         )
     )
+    await notif_uc.run_due()
     assert len(gw.sent_messages) == 1
 
-    # (e) check_reachability raises -> drop silently without failing callback
+    # (e) check_reachability raises -> retried later without failing callback
     store.users[uid].is_opted_out = False
     gw.reachability_errors[("whatsapp", "919876543210")] = RuntimeError("gw down")
     await uc.execute(
@@ -268,13 +287,14 @@ async def test_3_2c_13_payment_confirmed_reachability_dedup_optout_and_error() -
             trace_id="trc_p4",
         )
     )
+    await notif_uc.run_due()
     assert len(gw.sent_messages) == 1
 
 
 async def test_3_2c_14_credits_released_dedup_timeout_refund_and_window_closed() -> (
     None
 ):
-    """Case 3.2c#14: Skip caller_release dup; send timeout/refund; skip dup/closed."""
+    """Case 3.2c#14 (C2.4/D-082): Atomic enqueue + D-056/D-057 dedup + drain."""
     store = InMemoryBrainStore()
     uid = _seed_user(store)
     store.notified_released_holds.add("hld_dup")
@@ -282,9 +302,10 @@ async def test_3_2c_14_credits_released_dedup_timeout_refund_and_window_closed()
     uc = CreditsReleasedUseCase(
         uow_factory=lambda: InMemoryBrainUnitOfWork(store),
         gateway_client=gw,
+        clock=lambda: FIXED_NOW,
     )
 
-    # (a) caller_release already in notified_released_holds -> skip notice
+    # (a) caller_release already in notified_released_holds -> skip enqueue
     await uc.execute(
         CreditsReleasedCommand(
             event_id="evt_cr_1",
@@ -296,9 +317,12 @@ async def test_3_2c_14_credits_released_dedup_timeout_refund_and_window_closed()
             trace_id="trc_cr1",
         )
     )
+    notifs = getattr(store, "outbound_notifications", None)
+    assert notifs is not None, "InMemoryBrainStore must expose outbound_notifications"
+    assert len(notifs) == 0
     assert len(gw.sent_messages) == 0
 
-    # (b) timeout_auto_release -> sends 1 notice
+    # (b) timeout_auto_release -> enqueue + record hold_id (0 inline send)
     await uc.execute(
         CreditsReleasedCommand(
             event_id="evt_cr_2",
@@ -310,9 +334,11 @@ async def test_3_2c_14_credits_released_dedup_timeout_refund_and_window_closed()
             trace_id="trc_cr2",
         )
     )
-    assert len(gw.sent_messages) == 1
+    assert len(notifs) == 1
+    assert "hld_timeout" in store.notified_released_holds
+    assert len(gw.sent_messages) == 0
 
-    # (c) admin_refund with hold_id=None -> sends 1 notice
+    # (c) admin_refund with hold_id=None -> enqueue (0 inline send)
     await uc.execute(
         CreditsReleasedCommand(
             event_id="evt_cr_3",
@@ -324,7 +350,8 @@ async def test_3_2c_14_credits_released_dedup_timeout_refund_and_window_closed()
             trace_id="trc_cr3",
         )
     )
-    assert len(gw.sent_messages) == 2
+    assert len(notifs) == 2
+    assert len(gw.sent_messages) == 0
 
     # (d) duplicate event_id -> no-op
     await uc.execute(
@@ -338,9 +365,21 @@ async def test_3_2c_14_credits_released_dedup_timeout_refund_and_window_closed()
             trace_id="trc_cr4",
         )
     )
+    assert len(notifs) == 2
+
+    notif_uc_cls = importlib.import_module(
+        "conversation_brain.application.outbound_notification_use_case"
+    ).OutboundNotificationUseCase
+    notif_uc = notif_uc_cls(
+        uow_factory=lambda: InMemoryBrainUnitOfWork(store),
+        gateway_client=gw,
+        alert_sink=FakeAlertSink(),
+        clock=lambda: FIXED_NOW,
+    )
+    await notif_uc.run_due()
     assert len(gw.sent_messages) == 2
 
-    # (e) Window Closed -> drop silently
+    # (e) Window Closed -> skipped_unreachable on drain
     gw.reachability_by_user[("whatsapp", "919876543210")] = ReachabilityResult(
         reachable=False,
         reason="Window Closed",
@@ -356,6 +395,7 @@ async def test_3_2c_14_credits_released_dedup_timeout_refund_and_window_closed()
             trace_id="trc_cr5",
         )
     )
+    await notif_uc.run_due()
     assert len(gw.sent_messages) == 2
 
 

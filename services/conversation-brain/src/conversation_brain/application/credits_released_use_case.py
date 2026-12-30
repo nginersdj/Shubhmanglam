@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
+from shared.ids import generate_id
 from shared.logging import get_logger
 
-from conversation_brain.domain.copy import MessageKey, render_reply
+from conversation_brain.domain.entities import OutboundNotification
 from conversation_brain.domain.errors import UserNotFoundError
+from conversation_brain.domain.state_machine import OutboundNotificationStatus
 from conversation_brain.ports.clients import MessagingGatewayClient
 from conversation_brain.ports.repositories import BrainUnitOfWork
 
@@ -30,24 +33,29 @@ class CreditsReleasedCommand:
 
 
 class CreditsReleasedUseCase:
-    """Handles credits.released with caller_release/timeout_auto_release dedup."""
+    """Atomically handles credits.released with caller/timeout dedup & outbox."""
 
     def __init__(
         self,
         *,
         uow_factory: Callable[[], BrainUnitOfWork],
         gateway_client: MessagingGatewayClient,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._uow_factory = uow_factory
         self._gateway_client = gateway_client
+        self._clock = clock
 
     async def execute(self, command: CreditsReleasedCommand) -> str:
+        now = self._clock()
         async with self._uow_factory() as uow:
             user = await uow.users.get_by_id(command.user_id)
             if user is None:
                 raise UserNotFoundError(command.user_id)
 
-            if await uow.processed_events.exists(command.event_id):
+            inserted = await uow.processed_events.record(command.event_id, _EVENT_TYPE)
+            if not inserted:
+                await uow.commit()
                 logger.info(
                     "credits_released_deduplicated",
                     trace_id=command.trace_id,
@@ -61,7 +69,6 @@ class CreditsReleasedUseCase:
                 and command.hold_id is not None
                 and await uow.notified_released_holds.exists(command.hold_id)
             ):
-                await uow.processed_events.record(command.event_id, _EVENT_TYPE)
                 await uow.commit()
                 logger.info(
                     "credits_released_duplicate_suppressed",
@@ -73,7 +80,6 @@ class CreditsReleasedUseCase:
                 return "suppressed_duplicate"
 
             if user.is_opted_out:
-                await uow.processed_events.record(command.event_id, _EVENT_TYPE)
                 await uow.commit()
                 logger.info(
                     "credits_released_dropped_opted_out",
@@ -83,69 +89,37 @@ class CreditsReleasedUseCase:
                 )
                 return "dropped_opted_out"
 
-            channel = user.channel
-            channel_user_id = user.channel_user_id
-
-        try:
-            reach = await self._gateway_client.check_reachability(
-                channel=channel,
-                channel_user_id=channel_user_id,
-            )
-        except Exception as exc:
-            logger.warning(
-                "credits_released_reachability_error",
-                trace_id=command.trace_id,
-                user_id=command.user_id,
-                error_type=type(exc).__name__,
-            )
-            return "dropped_unreachable"
-
-        if not reach.reachable:
-            async with self._uow_factory() as uow:
-                await uow.processed_events.record(command.event_id, _EVENT_TYPE)
-                await uow.commit()
-            logger.info(
-                "credits_released_dropped_window_closed",
-                trace_id=command.trace_id,
-                user_id=command.user_id,
-                status="dropped_unreachable",
-            )
-            return "dropped_unreachable"
-
-        if command.release_reason == "admin_refund":
-            text = render_reply(
-                MessageKey.PAYMENTS_CREDITS_RELEASED_REFUND,
-                credits_released=command.credits_released,
-                new_available_balance=command.new_available_balance,
-            ).text
-        else:
-            text = render_reply(
-                MessageKey.PAYMENTS_CREDITS_RELEASED_AUTO,
-                credits_released=command.credits_released,
-                new_available_balance=command.new_available_balance,
-            ).text
-
-        await self._gateway_client.send_message(
-            channel=channel,
-            channel_user_id=channel_user_id,
-            message_type="text",
-            idempotency_key=f"msg:credrel:{command.event_id}:a1",
-            text=text,
-        )
-
-        async with self._uow_factory() as uow:
             if (
                 command.release_reason == "timeout_auto_release"
                 and command.hold_id is not None
             ):
                 await uow.notified_released_holds.record(command.hold_id)
-            await uow.processed_events.record(command.event_id, _EVENT_TYPE)
+
+            await uow.outbound_notifications.enqueue(
+                OutboundNotification(
+                    id=generate_id("ntf_"),
+                    user_id=command.user_id,
+                    channel=user.channel,
+                    channel_user_id=user.channel_user_id,
+                    notification_type="credits_released",
+                    idempotency_key=f"msg:credrel:{command.event_id}:a1",
+                    payload_json={
+                        "hold_id": command.hold_id,
+                        "credits_released": command.credits_released,
+                        "new_available_balance": command.new_available_balance,
+                        "release_reason": command.release_reason,
+                    },
+                    status=OutboundNotificationStatus.PENDING,
+                    run_at=now,
+                    created_at=now,
+                )
+            )
             await uow.commit()
 
         logger.info(
-            "credits_released_notified",
+            "credits_released_enqueued",
             trace_id=command.trace_id,
             user_id=command.user_id,
-            status="notified",
+            status="enqueued",
         )
-        return "notified"
+        return "enqueued"

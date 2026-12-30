@@ -13,6 +13,7 @@ from conversation_brain.adapters.db.repositories import (
     SqlAlchemyDelayedFlowJobRepository,
     SqlAlchemyHoldSettlementOutboxRepository,
     SqlAlchemyNotifiedReleasedHoldRepository,
+    SqlAlchemyOutboundNotificationRepository,
     SqlAlchemyProcessedEventRepository,
     SqlAlchemyShadowTrialLogRepository,
     SqlAlchemyTurnQueueRepository,
@@ -28,6 +29,7 @@ from conversation_brain.ports.repositories import (
     DelayedFlowJobRepository,
     HoldSettlementOutboxRepository,
     NotifiedReleasedHoldRepository,
+    OutboundNotificationRepository,
     ProcessedEventRepository,
     ShadowTrialLogRepository,
     TurnQueueRepository,
@@ -53,6 +55,7 @@ class SqlAlchemyBrainUnitOfWork:
         self._delayed_jobs: DelayedFlowJobRepository | None = None
         self._hold_settlement_outbox: HoldSettlementOutboxRepository | None = None
         self._notified_released_holds: NotifiedReleasedHoldRepository | None = None
+        self._outbound_notifications: OutboundNotificationRepository | None = None
         self._processed_events: ProcessedEventRepository | None = None
         self._shadow_trial_logs: ShadowTrialLogRepository | None = None
 
@@ -110,6 +113,10 @@ class SqlAlchemyBrainUnitOfWork:
         return self._require(self._processed_events, "processed_events")
 
     @property
+    def outbound_notifications(self) -> OutboundNotificationRepository:
+        return self._require(self._outbound_notifications, "outbound_notifications")
+
+    @property
     def shadow_trial_logs(self) -> ShadowTrialLogRepository:
         return self._require(self._shadow_trial_logs, "shadow_trial_logs")
 
@@ -129,6 +136,7 @@ class SqlAlchemyBrainUnitOfWork:
         self._notified_released_holds = SqlAlchemyNotifiedReleasedHoldRepository(
             session
         )
+        self._outbound_notifications = SqlAlchemyOutboundNotificationRepository(session)
         self._processed_events = SqlAlchemyProcessedEventRepository(session)
         self._shadow_trial_logs = SqlAlchemyShadowTrialLogRepository(session)
         return self
@@ -158,6 +166,7 @@ class SqlAlchemyBrainUnitOfWork:
             self._delayed_jobs = None
             self._hold_settlement_outbox = None
             self._notified_released_holds = None
+            self._outbound_notifications = None
             self._processed_events = None
             self._shadow_trial_logs = None
 

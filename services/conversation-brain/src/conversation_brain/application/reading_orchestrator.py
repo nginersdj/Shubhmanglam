@@ -126,6 +126,7 @@ class ReadingOrchestrator:
         stage_guard: StageTransitionGuard | None = None,
         followup_service: FollowUpService | None = None,
         entitlement_service: EntitlementService | None = None,
+        reading_bulkhead: contextlib.AbstractAsyncContextManager[Any] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._uow_factory = uow_factory
@@ -153,7 +154,14 @@ class ReadingOrchestrator:
             stage_guard=self._stage_guard,
             clock=clock,
         )
+        self._reading_bulkhead = reading_bulkhead
         self._clock = clock
+
+    def set_reading_bulkhead(
+        self,
+        bulkhead: contextlib.AbstractAsyncContextManager[Any] | None,
+    ) -> None:
+        self._reading_bulkhead = bulkhead
 
     @property
     def followup_service(self) -> FollowUpService:
@@ -511,6 +519,17 @@ class ReadingOrchestrator:
                 text=render_reply(MessageKey.PROBING_READING_SERVICE_UNAVAILABLE).text,
             )
             return
+
+        if self._reading_bulkhead is None:
+            await self._execute_reading_inner(req)
+            return
+        async with self._reading_bulkhead:
+            await self._execute_reading_inner(req)
+
+    async def _execute_reading_inner(self, req: ReadingExecutionRequest) -> None:
+        assert self._orders_client is not None
+        assert self._astrology_client is not None
+        assert self._llm_client is not None
 
         heartbeat_interval = float(
             await self._config_store.get("hold_heartbeat_interval_sec")

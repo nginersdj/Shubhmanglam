@@ -38,11 +38,12 @@ EXPECTED_PREFIXES = (
     "alw_",
     "brs_",
     "bit_",
+    "ntf_",
 )
 
 
 def test_shared_1_all_12_prefixes_produce_valid_uuidv7() -> None:
-    """shared#1, D-036, D-039, D-041 & D-064: All 30 prefixes generate valid UUIDv7."""
+    """shared#1, D-036, D-039, D-041, D-064 & D-083: All 31 prefixes generate UUIDv7."""
     assert set(EXPECTED_PREFIXES) == ALLOWED_PREFIXES
 
     for prefix in EXPECTED_PREFIXES:

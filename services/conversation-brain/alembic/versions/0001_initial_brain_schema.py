@@ -637,6 +637,61 @@ def upgrade() -> None:
     )
 
     op.create_table(
+        "outbound_notifications",
+        sa.Column("id", sa.String(40), primary_key=True),
+        sa.Column(
+            "user_id",
+            sa.String(40),
+            sa.ForeignKey("user_accounts.user_id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("channel", sa.String(32), nullable=False),
+        sa.Column("channel_user_id", sa.String(128), nullable=False),
+        sa.Column("notification_type", sa.String(48), nullable=False),
+        sa.Column("idempotency_key", sa.String(128), nullable=False),
+        sa.Column(
+            "payload_json",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column(
+            "status",
+            sa.String(24),
+            nullable=False,
+            server_default=sa.text("'pending'"),
+        ),
+        sa.Column(
+            "attempts",
+            sa.Integer(),
+            nullable=False,
+            server_default=sa.text("0"),
+        ),
+        sa.Column(
+            "run_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
+        sa.Column("locked_until", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_error", sa.Text(), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
+        sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.UniqueConstraint("idempotency_key", name="uq_outbound_notifications_idem"),
+    )
+    op.create_index(
+        "ix_outbound_notifications_pending",
+        "outbound_notifications",
+        ["status", "run_at"],
+        postgresql_where=sa.text("status = 'pending'"),
+    )
+
+    op.create_table(
         "service_config",
         sa.Column("key", sa.String(128), primary_key=True),
         sa.Column("value_json", postgresql.JSONB(), nullable=False),
@@ -652,6 +707,10 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("service_config")
+    op.drop_index(
+        "ix_outbound_notifications_pending", table_name="outbound_notifications"
+    )
+    op.drop_table("outbound_notifications")
     op.drop_table("notified_released_holds")
     op.drop_index(
         "ix_hold_settlement_outbox_pending", table_name="hold_settlement_outbox"

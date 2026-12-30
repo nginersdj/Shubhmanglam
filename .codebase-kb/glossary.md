@@ -16,3 +16,4 @@
 - temp link, download link => temp_access_links, issue_temp_link, download_media
 - stage transition, strict stage transitions => strict_stage_transitions, StageTransitionGuard
 - free follow-up, in-context follow-up => FollowUpService, FollowUpClassification, is_in_context_followup, free_followups_used
+- goal-guided, goal guided responder => goal_guided, GoalGuidedResponder, GoalGuidedOutcome, TurnBrief

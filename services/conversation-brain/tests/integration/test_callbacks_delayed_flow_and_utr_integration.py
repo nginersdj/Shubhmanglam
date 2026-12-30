@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import subprocess
 import sys
@@ -52,8 +53,8 @@ FIXED_NOW = datetime(2026, 6, 15, 10, 0, 0, tzinfo=UTC)
 TRUNCATE_TABLES = (
     "birth_profiles, chat_messages, compacted_summaries, conversation_states, "
     "crisis_checkin_jobs, delayed_flow_jobs, hold_settlement_outbox, "
-    "notified_released_holds, processed_events, shadow_trial_logs, "
-    "turn_queue_items, user_accounts, user_long_term_memories"
+    "notified_released_holds, outbound_notifications, processed_events, "
+    "shadow_trial_logs, turn_queue_items, user_accounts, user_long_term_memories"
 )
 
 
@@ -306,6 +307,17 @@ async def test_3_2c_19_credits_released_race_suppression_in_db() -> None:
                 (await session.execute(select(ProcessedEventModel))).scalars().all()
             )
         assert len(pe_rows) == 3
+        assert len(gw.sent_messages) == 0
+
+        notif_uc_cls = importlib.import_module(
+            "conversation_brain.application.outbound_notification_use_case"
+        ).OutboundNotificationUseCase
+        notif_uc = notif_uc_cls(
+            uow_factory=lambda: SqlAlchemyBrainUnitOfWork(session_factory),
+            gateway_client=gw,
+            alert_sink=FakeAlertSink(),
+        )
+        await notif_uc.run_due()
         assert len(gw.sent_messages) == 2
     finally:
         await engine.dispose()

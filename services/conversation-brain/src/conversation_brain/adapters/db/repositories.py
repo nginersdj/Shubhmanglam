@@ -19,6 +19,7 @@ from conversation_brain.adapters.db.models import (
     DelayedFlowJobModel,
     HoldSettlementOutboxModel,
     NotifiedReleasedHoldModel,
+    OutboundNotificationModel,
     ProcessedEventModel,
     ShadowTrialLogModel,
     TurnQueueItemModel,
@@ -33,6 +34,7 @@ from conversation_brain.domain.entities import (
     CrisisCheckInJob,
     DelayedFlowJob,
     HoldSettlementOutboxItem,
+    OutboundNotification,
     ShadowTrialLog,
     TurnQueueItem,
     UserAccount,
@@ -43,6 +45,7 @@ from conversation_brain.domain.state_machine import (
     CrisisJobStatus,
     DelayedJobStatus,
     FlowStage,
+    OutboundNotificationStatus,
     OutboxAction,
     OutboxStatus,
     TurnStatus,
@@ -672,6 +675,28 @@ class SqlAlchemyTurnQueueRepository:
             )
             await self._session.flush()
 
+    async def release_lease(self, turn_id: str) -> None:
+        """Release a processing lease without touching attempts or active_hold_id."""
+        row = await self._session.get(TurnQueueItemModel, turn_id)
+        if row is None:
+            return
+        if row.status == TurnStatus.PROCESSING.value:
+            row.status = TurnStatus.QUEUED.value
+            row.locked_until = None
+        await self._session.execute(
+            update(ConversationStateModel)
+            .where(
+                ConversationStateModel.user_id == row.user_id,
+                ConversationStateModel.active_turn_id == turn_id,
+            )
+            .values(
+                active_turn_id=None,
+                active_turn_locked_until=None,
+                active_turn_is_paid=False,
+            )
+        )
+        await self._session.flush()
+
     async def count_by_status(self) -> dict[str, int]:
         stmt = select(
             TurnQueueItemModel.status,
@@ -1102,6 +1127,117 @@ def _to_shadow_trial_log(row: ShadowTrialLogModel) -> ShadowTrialLog:
         latency_ms=row.latency_ms,
         created_at=row.created_at,
     )
+
+
+def _to_outbound_notification(row: OutboundNotificationModel) -> OutboundNotification:
+    return OutboundNotification(
+        id=row.id,
+        user_id=row.user_id,
+        channel=row.channel,
+        channel_user_id=row.channel_user_id,
+        notification_type=row.notification_type,
+        idempotency_key=row.idempotency_key,
+        payload_json=dict(row.payload_json or {}),
+        status=row.status,
+        attempts=row.attempts,
+        run_at=row.run_at,
+        locked_until=row.locked_until,
+        last_error=row.last_error,
+        created_at=row.created_at,
+        completed_at=row.completed_at,
+    )
+
+
+class SqlAlchemyOutboundNotificationRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def enqueue(
+        self,
+        notification: OutboundNotification,
+    ) -> OutboundNotification:
+        now = datetime.now(UTC)
+        stmt = (
+            pg_insert(OutboundNotificationModel)
+            .values(
+                id=notification.id,
+                user_id=notification.user_id,
+                channel=notification.channel,
+                channel_user_id=notification.channel_user_id,
+                notification_type=notification.notification_type,
+                idempotency_key=notification.idempotency_key,
+                payload_json=notification.payload_json,
+                status=notification.status,
+                attempts=notification.attempts,
+                run_at=notification.run_at or now,
+                locked_until=notification.locked_until,
+                last_error=notification.last_error,
+                created_at=notification.created_at or now,
+                completed_at=notification.completed_at,
+            )
+            .on_conflict_do_nothing(index_elements=["idempotency_key"])
+        )
+        await self._session.execute(stmt)
+        await self._session.flush()
+        existing_stmt = select(OutboundNotificationModel).where(
+            OutboundNotificationModel.idempotency_key == notification.idempotency_key
+        )
+        row = (await self._session.execute(existing_stmt)).scalar_one()
+        return _to_outbound_notification(row)
+
+    async def claim_due(
+        self,
+        *,
+        now: datetime,
+        lease_seconds: int,
+        limit: int = 20,
+    ) -> list[OutboundNotification]:
+        stmt = (
+            select(OutboundNotificationModel)
+            .where(
+                OutboundNotificationModel.status
+                == OutboundNotificationStatus.PENDING.value,
+                OutboundNotificationModel.run_at <= now,
+                or_(
+                    OutboundNotificationModel.locked_until.is_(None),
+                    OutboundNotificationModel.locked_until < now,
+                ),
+            )
+            .order_by(OutboundNotificationModel.run_at.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        lease_until = now + timedelta(seconds=lease_seconds)
+        claimed: list[OutboundNotification] = []
+        for row in rows:
+            row.locked_until = lease_until
+            claimed.append(_to_outbound_notification(row))
+        await self._session.flush()
+        return claimed
+
+    async def save(
+        self,
+        notification: OutboundNotification,
+    ) -> OutboundNotification:
+        row = await self._session.get(OutboundNotificationModel, notification.id)
+        if row is None:
+            return await self.enqueue(notification)
+        row.status = notification.status
+        row.attempts = notification.attempts
+        row.run_at = notification.run_at or datetime.now(UTC)
+        row.locked_until = notification.locked_until
+        row.last_error = notification.last_error
+        row.completed_at = notification.completed_at
+        await self._session.flush()
+        return _to_outbound_notification(row)
+
+    async def list_all(self) -> list[OutboundNotification]:
+        stmt = select(OutboundNotificationModel).order_by(
+            OutboundNotificationModel.created_at.asc()
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_outbound_notification(r) for r in rows]
 
 
 class SqlAlchemyShadowTrialLogRepository:

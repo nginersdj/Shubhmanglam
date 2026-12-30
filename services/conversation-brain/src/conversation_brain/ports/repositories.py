@@ -13,6 +13,7 @@ from conversation_brain.domain.entities import (
     CrisisCheckInJob,
     DelayedFlowJob,
     HoldSettlementOutboxItem,
+    OutboundNotification,
     ShadowTrialLog,
     TurnQueueItem,
     UserAccount,
@@ -92,6 +93,8 @@ class TurnQueueRepository(Protocol):
         *,
         locked_until: datetime,
     ) -> None: ...
+
+    async def release_lease(self, turn_id: str) -> None: ...
 
     async def count_by_status(self) -> dict[str, int]: ...
 
@@ -185,6 +188,28 @@ class ProcessedEventRepository(Protocol):
     async def record(self, event_id: str, event_type: str) -> bool: ...
 
 
+class OutboundNotificationRepository(Protocol):
+    async def enqueue(
+        self,
+        notification: OutboundNotification,
+    ) -> OutboundNotification: ...
+
+    async def claim_due(
+        self,
+        *,
+        now: datetime,
+        lease_seconds: int,
+        limit: int = 20,
+    ) -> list[OutboundNotification]: ...
+
+    async def save(
+        self,
+        notification: OutboundNotification,
+    ) -> OutboundNotification: ...
+
+    async def list_all(self) -> list[OutboundNotification]: ...
+
+
 class ShadowTrialLogRepository(Protocol):
     async def create(self, entry: ShadowTrialLog) -> ShadowTrialLog: ...
 
@@ -229,6 +254,9 @@ class BrainUnitOfWork(Protocol):
 
     @property
     def processed_events(self) -> ProcessedEventRepository: ...
+
+    @property
+    def outbound_notifications(self) -> OutboundNotificationRepository: ...
 
     @property
     def shadow_trial_logs(self) -> ShadowTrialLogRepository: ...

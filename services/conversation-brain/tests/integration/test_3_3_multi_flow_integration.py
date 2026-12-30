@@ -353,6 +353,10 @@ async def test_3_3_21_docker_compose_and_health_readyz() -> None:
     compose_path = repo_root / "docker-compose.yml"
     compose_text = compose_path.read_text(encoding="utf-8")
     assert "conversation-brain:" in compose_text
+    assert "conversation-brain-worker:" in compose_text
+    assert 'ENABLE_WORKERS: "false"' in compose_text
+    assert "stop_grace_period: 40s" in compose_text
+    assert "service_healthy" in compose_text
     assert "8004" in compose_text
     assert "db_brain" in compose_text
 

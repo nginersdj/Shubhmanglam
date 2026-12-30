@@ -61,6 +61,7 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "delayed_flow_jobs",
         "processed_events",
         "hold_settlement_outbox",
+        "outbound_notifications",
         "notified_released_holds",
         "service_config",
     }
@@ -94,7 +95,7 @@ async def _truncate_all(engine: AsyncEngine) -> None:
 async def test_3_1a_15_alembic_schema_constraints_indexes_and_config_seed(
     isolated_brain_test_database: str,
 ) -> None:
-    """Case 3.1a#15: Alembic creates all 14 tables, constraints, indexes & seed."""
+    """Case 3.1a#15: Alembic creates all 15 tables, constraints, indexes & seed."""
     _run_alembic_upgrade(isolated_brain_test_database)
 
     engine = create_async_engine(isolated_brain_test_database)

@@ -42,6 +42,9 @@ from conversation_brain.application.followup_service import FollowUpService
 from conversation_brain.application.hold_settlement_outbox_use_case import (
     HoldSettlementOutboxUseCase,
 )
+from conversation_brain.application.outbound_notification_use_case import (
+    OutboundNotificationUseCase,
+)
 from conversation_brain.application.payment_confirmed_use_case import (
     PaymentConfirmedUseCase,
 )
@@ -84,6 +87,7 @@ class BrainContainer:
     payment_confirmed_use_case: PaymentConfirmedUseCase
     credits_released_use_case: CreditsReleasedUseCase
     delayed_flow_use_case: DelayedFlowUseCase
+    outbound_notification_use_case: OutboundNotificationUseCase
     worker_runner: BrainWorkerRunner
     db_healthcheck: Callable[[], Awaitable[bool]]
     owned_engine: AsyncEngine | None = None
@@ -126,7 +130,12 @@ def build_container(
     seed_config_on_startup = False
 
     if uow_factory is None or config_store is None or db_healthcheck is None:
-        owned_engine = create_async_engine(resolved_settings.database_url)
+        owned_engine = create_async_engine(
+            resolved_settings.database_url,
+            pool_size=resolved_settings.db_pool_size,
+            max_overflow=resolved_settings.db_max_overflow,
+            pool_pre_ping=True,
+        )
         session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
             owned_engine,
             expire_on_commit=False,
@@ -299,11 +308,23 @@ def build_container(
         config_store=config_store,
         stage_guard=stage_guard,
     )
+    outbound_notification_uc = OutboundNotificationUseCase(
+        uow_factory=uow_factory,
+        gateway_client=gateway_client,
+        alert_sink=resolved_alerts,
+    )
     worker_runner = BrainWorkerRunner(
         process_turn_use_case=process_turn_uc,
         outbox_use_case=outbox_uc,
         crisis_checkin_use_case=checkin_uc,
         delayed_flow_use_case=delayed_flow_uc,
+        outbound_notification_use_case=outbound_notification_uc,
+        turn_worker_concurrency=resolved_settings.turn_worker_concurrency,
+        reading_concurrency=resolved_settings.reading_concurrency,
+        shutdown_drain_sec=float(resolved_settings.worker_shutdown_drain_sec),
+    )
+    process_turn_uc.reading_orchestrator.set_reading_bulkhead(
+        worker_runner.reading_bulkhead
     )
 
     return BrainContainer(
@@ -325,6 +346,7 @@ def build_container(
         payment_confirmed_use_case=payment_confirmed_uc,
         credits_released_use_case=credits_released_uc,
         delayed_flow_use_case=delayed_flow_uc,
+        outbound_notification_use_case=outbound_notification_uc,
         worker_runner=worker_runner,
         db_healthcheck=db_healthcheck,
         owned_engine=owned_engine,

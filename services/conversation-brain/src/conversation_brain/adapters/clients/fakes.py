@@ -19,6 +19,7 @@ from conversation_brain.domain.entities import (
     CrisisCheckInJob,
     DelayedFlowJob,
     HoldSettlementOutboxItem,
+    OutboundNotification,
     ShadowTrialLog,
     TurnQueueItem,
     UserAccount,
@@ -27,6 +28,7 @@ from conversation_brain.domain.entities import (
 from conversation_brain.domain.state_machine import (
     CrisisJobStatus,
     DelayedJobStatus,
+    OutboundNotificationStatus,
     OutboxStatus,
     TurnStatus,
 )
@@ -63,6 +65,18 @@ class SentMessageCall:
     turn_id: str | None = None
 
 
+def _coerce_send_result(
+    outcome: SendMessageResult | str,
+    counter: int,
+) -> SendMessageResult:
+    if isinstance(outcome, SendMessageResult):
+        return outcome
+    return SendMessageResult(
+        status=outcome,
+        message_id=f"msg_fake_{counter}" if outcome == "Accepted" else None,
+    )
+
+
 class FakeMessagingGatewayClient:
     """Deterministic fake MessagingGatewayClient for unit/contract/integration tests."""
 
@@ -77,7 +91,9 @@ class FakeMessagingGatewayClient:
         self.reachability_by_user: dict[tuple[str, str], ReachabilityResult] = {}
         self.reachability_errors: dict[tuple[str, str], Exception] = {}
         self.default_send_status: str = "Accepted"
-        self.send_outcomes: list[SendMessageResult | str] = []
+        self.send_outcomes: (
+            list[SendMessageResult | str] | dict[str, SendMessageResult | str]
+        ) = {}
         self.send_handler: (
             Callable[
                 [SentMessageCall],
@@ -121,15 +137,16 @@ class FakeMessagingGatewayClient:
                 handled = await handled
             if handled is not None:
                 return handled
-        if self.send_outcomes:
-            nxt = self.send_outcomes.pop(0)
-            if isinstance(nxt, SendMessageResult):
-                return nxt
-            return SendMessageResult(
-                status=nxt,
-                message_id=f"msg_fake_{self._msg_counter}"
-                if nxt == "Accepted"
-                else None,
+        if isinstance(self.send_outcomes, dict):
+            if idempotency_key in self.send_outcomes:
+                return _coerce_send_result(
+                    self.send_outcomes[idempotency_key],
+                    self._msg_counter,
+                )
+        elif self.send_outcomes:
+            return _coerce_send_result(
+                self.send_outcomes.pop(0),
+                self._msg_counter,
             )
         return SendMessageResult(
             status=self.default_send_status,
@@ -842,6 +859,7 @@ class InMemoryBrainStore:
         self.delayed_jobs: dict[str, DelayedFlowJob] = {}
         self.hold_settlement_outbox: dict[str, HoldSettlementOutboxItem] = {}
         self.notified_released_holds: set[str] = set()
+        self.outbound_notifications: dict[str, OutboundNotification] = {}
         self.processed_events: dict[str, str] = {}
         self.shadow_trial_logs: list[ShadowTrialLog] = []
 
@@ -1040,6 +1058,19 @@ class _InMemoryTurnQueueRepo:
             state = self._store.states.get(item.user_id)
             if state is not None and state.active_turn_id == turn_id:
                 state.active_turn_locked_until = locked_until
+
+    async def release_lease(self, turn_id: str) -> None:
+        item = self._store.turn_queue.get(turn_id)
+        if item is None:
+            return
+        if item.status == TurnStatus.PROCESSING:
+            item.status = TurnStatus.QUEUED
+            item.locked_until = None
+        state = self._store.states.get(item.user_id)
+        if state is not None and state.active_turn_id == turn_id:
+            state.active_turn_id = None
+            state.active_turn_locked_until = None
+            state.active_turn_is_paid = False
 
     async def count_by_status(self) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -1248,6 +1279,53 @@ class _InMemoryNotifiedReleasedHoldRepo:
         return hold_id in self._store.notified_released_holds
 
 
+class _InMemoryOutboundNotificationRepo:
+    def __init__(self, store: InMemoryBrainStore) -> None:
+        self._store = store
+
+    async def enqueue(
+        self,
+        notification: OutboundNotification,
+    ) -> OutboundNotification:
+        for existing in self._store.outbound_notifications.values():
+            if existing.idempotency_key == notification.idempotency_key:
+                return existing
+        self._store.outbound_notifications[notification.id] = notification
+        return notification
+
+    async def claim_due(
+        self,
+        *,
+        now: datetime,
+        lease_seconds: int,
+        limit: int = 20,
+    ) -> list[OutboundNotification]:
+        claimed: list[OutboundNotification] = []
+        candidates = sorted(
+            self._store.outbound_notifications.values(),
+            key=lambda x: x.run_at or now,
+        )
+        for row in candidates:
+            if len(claimed) >= limit:
+                break
+            due = row.run_at is None or row.run_at <= now
+            unlocked = row.locked_until is None or row.locked_until < now
+            if row.status == OutboundNotificationStatus.PENDING and due and unlocked:
+                row.locked_until = now + timedelta(seconds=lease_seconds)
+                claimed.append(row)
+        return claimed
+
+    async def save(
+        self,
+        notification: OutboundNotification,
+    ) -> OutboundNotification:
+        self._store.outbound_notifications[notification.id] = notification
+        return notification
+
+    async def list_all(self) -> list[OutboundNotification]:
+        return list(self._store.outbound_notifications.values())
+
+
 class _InMemoryProcessedEventRepo:
     def __init__(self, store: InMemoryBrainStore) -> None:
         self._store = store
@@ -1296,12 +1374,28 @@ class InMemoryBrainUnitOfWork:
         self.delayed_jobs = _InMemoryDelayedJobRepo(store)
         self.hold_settlement_outbox = _InMemoryOutboxRepo(store)
         self.notified_released_holds = _InMemoryNotifiedReleasedHoldRepo(store)
+        self.outbound_notifications = _InMemoryOutboundNotificationRepo(store)
         self.processed_events = _InMemoryProcessedEventRepo(store)
         self.shadow_trial_logs = _InMemoryShadowTrialLogRepo(store)
         self.committed = False
         self.rolled_back = False
+        self._snapshot: (
+            tuple[
+                dict[str, str],
+                dict[str, OutboundNotification],
+                dict[str, DelayedFlowJob],
+                set[str],
+            ]
+            | None
+        ) = None
 
     async def __aenter__(self) -> InMemoryBrainUnitOfWork:
+        self._snapshot = (
+            dict(self.store.processed_events),
+            dict(self.store.outbound_notifications),
+            dict(self.store.delayed_jobs),
+            set(self.store.notified_released_holds),
+        )
         return self
 
     async def __aexit__(
@@ -1318,3 +1412,13 @@ class InMemoryBrainUnitOfWork:
 
     async def rollback(self) -> None:
         self.rolled_back = True
+        if self._snapshot is not None:
+            pe, obn, djobs, nrh = self._snapshot
+            self.store.processed_events.clear()
+            self.store.processed_events.update(pe)
+            self.store.outbound_notifications.clear()
+            self.store.outbound_notifications.update(obn)
+            self.store.delayed_jobs.clear()
+            self.store.delayed_jobs.update(djobs)
+            self.store.notified_released_holds.clear()
+            self.store.notified_released_holds.update(nrh)

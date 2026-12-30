@@ -10,6 +10,18 @@ from conversation_brain.domain.state_machine import TurnDisposition
 
 
 @dataclass(frozen=True)
+class InboundEvent:
+    """Transport-agnostic inbound event DTO shared across REST and future consumers."""
+
+    event_id: str
+    event_type: str
+    trace_id: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    occurred_at: datetime | None = None
+    turn_id: str | None = None
+
+
+@dataclass(frozen=True)
 class TurnItemDTO:
     item_index: int
     original_modality: str

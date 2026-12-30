@@ -73,3 +73,8 @@ class BrainSettings(BaseSettings):
     log_level: str = "INFO"
     enable_workers: bool = False
     strict_stage_transitions: bool = False
+    turn_worker_concurrency: int = 20
+    reading_concurrency: int = 5
+    db_pool_size: int = 20
+    db_max_overflow: int = 10
+    worker_shutdown_drain_sec: int = 30

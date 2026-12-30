@@ -33,6 +33,29 @@ services:
       BOLNA_MODE: "fake"
       LOCAL_VOICE_MODE: "fake"
 
+  conversation-brain:
+    environment:
+      ENABLE_WORKERS: "false"
+
+  conversation-brain-worker:
+    build:
+      context: .
+      dockerfile: services/conversation-brain/Dockerfile
+    command: ["python", "-m", "conversation_brain.worker_main"]
+    stop_grace_period: 40s
+    depends_on:
+      conversation-brain:
+        condition: service_healthy
+    environment:
+      ENABLE_WORKERS: "true"
+      TURN_WORKER_CONCURRENCY: "20"
+      READING_CONCURRENCY: "5"
+      DB_POOL_SIZE: "20"
+      DB_MAX_OVERFLOW: "10"
+      WORKER_SHUTDOWN_DRAIN_SEC: "30"
+    networks:
+      - shubhmanglam_net
+
   messaging-gateway:
     environment:
       DEFAULT_CHANNEL: "whatsapp"

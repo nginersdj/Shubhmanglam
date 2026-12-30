@@ -66,9 +66,8 @@ _REFACTORED_MODULES = [
     # 8 application/ modules
     _SRC_ROOT / "application" / "birth_collection_service.py",
     _SRC_ROOT / "application" / "chart_reuse_service.py",
-    _SRC_ROOT / "application" / "credits_released_use_case.py",
     _SRC_ROOT / "application" / "delayed_flow_use_case.py",
-    _SRC_ROOT / "application" / "payment_confirmed_use_case.py",
+    _SRC_ROOT / "application" / "outbound_notification_use_case.py",
     _SRC_ROOT / "application" / "process_turn_use_case.py",
     _SRC_ROOT / "application" / "reading_orchestrator.py",
     _SRC_ROOT / "application" / "receive_turn_use_case.py",

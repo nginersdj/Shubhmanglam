@@ -39,6 +39,7 @@ ALLOWED_PREFIXES: frozenset[str] = frozenset(
         "alw_",
         "brs_",
         "bit_",
+        "ntf_",
     }
 )
 

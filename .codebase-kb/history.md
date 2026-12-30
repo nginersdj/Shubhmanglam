@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2026-12-30 9a03eac C2.3b completed
+- files in this push: .codebase-kb/glossary.md, .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-application-2.md, .codebase-kb/modules/conversation-brain-entry.md, docs/build/phases/C2/C2.3b/cases.md, docs/build/phases/C2/C2.3b/plan.md, docs/build/phases/C2/C2.3b/report.md, docs/build/state.json, docs/build/test-lock.json, services/conversation-brain/README.md (+14 more)
+
 ## 2026-12-30 435dfeb C-2.3a completed
 - files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-application-2.md, docs/build/phases/C2/C2.3a/cases.md, docs/build/phases/C2/C2.3a/plan.md, docs/build/phases/C2/C2.3a/report.md, docs/build/state.json, docs/build/test-lock.json, services/conversation-brain/README.md, services/conversation-brain/src/conversation_brain/adapters/db/repositories.py, services/conversation-brain/src/conversation_brain/application/birth_collection_service.py (+31 more)
 

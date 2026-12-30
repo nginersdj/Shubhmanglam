@@ -74,3 +74,21 @@ class OutboxStatus(StrEnum):
     PENDING = "pending"
     DELIVERED = "delivered"
     DEAD_LETTER = "dead_letter"
+
+
+class OutboundNotificationStatus(StrEnum):
+    PENDING = "pending"
+    DELIVERED = "delivered"
+    SKIPPED_UNREACHABLE = "skipped_unreachable"
+    DEAD_LETTER = "dead_letter"
+
+
+def compute_backoff_seconds(
+    attempts: int,
+    *,
+    base_seconds: int = 5,
+    max_seconds: int = 300,
+) -> int:
+    """Compute capped exponential retry backoff in seconds."""
+    exponent = max(0, attempts - 1)
+    return int(min(max_seconds, base_seconds * (2**exponent)))
