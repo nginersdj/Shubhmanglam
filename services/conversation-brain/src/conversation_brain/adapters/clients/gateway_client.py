@@ -60,6 +60,11 @@ class HttpMessagingGatewayClient:
         data = payload.get("data")
         data_dict = data if isinstance(data, dict) else {}
         error = payload.get("error")
+        error_code = (
+            str(error["code"])
+            if isinstance(error, dict) and error.get("code") is not None
+            else None
+        )
         error_message = (
             str(error["message"])
             if isinstance(error, dict) and error.get("message") is not None
@@ -78,6 +83,7 @@ class HttpMessagingGatewayClient:
                 else None
             ),
             failure_reason=error_message or fallback_reason,
+            error_code=error_code,
         )
 
     async def show_typing(

@@ -12,6 +12,7 @@ class SendMessageResult:
     status: str
     message_id: str | None = None
     failure_reason: str | None = None
+    error_code: str | None = None
 
 
 @dataclass(frozen=True)

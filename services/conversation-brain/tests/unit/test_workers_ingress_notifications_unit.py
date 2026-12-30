@@ -607,11 +607,95 @@ async def test_c2_4_10_worker_runner_adaptive_zero_delay_drain() -> None:
 
 
 async def test_c2_4_11_worker_runner_reading_bulkhead_prevents_starvation() -> None:
-    """Case C2.4#11: Heavy readings capped at reading_concurrency; fast turns run."""
-    assert "reading_concurrency" in BrainWorkerRunner.__init__.__code__.co_varnames, (
-        "BrainWorkerRunner must accept reading_concurrency bulkhead parameter"
+    """Case C2.4#11 / C2.4-fix1#5: Heavy readings capped; fast turns not starved."""
+    reading_concurrency = 2
+    turn_worker_concurrency = 8
+
+    active_readings = 0
+    peak_readings = 0
+    readings_entered = asyncio.Event()
+    release_readings = asyncio.Event()
+    fast_turns_done = 0
+    all_fast_done = asyncio.Event()
+    completed_turns: list[str] = []
+
+    queued: list[tuple[str, str]] = [
+        *[("reading", f"trn_read_{i}") for i in range(6)],
+        *[("fast", f"trn_fast_{i}") for i in range(2)],
+    ]
+
+    class _Item:
+        def __init__(self, kind: str, turn_id: str) -> None:
+            self.kind = kind
+            self.turn_id = turn_id
+
+    runner_ref: list[BrainWorkerRunner] = []
+
+    class _FakeProcessTurn:
+        async def claim_next_due(self) -> Any:
+            if queued:
+                kind, turn_id = queued.pop(0)
+                return _Item(kind, turn_id)
+            return None
+
+        async def process_claimed(self, item: _Item) -> None:
+            nonlocal active_readings, peak_readings, fast_turns_done
+            if item.kind == "reading":
+                async with runner_ref[0].reading_bulkhead:
+                    active_readings += 1
+                    peak_readings = max(peak_readings, active_readings)
+                    if active_readings == reading_concurrency:
+                        readings_entered.set()
+                    try:
+                        await asyncio.wait_for(release_readings.wait(), timeout=2.0)
+                    finally:
+                        active_readings -= 1
+            else:
+                fast_turns_done += 1
+                if fast_turns_done == 2:
+                    all_fast_done.set()
+            completed_turns.append(item.turn_id)
+
+        async def release_lease(self, turn_id: str) -> None:
+            return None
+
+    class _Noop:
+        async def run_due_items(self) -> Any:
+            return None
+
+        async def run_due_jobs(self) -> Any:
+            return None
+
+    runner = BrainWorkerRunner(
+        process_turn_use_case=_FakeProcessTurn(),  # type: ignore[arg-type]
+        outbox_use_case=_Noop(),  # type: ignore[arg-type]
+        crisis_checkin_use_case=_Noop(),  # type: ignore[arg-type]
+        turn_worker_concurrency=turn_worker_concurrency,
+        reading_concurrency=reading_concurrency,
+        turn_poll_interval_sec=0.01,
+        shutdown_drain_sec=2.0,
     )
-    _require_attr("conversation_brain.worker.runner", "ReadingBulkhead")
+    runner_ref.append(runner)
+
+    runner.start()
+    try:
+        await asyncio.wait_for(readings_entered.wait(), timeout=2.0)
+        # Both fast non-reading turns must complete while heavy readings stay blocked.
+        await asyncio.wait_for(all_fast_done.wait(), timeout=2.0)
+        assert not release_readings.is_set()
+        assert peak_readings == reading_concurrency
+        assert active_readings == reading_concurrency
+        assert fast_turns_done == 2
+
+        release_readings.set()
+        deadline = asyncio.get_running_loop().time() + 2.0
+        while len(completed_turns) < 8 and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.01)
+    finally:
+        await runner.stop()
+
+    assert peak_readings <= reading_concurrency
+    assert len(completed_turns) == 8
 
 
 # ---------------------------------------------------------------------------

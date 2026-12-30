@@ -18,6 +18,7 @@ from conversation_brain.ports.repositories import BrainUnitOfWork
 logger = get_logger("conversation_brain.application.credits_released")
 
 _EVENT_TYPE = "credits.released"
+_DEDUPED_RELEASE_REASONS = frozenset({"caller_release", "timeout_auto_release"})
 
 
 @dataclass(frozen=True)
@@ -64,8 +65,12 @@ class CreditsReleasedUseCase:
                 )
                 return "deduplicated"
 
+            should_dedup_hold = (
+                command.release_reason in _DEDUPED_RELEASE_REASONS
+                and command.hold_id is not None
+            )
             if (
-                command.release_reason in ("caller_release", "timeout_auto_release")
+                should_dedup_hold
                 and command.hold_id is not None
                 and await uow.notified_released_holds.exists(command.hold_id)
             ):
@@ -89,10 +94,7 @@ class CreditsReleasedUseCase:
                 )
                 return "dropped_opted_out"
 
-            if (
-                command.release_reason == "timeout_auto_release"
-                and command.hold_id is not None
-            ):
+            if should_dedup_hold and command.hold_id is not None:
                 await uow.notified_released_holds.record(command.hold_id)
 
             await uow.outbound_notifications.enqueue(

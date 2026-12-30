@@ -1,5 +1,5 @@
 {
- "created": "2026-12-30T20:35:53",
+ "created": "2026-12-30T21:00:06",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -372,9 +372,9 @@
    "files": {
     "services/conversation-brain/src/conversation_brain/application/__init__.py": "ce046bcba9cc7d0b8e9d3aa00b0dc2f599c0fdb0",
     "services/conversation-brain/src/conversation_brain/application/admin_user_use_case.py": "ab270e228680c1810b0b587fbfdd6053bdfd2857",
-    "services/conversation-brain/src/conversation_brain/application/birth_collection_service.py": "bd49d800fcd9bebb423c2faa3664c7180c6e9079",
-    "services/conversation-brain/src/conversation_brain/application/chart_reuse_service.py": "ce445f6da171a6f8db0ca64ce974a8858397637b",
-    "services/conversation-brain/src/conversation_brain/application/compaction_service.py": "cf6ca5fc9c179762cde3f3ecb9b2f4ac50cfea44",
+    "services/conversation-brain/src/conversation_brain/application/birth_collection_service.py": "34754a7e43fcca4222b5562b91d3f1321a54e090",
+    "services/conversation-brain/src/conversation_brain/application/chart_reuse_service.py": "36906b29708ed501f58542cfe722d8a77ddfd4cd",
+    "services/conversation-brain/src/conversation_brain/application/compaction_service.py": "9dac98dab9068d70e71086cd4badcac48471c802",
     "services/conversation-brain/src/conversation_brain/application/credits_released_use_case.py": "72f6f221162da3c4283d40bb6e497ff35ccad8e2",
     "services/conversation-brain/src/conversation_brain/application/crisis_checkin_use_case.py": "24ca7b548b5f1955742aaf320a0be49850cc1abe",
     "services/conversation-brain/src/conversation_brain/application/delayed_flow_use_case.py": "108f6358a6baa064cb83974bc8570ef645cafb00",
@@ -388,7 +388,7 @@
     "services/conversation-brain/src/conversation_brain/application/payment_confirmed_use_case.py": "763acb975ee98e2784c58d0910fd18b051f49e67"
    },
    "verified": true,
-   "doc_sha1": "7102a9cb3d283564915c4bc168b2a01420aa2a6c"
+   "doc_sha1": "aa2d6fd706860bed6d37c07faebc3be88cd2e7c5"
   },
   "modules/conversation-brain-application-2": {
    "title": "Conversation Brain \u2014 ProcessTurnUseCase",
@@ -397,26 +397,28 @@
     "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "7b77eea1754eb5351751429c986b1c94d677103b"
+    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "e3a280e658f097009fecc0b57067f0693677e0c5"
    },
    "verified": true,
-   "doc_sha1": "af4ece50bb24bdc3f5b69bc6bea41ffc7a03c77f"
+   "doc_sha1": "a2f74aef8841469d0368a19d7294c6655be80a5c"
   },
   "modules/conversation-brain-application-3": {
-   "title": "Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial)",
+   "title": "Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial, Short UoW Buffer)",
    "kind": "module",
    "covers": [
     "services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py",
     "services/conversation-brain/src/conversation_brain/application/receive_turn_use_case.py",
-    "services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py"
+    "services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py",
+    "services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py": "27a726cd1afc8d96e5c212d9301c9ef13a36c597",
+    "services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py": "db75cdf9282247dc36b76651592f62b621b4ca96",
     "services/conversation-brain/src/conversation_brain/application/receive_turn_use_case.py": "ae09656868d651a016eeecd4aae65b740bd5a571",
-    "services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py": "16019b301f34bff233acb97975828331f4634a18"
+    "services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py": "16019b301f34bff233acb97975828331f4634a18",
+    "services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py": "80e4761c8c03493df4d2cc3b2bfca8f86e720187"
    },
    "verified": true,
-   "doc_sha1": "ea84bb06831fdd0f96c631c1120f8d4586530298"
+   "doc_sha1": "cdb8cb197011f750cbd1c7b0b7ce6da8efbb660e"
   },
   "modules/conversation-brain-domain-1-models-gates": {
    "title": "Conversation Brain Domain \u2014 Models, Errors, Config, Compaction & Safety Gates",
@@ -1189,6 +1191,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "6e5f6155448f92acf28cf0c846921177631389d5",
+ "repo_commit": "9cc6e404fe24653e6a7d009e5142fcaf9a85e8c1",
  "repo_dirty_at_index": true
 }

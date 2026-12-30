@@ -327,9 +327,10 @@ async def test_c2_3b_fix1_4_age_under_10_returns_deterministic_clarification() -
     )
 
     assert outcome.status == "age_clarification"
-    assert outcome.reply_text == render_reply(
-        MessageKey.BIRTH_AGE_CLARIFY_CHILD, user.language
-    ).text
+    assert (
+        outcome.reply_text
+        == render_reply(MessageKey.BIRTH_AGE_CLARIFY_CHILD, user.language).text
+    )
 
 
 @pytest.mark.asyncio

@@ -1,19 +1,20 @@
 ---
 doc: modules/conversation-brain-application-3
-title: Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial)
+title: Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial, Short UoW Buffer)
 kind: module
 covers:
   - services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py
   - services/conversation-brain/src/conversation_brain/application/receive_turn_use_case.py
   - services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py
+  - services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py
 verified: true
 ---
 
-# Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial)
+# Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial, Short UoW Buffer)
 
 ## 1. Purpose
 
-This shard holds three application-layer orchestrators for conversation-brain: inbound turn intake with deduplication and pre-queue crisis bypass (`ReceiveTurnUseCase`), end-to-end probing, entitlement, hold-heartbeat, reading generation, voice/text delivery and settlement (`ReadingOrchestrator`), and agent trial execution with guardrails and safe fallback (`ShadowTrialRunner`). [services/conversation-brain/src/conversation_brain/application/receive_turn_use_case.py:72-74] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:110-111] [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:103-105]
+This shard holds three application-layer orchestrators and a detached repository buffer for conversation-brain: inbound turn intake with deduplication and pre-queue crisis bypass (`ReceiveTurnUseCase`), end-to-end probing, entitlement, hold-heartbeat, reading generation, voice/text delivery and settlement (`ReadingOrchestrator`), agent trial execution with guardrails and safe fallback (`ShadowTrialRunner`), and buffered `TurnWorkRepos` access that keeps DB sessions closed across slow calls (`ShortUoWBuffer`). [services/conversation-brain/src/conversation_brain/application/receive_turn_use_case.py:72-74] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:110-111] [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:103-105] [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:172-173]
 
 ## 2. Responsibilities and behaviour
 
@@ -57,6 +58,14 @@ This shard holds three application-layer orchestrators for conversation-brain: i
 - On live agent failure, it sets `llm_failed = True`, logs `shadow_trial_llm_failed`, and emits a `warning` alert. [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:273-291]
 - `resolve_agent_trial_outcome` selects the final reply and fallback flag; `_filter_safe_actions` retains only `_SAFE_ACTION_TYPES` (`save_memory_fact`, `city_pick`, `update_live_sheet`, `set_language`). [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:20-51] [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:293-309]
 
+### Detached short-UoW buffer (`short_uow_buffer.py`)
+- `ShortUoWBuffer` implements `TurnWorkRepos` using `_ShortUoWProfilesFacade`, `_ShortUoWMemoriesFacade`, `_ShortUoWSummariesFacade`, and `_ShortUoWChatMessagesFacade` so no DB session/lock stays open across slow calls. [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:172-213]
+- `_ShortUoWProfilesFacade` serves `get_by_id` and `get_self_profile` from `profiles_cache` before opening a brief `uow_factory()` read, merges DB rows with cached profiles in `list_for_user`, and buffers `create`/`save` writes into `pending_profile_creates` and `pending_profile_saves`. [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:22-64]
+- `_ShortUoWMemoriesFacade` serves `get` from `memory_cache` when `memory_loaded` is true for `user_id`, loads via `uow_factory()` on miss, and buffers `create`/`save` writes into `pending_memory_create` or `pending_memory_save`. [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:73-99]
+- `_ShortUoWSummariesFacade` serves `list_for_user` from `summaries_cache` when `summaries_loaded` is true for `user_id`, otherwise loads via `uow_factory()`, and buffers `create` writes into `pending_summaries` (and `summaries_cache` when loaded). [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:108-122]
+- `_ShortUoWChatMessagesFacade` lazily loads `history_cache` and `uncompacted_cache` via `uow_factory()`, appends `create` writes to `pending_messages` (updating loaded caches), and records `mark_compacted` IDs in `pending_compacted_ids` while removing them from `uncompacted_cache`. [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:131-169]
+- `ShortUoWBuffer.flush` replays `pending_profile_creates`, `pending_profile_saves`, `pending_memory_create` (else `pending_memory_save`), `pending_summaries`, `pending_messages`, and `pending_compacted_ids` onto `write_uow` without clearing the pending containers. [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:215-229]
+
 ## 3. Public interface
 
 | Symbol | Kind | Signature | Behaviour | Source |
@@ -77,6 +86,8 @@ This shard holds three application-layer orchestrators for conversation-brain: i
 | `ShadowTrialRunResult` | dataclass | `(final_reply_text, actions, guardrail_flags, fell_back, log_record=None)` | Output of a single trial run | [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:94-100] |
 | `ShadowTrialRunner` | class | `(llm_client=None, alert_sink=None)` | Runs Agent Trial (`shadow`/`live`/`lead`) with guardrails and fallback | [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:103-113] |
 | `ShadowTrialRunner.run` | async method | `(trial_mode, user_id, turn_id, user_text, live_reply_text, ...) -> ShadowTrialRunResult` | Calls `SHADOW_LIVE_AGENT`, `evaluate_draft`, and `SHADOW_QUALITY_JUDGE`; returns safe result | [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:142-157] [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:178-193] [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:214-242] |
+| `ShortUoWBuffer` | class | `(uow_factory, user_id, active_profile, memory, uncompacted, summaries=None, history=None)` | Implements `TurnWorkRepos` with snapshot caches and deferred write buffers | [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:172-213] |
+| `ShortUoWBuffer.flush` | async method | `(write_uow: BrainUnitOfWork) -> None` | Replays buffered creates, saves, messages, and compaction marks onto `write_uow` | [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:215-229] |
 
 ## 4. Data and state
 
@@ -84,6 +95,7 @@ This shard holds three application-layer orchestrators for conversation-brain: i
 - `ReadingOrchestrator` directly updates `ConversationState` fields including `probing_state_json`, `pending_precautionary_json`, `active_hold_id`, `active_turn_is_paid`, `has_received_free_overview`, `last_reading_cache_json`, and `fetched_chart_context_json`, and transitions stage via `_stage_guard.transition`. [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:178-199] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:300-302] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:423-429] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:613-616] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:1135-1155]
 - `ReadingOrchestrator` reads/writes `profiles`, `chat_messages`, `compacted_summaries`, `notified_released_holds`, `hold_settlement_outbox`, and renews `turn_queue` leases. [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:848-851] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:892-897] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:1156-1169] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:1573-1598] [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:1672-1687]
 - `ShadowTrialRunner` is stateless and returns `ShadowTrialLogRecord` for caller persistence via `to_entity`. [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:72-91] [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:310-328]
+- `ShortUoWBuffer` holds snapshot caches (`profiles_cache`, `memory_cache`, `summaries_cache`, `history_cache`, `uncompacted_cache`), loaded flags (`memory_loaded`, `summaries_loaded`, `history_loaded`, `uncompacted_loaded`), and deferred write containers (`pending_profile_creates`, `pending_profile_saves`, `pending_memory_create`, `pending_memory_save`, `pending_summaries`, `pending_messages`, `pending_compacted_ids`). [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:188-208]
 
 ## 5. Key flows
 
@@ -113,6 +125,7 @@ This shard holds three application-layer orchestrators for conversation-brain: i
 - Internal (reading_orchestrator.py): `shared.alerts`, `shared.config_store`, `shared.ids`, `shared.logging`, `conversation_brain.application.birth_collection_service`, `conversation_brain.application.compaction_service`, `conversation_brain.application.entitlement_service`, `conversation_brain.application.followup_service`, `conversation_brain.domain.compaction_rules`, `conversation_brain.domain.copy`, `conversation_brain.domain.entities`, `conversation_brain.domain.errors`, `conversation_brain.domain.flows.transitions`, `conversation_brain.domain.probing_rules`, `conversation_brain.domain.reading_rules`, `conversation_brain.domain.script_splitter`, `conversation_brain.domain.state_machine`, `conversation_brain.ports.clients`, `conversation_brain.ports.providers`, `conversation_brain.ports.repositories`. [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:13-83]
 - Internal (receive_turn_use_case.py): `shared.alerts`, `shared.config_store`, `shared.ids`, `shared.logging`, `conversation_brain.application.dto`, `conversation_brain.domain.crisis_gate`, `conversation_brain.domain.entities`, `conversation_brain.domain.state_machine`, `conversation_brain.ports.clients`, `conversation_brain.ports.repositories`. [services/conversation-brain/src/conversation_brain/application/receive_turn_use_case.py:9-38]
 - Internal (shadow_trial_runner.py): `shared.alerts`, `shared.logging`, `conversation_brain.domain.entities`, `conversation_brain.domain.flows.agent_trial_flow`, `conversation_brain.domain.persona_guardrails`, `conversation_brain.domain.prompts`, `conversation_brain.ports.clients`. [services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py:9-16]
+- Internal (short_uow_buffer.py): `conversation_brain.domain.entities` (`BirthProfile`, `ChatMessage`, `CompactedSummary`, `UserLongTermMemory`), `conversation_brain.ports.repositories` (`BrainUnitOfWork`). [services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py:7-13]
 - External: Python stdlib only (`asyncio`, `contextlib`, `time`, `collections.abc`, `dataclasses`, `datetime`, `typing`). [services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py:5-11]
 
 ## 7. Configuration

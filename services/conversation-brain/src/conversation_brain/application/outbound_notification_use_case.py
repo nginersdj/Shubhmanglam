@@ -26,6 +26,8 @@ _DEFAULT_MAX_ATTEMPTS = 10
 _BASE_BACKOFF_SECONDS = 5
 _MAX_BACKOFF_SECONDS = 300
 _DIGIT_RUN_RE = re.compile(r"\b\d{8,15}\b")
+_TERMINAL_UNREACHABLE_STATUSES = frozenset({"Window Closed", "Blocked", "Disallowed"})
+_TERMINAL_UNREACHABLE_ERROR_CODES = frozenset({"Blocked", "Disallowed"})
 
 
 def _sanitize_error(raw: str, *, channel_user_id: str) -> str:
@@ -44,11 +46,16 @@ def _backoff_seconds(attempts: int) -> int:
     )
 
 
-def _render_notification_text(notification: OutboundNotification) -> str:
+def _render_notification_text(
+    notification: OutboundNotification,
+    *,
+    language: str = "hinglish",
+) -> str:
     payload: dict[str, Any] = notification.payload_json or {}
     if notification.notification_type == "payment_confirmed":
         return render_reply(
             MessageKey.PAYMENTS_CONFIRMED,
+            lang=language,
             credits_granted=int(payload.get("credits_granted", 0)),
             new_available_balance=int(payload.get("new_available_balance", 0)),
         ).text
@@ -61,6 +68,7 @@ def _render_notification_text(notification: OutboundNotification) -> str:
         )
         return render_reply(
             key,
+            lang=language,
             credits_released=int(payload.get("credits_released", 0)),
             new_available_balance=int(payload.get("new_available_balance", 0)),
         ).text
@@ -106,9 +114,12 @@ class OutboundNotificationUseCase:
         async with self._uow_factory() as uow:
             user = await uow.users.get_by_id(row.user_id)
             is_opted_out = user.is_opted_out if user is not None else True
+            user_language = (
+                user.language if user is not None and user.language else "hinglish"
+            )
 
         if is_opted_out:
-            await self._mark_skipped(row, now)
+            await self._mark_skipped(row, now, reason="opted_out")
             return
 
         try:
@@ -125,10 +136,10 @@ class OutboundNotificationUseCase:
             return
 
         if not reach.reachable:
-            await self._mark_skipped(row, now)
+            await self._mark_skipped(row, now, reason=reach.reason or "unreachable")
             return
 
-        text = _render_notification_text(row)
+        text = _render_notification_text(row, language=user_language)
         try:
             result = await self._gateway_client.send_message(
                 channel=row.channel,
@@ -147,6 +158,19 @@ class OutboundNotificationUseCase:
 
         if result.status == "Accepted":
             await self._mark_delivered(row, now)
+            return
+
+        if (
+            result.status in _TERMINAL_UNREACHABLE_STATUSES
+            or result.error_code in _TERMINAL_UNREACHABLE_ERROR_CODES
+        ):
+            row.attempts += 1
+            skip_reason = (
+                result.error_code
+                if result.error_code in _TERMINAL_UNREACHABLE_ERROR_CODES
+                else result.status
+            )
+            await self._mark_skipped(row, now, reason=skip_reason)
             return
 
         if result.status == "Uncertain":
@@ -184,7 +208,13 @@ class OutboundNotificationUseCase:
             error_detail=result.failure_reason or f"send_status={result.status}",
         )
 
-    async def _mark_skipped(self, row: OutboundNotification, now: datetime) -> None:
+    async def _mark_skipped(
+        self,
+        row: OutboundNotification,
+        now: datetime,
+        *,
+        reason: str | None = None,
+    ) -> None:
         row.status = OutboundNotificationStatus.SKIPPED_UNREACHABLE
         row.locked_until = None
         row.completed_at = now
@@ -196,6 +226,7 @@ class OutboundNotificationUseCase:
             notification_id=row.id,
             user_id=row.user_id,
             idempotency_key=row.idempotency_key,
+            reason=reason,
             status=OutboundNotificationStatus.SKIPPED_UNREACHABLE.value,
         )
 
