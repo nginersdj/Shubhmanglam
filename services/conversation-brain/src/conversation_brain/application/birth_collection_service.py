@@ -46,7 +46,7 @@ from conversation_brain.domain.probing_rules import (
 )
 from conversation_brain.domain.state_machine import FlowStage, ProfileConfirmStatus
 from conversation_brain.ports.clients import AstrologyClient, KundliResult, OrdersClient
-from conversation_brain.ports.repositories import BrainUnitOfWork
+from conversation_brain.ports.repositories import TurnWorkRepos
 
 logger = get_logger("conversation_brain.application.birth_collection")
 
@@ -82,7 +82,7 @@ class BirthCollectionService:
 
     async def handle_birth_collection(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user: UserAccount,
         state: ConversationState,
@@ -127,7 +127,7 @@ class BirthCollectionService:
 
     async def handle_city_disambiguation(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user: UserAccount,
         state: ConversationState,
@@ -197,7 +197,7 @@ class BirthCollectionService:
 
     async def handle_new_family_profile(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user: UserAccount,
         state: ConversationState,
@@ -240,7 +240,7 @@ class BirthCollectionService:
 
     async def handle_post_confirm_edit(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user: UserAccount,
         state: ConversationState,
@@ -353,7 +353,7 @@ class BirthCollectionService:
 
     async def handle_precautionary_reply(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user: UserAccount,
         state: ConversationState,
@@ -508,7 +508,7 @@ class BirthCollectionService:
 
     async def _collect_and_progress(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user: UserAccount,
         state: ConversationState,
@@ -596,7 +596,7 @@ class BirthCollectionService:
 
     async def _handle_readback_response(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user: UserAccount,
         state: ConversationState,
@@ -732,7 +732,7 @@ class BirthCollectionService:
 
     async def _resolve_profile_location(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         state: ConversationState,
         profile: BirthProfile,
@@ -825,7 +825,7 @@ class BirthCollectionService:
 
     async def _get_or_create_active_profile(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user: UserAccount,
     ) -> BirthProfile:

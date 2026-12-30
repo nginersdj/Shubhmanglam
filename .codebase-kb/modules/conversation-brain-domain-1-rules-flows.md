@@ -10,6 +10,7 @@ covers:
   - services/conversation-brain/src/conversation_brain/domain/flows/__init__.py
   - services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py
   - services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py
+  - services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py
   - services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py
 verified: true
 ---
@@ -17,7 +18,7 @@ verified: true
 # Conversation Brain Domain — Birth, Language, Paywall, Probing Rules & Flows
 
 ## 1. Purpose
-This subset of the conversation-brain domain layer provides pure rules for birth-detail extraction and age guards, language detection and switching, paywall anti-spam cadence and UTR parsing, probing/precautionary helpers, and the three flow engines (Legacy, Conv v2, Agent Trial). [services/conversation-brain/src/conversation_brain/domain/flows/__init__.py:1-1]
+This subset of the conversation-brain domain layer provides pure rules for birth-detail extraction and age guards, language detection and switching, paywall anti-spam cadence and UTR parsing, probing/precautionary helpers, and the four flow engines (Legacy, Conv v2, Agent Trial, Goal-Guided). [services/conversation-brain/src/conversation_brain/domain/flows/__init__.py:1-1]
 
 ## 2. Responsibilities and behaviour
 - `evaluate_age_guard` checks completed age against `underage_cutoff_years` (`18`) and `child_safe_cutoff_years` (`12`), asking for parent clarification when `age < 10` without child context or relationship (`child`, `daughter`, `son`). [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:270-324]
@@ -32,6 +33,10 @@ This subset of the conversation-brain domain layer provides pure rules for birth
 - `evaluate_mind_pass` skips `structured_probe` and `full_reading`, emits an angry alert on `ANGRY_ALERT_COOLDOWN_HOURS` cooldown, chooses angry/worried empathy prefixes, and merges memory facts. [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:83-83] [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:207-259]
 - `verify_extracted_fields` discards Conv v2 `birth_date`, `birth_time`, or other extracted fields not grounded in `user_text`; `evaluate_conv_v2_stop_condition` stops on `probe_count >= 2`, `latest_answer_word_count >= 40`, `is_hurried_or_irritated`, or `exchange_count >= 4`. [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:60-118]
 - `resolve_agent_trial_outcome` never serves trial replies in `off` or `shadow` mode, serves `candidate_reply_text` in `live` or `lead` only when valid (no `llm_failed`, non-empty, no `guardrail_flags`, `judge_passed`), and otherwise falls back to `mind_pass_fallback_text` or `live_reply_text`. [services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py:20-77]
+- `is_goal_guided_eligible` returns `True` only when `consent_status == ConsentStatus.ACCEPTED`, not both `pending_utr_claim` and `pending_payment_order_id` are truthy, `pending_precautionary_json` is `None`, and `state.stage` is in `_ELIGIBLE_STAGES`. [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:101-117]
+- `build_turn_brief` assembles a `TurnBrief` deterministically by resolving `current_goal`, collecting persisted birth/worry slots, computing `missing_slots`, deriving `mood`, picking `allowed_buttons`, and copying truthy `memory.facts_json` entries. [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:200-232]
+- `parse_goal_guided_output` validates `reply_text`, `extracted_slots`, `detour_handled`, `selected_buttons`, and `goal_signal` against `VALID_GOAL_SIGNALS`, returning `None` on invalid payloads. [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:235-264]
+- `validate_goal_guided_slots` delegates slot grounding to `verify_extracted_fields`; `validate_selected_buttons` returns `True` only when every button ID is in `allowed_buttons`. [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:267-285]
 
 ## 3. Public interface
 | Symbol | Kind | Signature | Behaviour | Source |
@@ -76,6 +81,18 @@ This subset of the conversation-brain domain layer provides pure rules for birth
 | `verify_extracted_fields` | function | `(*, user_text, extracted, existing_fields=None) -> ConvV2VerificationResult` | Grounds extracted fields against `user_text` | [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:60-94] |
 | `should_skip_readback_on_estimate` | function | `(*, estimate_applied: bool) -> bool` | Returns `bool(estimate_applied)` | [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:97-99] |
 | `evaluate_conv_v2_stop_condition` | function | `(*, probe_count, latest_answer_word_count, is_hurried_or_irritated, exchange_count) -> ConvV2StopDecision` | Checks Conv v2 stop thresholds | [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:102-118] |
+| `TurnBrief` | class | `@dataclass(frozen=True)` | Context payload with `to_payload()` for the Goal-Guided Responder | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:61-87] |
+| `GoalGuidedOutput` | class | `@dataclass(frozen=True)` | Structured output returned by `goal_guided_responder` | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:90-98] |
+| `is_goal_guided_eligible` | function | `(*, consent_status, state) -> bool` | Checks consent, payment/precautionary exclusions, and `_ELIGIBLE_STAGES` | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:101-117] |
+| `resolve_current_goal` | function | `(*, state, profile) -> str` | Maps stage/confirmation status to `confirm_birth_details`, `collect_birth_details`, `probe_worry`, or `post_overview_chat` | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:120-136] |
+| `collect_known_slots` | function | `(*, profile, state) -> dict[str, Any]` | Extracts persisted birth fields and `probing_state_json["worry"]` | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:139-160] |
+| `compute_missing_slots` | function | `(*, current_goal, collected_slots) -> tuple[str, ...]` | Returns missing `_REQUIRED_BIRTH_SLOTS` or `("worry",)` | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:163-175] |
+| `derive_user_mood` | function | `(*, text, memory) -> str` | Derives mood from `memory.current_mood`, `_MOOD_KEYWORDS`, or `"neutral"` | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:178-190] |
+| `allowed_buttons_for_goal` | function | `(current_goal: str) -> tuple[str, ...]` | Returns `("birth_confirm", "birth_fix")` for `confirm_birth_details`, else `()` | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:193-197] |
+| `build_turn_brief` | function | `(*, state, profile, memory, language, text, compacted_summary="", recent_turns=()) -> TurnBrief` | Assembles typed `TurnBrief` without LLM calls | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:200-232] |
+| `parse_goal_guided_output` | function | `(raw: Any) -> GoalGuidedOutput | None` | Strictly validates structured JSON output | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:235-264] |
+| `validate_goal_guided_slots` | function | `(*, user_text, extracted_slots) -> ConvV2VerificationResult` | Calls `verify_extracted_fields` for slot grounding | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:267-273] |
+| `validate_selected_buttons` | function | `(*, selected_buttons, allowed_buttons) -> bool` | Checks all selected button IDs are allowed | [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:276-285] |
 | `LegacyPrecheckResult` | class | `@dataclass(frozen=True)` | Precheck result `kind` and `reply_text` | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:86-91] |
 | `SideTalkResult` | class | `@dataclass(frozen=True)` | Side-talk match result and `needs_llm_companion` | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:94-99] |
 | `MindPassDecision` | class | `@dataclass(frozen=True)` | Mind Pass skip flag, prefix, merged facts, anger alert | [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:102-108] |
@@ -90,6 +107,8 @@ This subset of the conversation-brain domain layer provides pure rules for birth
 - `BirthUncertaintyDefaults` defaults: `morning` `09:00`, `afternoon` `14:00`, `evening` `19:00`, `night` `22:00`, `unknown` `12:00`, `month_only_day = 15`, `year_only_month = 7`, `year_only_day = 1`. [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:194-201]
 - `_BUTTON_TO_LANG` maps `lang_switch_english`, `lang_switch_hindi`, and `lang_switch_hinglish` to `english`, `hindi`, and `hinglish`. [services/conversation-brain/src/conversation_brain/domain/language_rules.py:164-168]
 - `evaluate_probing_turn` stores durable keys `probe_count`, `asked_questions`, `answers`, `topic`, and `worry`. [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:185-191] [services/conversation-brain/src/conversation_brain/domain/probing_rules.py:205-211]
+- `VALID_GOAL_SIGNALS` is `continue`, `ready_for_confirm`, and `escalate_deterministic`. [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:23-29]
+- `_ELIGIBLE_STAGES` is `FlowStage.BIRTH_COLLECTION`, `FlowStage.PROBING`, and `FlowStage.POST_OVERVIEW`; `_REQUIRED_BIRTH_SLOTS` is `display_name`, `birth_date`, `birth_time`, and `birthplace`. [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:31-37] [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:58-58]
 
 ## 5. Key flows
 ### Paywall pitch cadence
@@ -105,6 +124,7 @@ This subset of the conversation-brain domain layer provides pure rules for birth
 
 ## 6. Dependencies
 - Internal: legacy_flow.py imports `MAX_LONG_TERM_MEMORY_FACTS` from `compaction_rules`, `MessageKey` and `render_reply` from `copy`, and `ANGRY_ALERT_COOLDOWN_HOURS` from `priority_gates`. [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:10-12]
+- Internal: goal_guided_flow.py imports `BirthProfile`, `ConversationState`, `UserLongTermMemory` from `entities`, `ConvV2VerificationResult` and `verify_extracted_fields` from `conv_v2_flow`, and `ConsentStatus`, `FlowStage`, `ProfileConfirmStatus` from `state_machine`. [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:8-21]
 - External: Python standard library only (`dataclasses`, `datetime`, `re`, `typing`). [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:5-8]
 
 ## 7. Configuration
@@ -119,6 +139,7 @@ This subset of the conversation-brain domain layer provides pure rules for birth
 - `parse_city_choice` returns `None` when `num_candidates <= 0` or parsed index is out of bounds. [services/conversation-brain/src/conversation_brain/domain/birth_rules.py:382-407]
 - `evaluate_mind_pass` ignores `context_empathy_json` (`del context_empathy_json`); `evaluate_side_talk` ignores `stage` (`del stage`). [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:157-157] [services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py:220-220]
 - `verify_extracted_fields` ignores `existing_fields` (`del existing_fields`) and skips `None` or empty strings. [services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py:67-77]
+- `derive_user_mood` returns lowercased non-blank `memory.current_mood`, else the first matching mood in `_MOOD_KEYWORDS` (`anxious`, `sad`, `frustrated`, `hopeful`), else `"neutral"`. [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:39-56] [services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py:178-190]
 
 ## 9. Tests
 - `test_3_1b_10_age_guard_rules_and_child_safe_filter`. [services/conversation-brain/tests/unit/test_priority_gates_and_admin_unit.py:480-480]
@@ -126,6 +147,7 @@ This subset of the conversation-brain domain layer provides pure rules for birth
 - `test_3_2c_06_paywall_daily_cap_6h_gap_and_ist_reset`, `test_3_2c_07_paywall_simple_ack_cadence_and_explicit_bypass`. [services/conversation-brain/tests/unit/test_paywall_and_utr_unit.py:214-277]
 - `test_3_2b_1_durable_probing_zero_hold_and_hurried_stop`, `test_3_2b_3_precautionary_confirm_cancel_and_overview_skip`. [services/conversation-brain/tests/unit/test_probing_followup_and_precautionary_unit.py:164-164] [services/conversation-brain/tests/unit/test_probing_followup_and_precautionary_unit.py:434-434]
 - `test_3_3_02_legacy_prechecks`, `test_3_3_03_legacy_static_side_talk_preserves_birth_stage`, `test_3_3_05_mind_pass_skipped_on_structured_probe_and_full_reading`, `test_3_3_08_conv_v2_entry_check_consented_pre_overview_only`, `test_3_3_09_conv_v2_anti_hallucination_verifier`, `test_3_3_10_conv_v2_estimate_and_stop_conditions`, `test_3_3_15_agent_trial_live_pass_and_fallback`, `test_3_3_16_agent_trial_lead_pass_and_safety_fallback`. [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:201-201] [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:233-233] [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:284-284] [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:363-398] [services/conversation-brain/tests/unit/test_3_3_multi_flow_unit.py:576-616]
+- `test_c2_3b_fix1_8_ready_for_reading_removed_from_schema_and_signals`. [services/conversation-brain/tests/unit/test_goal_guided_fix1_unit.py:486-502]
 
 ## 10. Unknowns and gaps
 - UNKNOWN: Internal date/time/place regex helper bodies in `birth_rules.py:461-702` (`_extract_from_flow_response`, `_parse_exact_date`, `_extract_date_with_stitch`, `_extract_time`, `_extract_birthplace`, `_is_plausible_place`) were not read line by line.

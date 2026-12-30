@@ -11,7 +11,7 @@ from conversation_brain.domain.copy import MessageKey, render_reply
 from conversation_brain.domain.entities import BirthProfile
 from conversation_brain.domain.errors import AstrologyError, BrainError
 from conversation_brain.ports.clients import AstrologyClient, MediaClient
-from conversation_brain.ports.repositories import BrainUnitOfWork
+from conversation_brain.ports.repositories import TurnWorkRepos
 
 logger = get_logger("conversation_brain.application.chart_reuse")
 
@@ -39,7 +39,7 @@ class ChartReuseService:
 
     async def resolve_chart_image(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         profile: BirthProfile,
         trace_id: str,

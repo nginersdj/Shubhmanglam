@@ -85,6 +85,7 @@
   "services/conversation-brain/tests/unit/test_receive_turn_and_queue_unit.py": "aab94d58bb36c00f984d8b8ee07142187673352007ae05fa860e0b4bbcb6dd46",
   "services/conversation-brain/tests/unit/test_script_splitter_and_tts_fallback_unit.py": "cb41e558464cdca12644c691edd547c4726d1143318bc7d69d99b0c7b59508f6",
   "services/conversation-brain/tests/unit/test_short_locks_and_reading_split_unit.py": "7e3ab97a177ab0c2e6fe8c729d451dd329263d1c37b3b7dabca52bbb846ebab7",
+  "services/conversation-brain/tests/unit/test_short_uow_tx_fix1_unit.py": "8bacbfe76fcc944fbc7e5f9aafb8da68fef12115c277d7a80302bb1e1b57759c",
   "services/conversation-brain/tests/unit/test_workers_ingress_notifications_unit.py": "3ca630c8bac48c2efc6fa8e8d59895692b98a1e092add89f6d2e5bba02926ea9",
   "services/llm/tests/contract/test_admin_and_resilience_contract.py": "f97d711753fbd34555de0182d7677cb21e930c3e7c53adaee0e7e18a94242263",
   "services/llm/tests/contract/test_fix1_contract_and_validation.py": "9112c42e8a3c46b930a265f7554deb27b0ab4e1d7f995718cead452eed6b97da",

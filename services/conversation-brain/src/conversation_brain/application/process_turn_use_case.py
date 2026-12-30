@@ -31,6 +31,7 @@ from conversation_brain.application.reading_orchestrator import (
     ReadingOrchestrator,
 )
 from conversation_brain.application.shadow_trial_runner import ShadowTrialRunner
+from conversation_brain.application.short_uow_buffer import ShortUoWBuffer
 from conversation_brain.domain.birth_rules import (
     BirthUncertaintyDefaults,
     detect_family_relationship,
@@ -107,7 +108,7 @@ from conversation_brain.ports.clients import (
     VoiceSpeechClient,
 )
 from conversation_brain.ports.providers import ScriptureKnowledgePort
-from conversation_brain.ports.repositories import BrainUnitOfWork
+from conversation_brain.ports.repositories import BrainUnitOfWork, TurnWorkRepos
 
 TURN_LEASE_SECONDS = 120
 MAX_TURN_ATTEMPTS = 3
@@ -592,6 +593,14 @@ class ProcessTurnUseCase:
         stage_after: str = FlowStage.ONBOARDING.value
         flow_after: str = default_flow
 
+        # Phase A1: short read & gate UoW; closed before any slow LLM/HTTP call.
+        user: UserAccount | None = None
+        state: ConversationState | None = None
+        decision: GateDecision | None = None
+        active_profile_snap: BirthProfile | None = None
+        memory_snap: UserLongTermMemory | None = None
+        uncompacted_snap: list[ChatMessage] = []
+
         async with self._uow_factory() as uow:
             user = await uow.users.get_by_id(item.user_id)
             state = await uow.states.get(item.user_id)
@@ -618,48 +627,75 @@ class ProcessTurnUseCase:
             _apply_gate_mutations(user=user, state=state, decision=decision)
 
             if decision.should_continue:
-                effective_text = decision.replay_text or text
-                (
-                    downstream_reply,
-                    reading_request,
-                    pending_shadow,
-                    pending_resend,
-                ) = await self._continue_after_gates(
-                    uow=uow,
+                if user.active_profile_id:
+                    active_profile_snap = await uow.profiles.get_by_id(
+                        user.active_profile_id
+                    )
+                memory_snap = await uow.memories.get(user.user_id)
+                uncompacted_snap = list(
+                    await uow.chat_messages.list_uncompacted_for_user(user.user_id)
+                )
+            else:
+                stage_after = state.stage.value
+                flow_after = state.active_flow
+                await _merge_and_commit_user_state(
+                    uow,
                     user=user,
                     state=state,
-                    text=effective_text,
-                    interactive_reply=interactive_reply,
-                    item=item,
-                    now=now,
-                    auto_switch_streak=auto_switch_streak,
-                    auto_confirm_readback_count=auto_confirm_readback_count,
-                    max_city_attempts=max_city_attempts,
-                    compaction_threshold_pct=compaction_threshold_pct,
-                    underage_cutoff_years=underage_cutoff_years,
-                    child_safe_cutoff_years=child_safe_cutoff_years,
-                    max_free_probes=max_free_probes,
-                    max_free_followups=max_free_followups,
-                    uncertainty_defaults=uncertainty_defaults,
-                    agent_trial_mode=agent_trial_mode,
-                    pending_alerts=pending_alerts,
-                    prefetched_has_paid_credits=prefetched_has_paid_credits,
+                    user_id=item.user_id,
                 )
+
+        if user is None or state is None or decision is None:
+            return
+        if decision.should_continue:
+            # Orchestration phase runs with zero open DB sessions / FOR UPDATE locks.
+            short_uow_buffer = ShortUoWBuffer(
+                uow_factory=self._uow_factory,
+                user_id=user.user_id,
+                active_profile=active_profile_snap,
+                memory=memory_snap,
+                uncompacted=uncompacted_snap,
+            )
+            effective_text = decision.replay_text or text
+            (
+                downstream_reply,
+                reading_request,
+                pending_shadow,
+                pending_resend,
+            ) = await self._continue_after_gates(
+                uow=short_uow_buffer,
+                user=user,
+                state=state,
+                text=effective_text,
+                interactive_reply=interactive_reply,
+                item=item,
+                now=now,
+                auto_switch_streak=auto_switch_streak,
+                auto_confirm_readback_count=auto_confirm_readback_count,
+                max_city_attempts=max_city_attempts,
+                compaction_threshold_pct=compaction_threshold_pct,
+                underage_cutoff_years=underage_cutoff_years,
+                child_safe_cutoff_years=child_safe_cutoff_years,
+                max_free_probes=max_free_probes,
+                max_free_followups=max_free_followups,
+                uncertainty_defaults=uncertainty_defaults,
+                agent_trial_mode=agent_trial_mode,
+                pending_alerts=pending_alerts,
+                prefetched_has_paid_credits=prefetched_has_paid_credits,
+            )
 
             stage_after = state.stage.value
             flow_after = state.active_flow
-            # Short Phase A2 lock: re-acquire row lock only for the final state write
-            # while preserving concurrent control fields (suppress_delivery / turn).
-            locked_state = await uow.states.get_for_update(item.user_id)
-            if locked_state is not None:
-                state.suppress_delivery = locked_state.suppress_delivery
-                state.active_turn_id = locked_state.active_turn_id
-                state.active_turn_locked_until = locked_state.active_turn_locked_until
-                state.active_hold_id = locked_state.active_hold_id
-                state.active_turn_is_paid = locked_state.active_turn_is_paid
-            await uow.users.save(user)
-            await uow.states.save(state)
-            await uow.commit()
+            # Short Phase A2 lock: lock state first (matching claim_next_due order),
+            # flush buffered child writes, merge control fields, and commit.
+            async with self._uow_factory() as write_uow:
+                await _merge_and_commit_user_state(
+                    write_uow,
+                    user=user,
+                    state=state,
+                    user_id=item.user_id,
+                    flush_buffer=short_uow_buffer,
+                )
 
         cached_catalog_offers: list[dict[str, Any]] | None = None
         if pending_resend is not None:
@@ -952,7 +988,7 @@ class ProcessTurnUseCase:
     async def _continue_after_gates(
         self,
         *,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         user: UserAccount,
         state: ConversationState,
         text: str,
@@ -1283,7 +1319,7 @@ class ProcessTurnUseCase:
     async def _run_flow_graph(
         self,
         *,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         user: UserAccount,
         state: ConversationState,
         text: str,
@@ -1883,7 +1919,7 @@ class ProcessTurnUseCase:
     async def _try_conv_v2_turn(
         self,
         *,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         user: UserAccount,
         state: ConversationState,
         text: str,
@@ -2097,7 +2133,7 @@ class ProcessTurnUseCase:
     async def _maybe_handle_legacy_side_talk_and_mind_pass(
         self,
         *,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         user: UserAccount,
         state: ConversationState,
         text: str,
@@ -2236,6 +2272,29 @@ def _extract_turn_input(
         if isinstance(ir, dict):
             interactive_reply = ir
     return "\n".join(texts), interactive_reply
+
+
+async def _merge_and_commit_user_state(
+    uow: BrainUnitOfWork,
+    *,
+    user: UserAccount,
+    state: ConversationState,
+    user_id: str,
+    flush_buffer: ShortUoWBuffer | None = None,
+) -> None:
+    """Lock conversation_states first, flush buffered writes, merge controls, commit."""
+    locked_state = await uow.states.get_for_update(user_id)
+    if flush_buffer is not None:
+        await flush_buffer.flush(uow)
+    if locked_state is not None:
+        state.suppress_delivery = locked_state.suppress_delivery
+        state.active_turn_id = locked_state.active_turn_id
+        state.active_turn_locked_until = locked_state.active_turn_locked_until
+        state.active_hold_id = locked_state.active_hold_id
+        state.active_turn_is_paid = locked_state.active_turn_is_paid
+    await uow.users.save(user)
+    await uow.states.save(state)
+    await uow.commit()
 
 
 def _apply_gate_mutations(

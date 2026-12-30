@@ -80,7 +80,7 @@ from conversation_brain.ports.providers import (
     ScriptureEnrichment,
     ScriptureKnowledgePort,
 )
-from conversation_brain.ports.repositories import BrainUnitOfWork
+from conversation_brain.ports.repositories import BrainUnitOfWork, TurnWorkRepos
 
 logger = get_logger("conversation_brain.application.reading_orchestrator")
 
@@ -393,7 +393,7 @@ class ReadingOrchestrator:
 
     async def handle_precautionary_reply(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user: UserAccount,
         state: ConversationState,

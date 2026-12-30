@@ -218,6 +218,34 @@ class ShadowTrialLogRepository(Protocol):
     async def count_by_mode(self) -> dict[str, int]: ...
 
 
+class TurnChatMessageRepository(Protocol):
+    """Narrow chat-message surface used during turn orchestration."""
+
+    async def create(self, message: ChatMessage) -> ChatMessage: ...
+
+    async def list_for_user(self, user_id: str) -> list[ChatMessage]: ...
+
+    async def list_uncompacted_for_user(self, user_id: str) -> list[ChatMessage]: ...
+
+    async def mark_compacted(self, message_ids: list[str]) -> int: ...
+
+
+class TurnWorkRepos(Protocol):
+    """Narrow repository surface used during turn orchestration (no open lock)."""
+
+    @property
+    def profiles(self) -> BirthProfileRepository: ...
+
+    @property
+    def memories(self) -> UserMemoryRepository: ...
+
+    @property
+    def compacted_summaries(self) -> CompactedSummaryRepository: ...
+
+    @property
+    def chat_messages(self) -> TurnChatMessageRepository: ...
+
+
 class BrainUnitOfWork(Protocol):
     @property
     def users(self) -> UserAccountRepository: ...

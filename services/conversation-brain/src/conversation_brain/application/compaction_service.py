@@ -21,7 +21,7 @@ from conversation_brain.domain.entities import (
 )
 from conversation_brain.domain.prompts import PromptKey, render_prompt
 from conversation_brain.ports.clients import LlmClient
-from conversation_brain.ports.repositories import BrainUnitOfWork
+from conversation_brain.ports.repositories import TurnWorkRepos
 
 DEFAULT_CONTEXT_WINDOW_TOKENS = 16_000
 
@@ -44,7 +44,7 @@ class CompactionService:
 
     async def maybe_compact(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user_id: str,
         trace_id: str,
@@ -79,7 +79,7 @@ class CompactionService:
 
     async def force_compact(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user_id: str,
         trace_id: str,
@@ -107,7 +107,7 @@ class CompactionService:
 
     async def _summarize_and_persist(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user_id: str,
         to_compact: Sequence[ChatMessage],
@@ -189,7 +189,7 @@ class CompactionService:
 
     async def update_long_term_memory(
         self,
-        uow: BrainUnitOfWork,
+        uow: TurnWorkRepos,
         *,
         user_id: str,
         new_facts: list[str],

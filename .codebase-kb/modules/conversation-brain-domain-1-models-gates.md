@@ -11,7 +11,7 @@ covers:
   - services/conversation-brain/src/conversation_brain/domain/crisis_gate.py
   - services/conversation-brain/src/conversation_brain/domain/priority_gates.py
   - services/conversation-brain/src/conversation_brain/domain/persona_guardrails.py
-verified: false
+verified: true
 ---
 
 # Conversation Brain Domain — Models, Errors, Config, Compaction & Safety Gates
