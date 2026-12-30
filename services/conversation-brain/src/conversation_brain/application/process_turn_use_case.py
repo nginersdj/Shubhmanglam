@@ -40,6 +40,10 @@ from conversation_brain.domain.birth_rules import (
 )
 from conversation_brain.domain.compaction_rules import estimate_message_tokens
 from conversation_brain.domain.copy import MessageKey, render_reply
+from conversation_brain.domain.copy.buttons import (
+    birth_readback_buttons,
+    wrap_interactive_buttons,
+)
 from conversation_brain.domain.entities import (
     BirthProfile,
     ChatMessage,
@@ -1407,6 +1411,14 @@ class ProcessTurnUseCase:
                 )
                 return NodeResult(outcome=NodeOutcome.CONTINUE)
 
+            if gg_outcome.status == "age_clarification":
+                outcome_box["reply"] = TurnReply(text=gg_outcome.reply_text or "")
+                outcome_box["handled_by_goal_guided"] = True
+                return NodeResult(
+                    outcome=NodeOutcome.HANDLED,
+                    detail="goal_guided_age_clarification",
+                )
+
             if gg_outcome.status == "underage_blocked":
                 user.is_underage_blocked = True
                 outcome_box["reply"] = TurnReply(text=gg_outcome.reply_text or "")
@@ -1425,6 +1437,27 @@ class ProcessTurnUseCase:
 
             if "birthplace" in slot_fields and "raw_birthplace" not in slot_fields:
                 slot_fields["raw_birthplace"] = slot_fields.pop("birthplace")
+
+            _birth_mutation_keys = (
+                "birth_date",
+                "birth_time",
+                "raw_birthplace",
+                "display_name",
+            )
+            if (
+                active_profile is not None
+                and active_profile.confirmation_status
+                == ProfileConfirmStatus.CONFIRMED.value
+                and any(k in slot_fields for k in _birth_mutation_keys)
+            ):
+                logger.info(
+                    "goal_guided_confirmed_profile_edit_handoff",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                    user_id=user.user_id,
+                    stage=state.stage.value,
+                )
+                return NodeResult(outcome=NodeOutcome.CONTINUE)
 
             prof_created = False
             if slot_fields or gg_outcome.is_under_12 or gg_outcome.location_result:
@@ -1483,6 +1516,11 @@ class ProcessTurnUseCase:
                 and active_profile is not None
                 and active_profile.confirmation_status
                 != ProfileConfirmStatus.CONFIRMED.value
+                and active_profile.birth_date is not None
+                and active_profile.birth_time is not None
+                and bool(active_profile.raw_birthplace)
+                and active_profile.latitude is not None
+                and active_profile.longitude is not None
             ):
                 active_profile.confirmation_status = (
                     ProfileConfirmStatus.PENDING_CONFIRM.value
@@ -1504,7 +1542,22 @@ class ProcessTurnUseCase:
                     == ProfileConfirmStatus.CONFIRMED.value
                 )
 
-            outcome_box["reply"] = TurnReply(text=gg_outcome.reply_text or "")
+            interactive_payload: dict[str, Any] | None = None
+            if gg_outcome.selected_buttons:
+                catalog_buttons = birth_readback_buttons(user.language)
+                selected_set = set(gg_outcome.selected_buttons)
+                matched_buttons = [
+                    btn for btn in catalog_buttons if btn["id"] in selected_set
+                ]
+                if matched_buttons:
+                    interactive_payload = wrap_interactive_buttons(
+                        gg_outcome.reply_text or "",
+                        matched_buttons,
+                    )
+            outcome_box["reply"] = TurnReply(
+                text=gg_outcome.reply_text or "",
+                interactive=interactive_payload,
+            )
             outcome_box["handled_by_goal_guided"] = True
             return NodeResult(outcome=NodeOutcome.HANDLED, detail="goal_guided")
 

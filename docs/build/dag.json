@@ -1590,6 +1590,94 @@
         "conversation-brain#30",
         "conversation-brain#31"
       ]
+    },
+    {
+      "id": "C2.3b-fix1",
+      "phase": "C2",
+      "title": "Fix goal_guided confirmed-profile guard, geocoding gate, age clarify, buttons, guardrails & recent_turns",
+      "depends_on": ["C2.4"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/build/changes/CHG-002/change.md",
+        "docs/build/phases/C2/verify.md"
+      ],
+      "requirements": ["REQ-CONV-030"],
+      "acceptance_tests": [
+        "CHG-002#5",
+        "conversation-brain#29"
+      ]
+    },
+    {
+      "id": "C2.3a-fix1",
+      "phase": "C2",
+      "title": "Close read UoW before slow LLM/HTTP calls inside _continue_after_gates & assert no active tx",
+      "depends_on": ["C2.3b-fix1"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/build/changes/CHG-002/change.md",
+        "docs/build/phases/C2/verify.md"
+      ],
+      "requirements": ["REQ-CONV-031"],
+      "acceptance_tests": [
+        "CHG-002#6",
+        "conversation-brain#30"
+      ]
+    },
+    {
+      "id": "C2.4-fix1",
+      "phase": "C2",
+      "title": "Fix terminal send status skip, real ReadingBulkhead test, language/env/pool hygiene & re-verify DB/E2E",
+      "depends_on": ["C2.3a-fix1"],
+      "folders": [
+        "services/conversation-brain/",
+        ".env.example",
+        "docker-compose.yml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/build/changes/CHG-002/change.md",
+        "docs/build/phases/C2/verify.md"
+      ],
+      "requirements": ["REQ-CONV-032"],
+      "acceptance_tests": [
+        "CHG-002#8",
+        "CHG-002#9",
+        "CHG-002#10",
+        "conversation-brain#31"
+      ]
+    },
+    {
+      "id": "C1.2-fix2",
+      "phase": "C1",
+      "title": "Replace hardcoded datetime in test_chg_001_same_1_interactive_validation with datetime.now(UTC)",
+      "depends_on": ["C1.2-fix1"],
+      "folders": [
+        "services/messaging-gateway/tests/contract/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/DECISIONS.md",
+        "docs/build/phases/C2/verify.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": [
+        "CHG-001#10"
+      ]
     }
   ],
   "deferred_requirements": {}

@@ -23,7 +23,6 @@ Rules:
 5. Set `goal_signal` to:
    - `"continue"` while more slots or context are needed,
    - `"ready_for_confirm"` when birth details are ready for read-back/confirmation,
-   - `"ready_for_reading"` when probing is complete for the reading,
    - `"escalate_deterministic"` if unsure or if a deterministic handler should reply.
 
 Return strict JSON matching `GOAL_GUIDED_OUTPUT_SCHEMA`.

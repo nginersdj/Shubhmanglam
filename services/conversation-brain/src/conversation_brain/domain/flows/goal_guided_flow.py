@@ -24,7 +24,6 @@ VALID_GOAL_SIGNALS = frozenset(
     {
         "continue",
         "ready_for_confirm",
-        "ready_for_reading",
         "escalate_deterministic",
     }
 )
@@ -194,9 +193,7 @@ def derive_user_mood(
 def allowed_buttons_for_goal(current_goal: str) -> tuple[str, ...]:
     """Return the exact interactive button IDs allowed for a given TurnBrief goal."""
     if current_goal == "confirm_birth_details":
-        return ("confirm_birth_yes", "confirm_birth_edit")
-    if current_goal == "post_overview_chat":
-        return ("show_chart", "ask_deep_question")
+        return ("birth_confirm", "birth_fix")
     return ()
 
 

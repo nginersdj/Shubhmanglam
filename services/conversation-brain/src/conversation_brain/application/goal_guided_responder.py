@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -40,11 +41,14 @@ from conversation_brain.ports.clients import (
 logger = get_logger("conversation_brain.application.goal_guided_responder")
 
 
+_NUMBER_TOKEN_RE = re.compile(r"\b\d{2,}\b")
+
+
 @dataclass(frozen=True)
 class GoalGuidedOutcome:
     """Typed outcome returned by GoalGuidedResponder without holding DB locks."""
 
-    status: str  # "handled" | "underage_blocked" | "fallback"
+    status: str  # "handled" | "underage_blocked" | "age_clarification" | "fallback"
     reply_text: str | None = None
     verified_slots: dict[str, Any] = field(default_factory=dict)
     detour_handled: bool = False
@@ -66,14 +70,62 @@ def _parse_iso_date(raw: Any) -> date | None:
     return None
 
 
-def _build_recent_turns(history: list[ChatMessage]) -> tuple[dict[str, str], ...]:
+def _build_recent_turns(
+    history: list[ChatMessage],
+    *,
+    exclude_turn_id: str | None = None,
+) -> tuple[dict[str, str], ...]:
     turns: list[dict[str, str]] = []
-    for msg in history[-6:]:
+    filtered = [
+        msg
+        for msg in history
+        if exclude_turn_id is None or msg.turn_id != exclude_turn_id
+    ]
+    for msg in filtered[-6:]:
         role = "user" if msg.direction == "inbound" else "assistant"
         content = (msg.content_text or "").strip()
         if content:
             turns.append({"role": role, "text": content})
     return tuple(turns)
+
+
+def _extract_chart_facts(
+    state: ConversationState,
+    profile: BirthProfile | None,
+) -> tuple[str, ...]:
+    facts: list[str] = []
+    chart_ctx = state.fetched_chart_context_json
+    if isinstance(chart_ctx, dict):
+        for key, value in chart_ctx.items():
+            if isinstance(value, str) and value.strip():
+                facts.append(f"{key}: {value.strip()}")
+            elif isinstance(value, list):
+                for entry in value:
+                    if isinstance(entry, str) and entry.strip():
+                        facts.append(entry.strip())
+    if profile is not None:
+        if profile.birth_date is not None:
+            facts.append(profile.birth_date.isoformat())
+        if profile.birth_time is not None:
+            facts.append(profile.birth_time.strftime("%H:%M"))
+        if profile.resolved_city:
+            facts.append(profile.resolved_city)
+    return tuple(facts)
+
+
+def _extract_allowed_numbers(
+    *,
+    user_text: str,
+    chart_facts: tuple[str, ...],
+    listed_prices: tuple[str, ...],
+) -> tuple[str, ...]:
+    nums: set[str] = set(_NUMBER_TOKEN_RE.findall(user_text or ""))
+    for fact in chart_facts:
+        nums.update(_NUMBER_TOKEN_RE.findall(fact))
+    for price in listed_prices:
+        if price.strip():
+            nums.add(price.strip())
+    return tuple(sorted(nums))
 
 
 class GoalGuidedResponder:
@@ -107,7 +159,7 @@ class GoalGuidedResponder:
         if self._llm_client is None:
             return GoalGuidedOutcome(status="fallback", fallback_reason="no_llm_client")
 
-        recent_turns = _build_recent_turns(history)
+        recent_turns = _build_recent_turns(history, exclude_turn_id=item.turn_id)
         recent_bot_replies = tuple(
             m.content_text
             for m in history
@@ -230,9 +282,19 @@ class GoalGuidedResponder:
                 turn_brief=brief,
             )
 
+        known_chart_facts = _extract_chart_facts(state, profile)
+        listed_prices: tuple[str, ...] = ()
+        allowed_numbers = _extract_allowed_numbers(
+            user_text=text,
+            chart_facts=known_chart_facts,
+            listed_prices=listed_prices,
+        )
         guardrail = evaluate_draft(
             parsed.reply_text,
             recent_bot_replies=recent_bot_replies,
+            known_chart_facts=known_chart_facts,
+            listed_prices=listed_prices,
+            allowed_numbers=allowed_numbers,
         )
         if not guardrail.passed:
             logger.warning(
@@ -267,6 +329,16 @@ class GoalGuidedResponder:
                 underage_cutoff_years=underage_cutoff_years,
                 child_safe_cutoff_years=child_safe_cutoff_years,
             )
+            if age_result.needs_clarification:
+                return GoalGuidedOutcome(
+                    status="age_clarification",
+                    reply_text=age_result.reply_text
+                    or render_reply(
+                        MessageKey.BIRTH_AGE_CLARIFY_CHILD, user.language
+                    ).text,
+                    is_under_12=age_result.is_under_12,
+                    turn_brief=brief,
+                )
             if age_result.is_underage_blocked:
                 return GoalGuidedOutcome(
                     status="underage_blocked",
@@ -298,6 +370,27 @@ class GoalGuidedResponder:
                     turn_id=item.turn_id,
                     user_id=user.user_id,
                     error_type=type(loc_exc).__name__,
+                )
+                return GoalGuidedOutcome(
+                    status="fallback",
+                    fallback_reason="location_unresolved",
+                    turn_brief=brief,
+                )
+            if location_result is not None and location_result.match_type in (
+                "not_found",
+                "boundary_review",
+            ):
+                logger.info(
+                    "goal_guided_location_unresolved_fallback",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                    user_id=user.user_id,
+                    match_type=location_result.match_type,
+                )
+                return GoalGuidedOutcome(
+                    status="fallback",
+                    fallback_reason="location_unresolved",
+                    turn_brief=brief,
                 )
 
         return GoalGuidedOutcome(

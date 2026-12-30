@@ -73,6 +73,7 @@
   "services/conversation-brain/tests/unit/test_copy_catalog_unit.py": "d3f9539d5513615894d72fe88e3dcf9294b43d3eadb9f48fa3f50956091b426f",
   "services/conversation-brain/tests/unit/test_crisis_gate_unit.py": "00dbe62497246351a52ff7d7d52fe84bfa0adade82c1f99c0ecd07d4c7bb1ef3",
   "services/conversation-brain/tests/unit/test_flow_graph_and_transitions_unit.py": "ce5dbd6131894e2803ad29e3e561a9c166d00d06c06a0d376b24ffe96cd084ac",
+  "services/conversation-brain/tests/unit/test_goal_guided_fix1_unit.py": "8ceae7ea938c4fbf7c4a600d70c7f16d4f2aaef4ee992012046142d3f9f815c6",
   "services/conversation-brain/tests/unit/test_goal_guided_unit.py": "1633e16da7486dc63a8b4cb5541cdc151d5ad9ac33de1ee52510efabde29771c",
   "services/conversation-brain/tests/unit/test_language_chart_compaction_unit.py": "db83ca1352bd2d2280c39077912e9f1202176687533c1275277fc0a580309949",
   "services/conversation-brain/tests/unit/test_outbox_and_checkin_unit.py": "0d71819a67fefe3ad6956da22619f3ea8f84b9511ae89916058524a9838612a1",

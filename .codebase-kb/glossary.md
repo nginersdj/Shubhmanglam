@@ -17,3 +17,5 @@
 - stage transition, strict stage transitions => strict_stage_transitions, StageTransitionGuard
 - free follow-up, in-context follow-up => FollowUpService, FollowUpClassification, is_in_context_followup, free_followups_used
 - goal-guided, goal guided responder => goal_guided, GoalGuidedResponder, GoalGuidedOutcome, TurnBrief
+- worker process, background worker, reading bulkhead, graceful drain => worker_main, run_worker, BrainWorkerRunner, ReadingBulkhead, turn_worker_concurrency, reading_concurrency, worker_shutdown_drain_sec
+- outbound notification, notification outbox, inbound event => outbound_notifications, OutboundNotificationUseCase, OutboundNotification, InboundEvent

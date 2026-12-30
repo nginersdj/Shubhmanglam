@@ -1,5 +1,5 @@
 {
-  "current_task": "C2.4",
+  "current_task": "C2.3b-fix1",
   "phases": {
     "P0": { "status": "verified" },
     "P1": { "status": "verified" },
@@ -66,7 +66,11 @@
     "C2.2": { "status": "done", "round": 3, "base_commit": "2e1ff4446ca806b7f5aad23f98fdd0c8887d9a9d", "commit": "5b2094d7a43dd3fbd4d0176e411d48643fb01130" },
     "C2.3a": { "status": "done", "round": 3, "base_commit": "5b2094d7a43dd3fbd4d0176e411d48643fb01130", "commit": "435dfeb5720609db94b65209835386133afb95e2" },
     "C2.3b": { "status": "done", "round": 3, "base_commit": "435dfeb5720609db94b65209835386133afb95e2", "commit": "9a03eac651675d21631a9543a9e06f304053c2a7" },
-    "C2.4": { "status": "awaiting_commit", "round": 3, "base_commit": "9a03eac651675d21631a9543a9e06f304053c2a7" },
-    "C1.2-fix1": { "status": "done", "round": 2, "base_commit": "449159b961a3dc6fad1944f84f3ce5f0c7c9032d", "commit": "5326cee190abd9e9e8f111c5e8c2dfc1b751b70d" }
+    "C2.4": { "status": "done", "round": 3, "base_commit": "9a03eac651675d21631a9543a9e06f304053c2a7", "commit": "1d9567b456cfc3450a33f2e903f6c95df38a08d3" },
+    "C1.2-fix1": { "status": "done", "round": 2, "base_commit": "449159b961a3dc6fad1944f84f3ce5f0c7c9032d", "commit": "5326cee190abd9e9e8f111c5e8c2dfc1b751b70d" },
+    "C1.2-fix2": { "status": "todo", "round": 0, "base_commit": null },
+    "C2.3b-fix1": { "status": "awaiting_commit", "round": 1, "base_commit": "1d9567b456cfc3450a33f2e903f6c95df38a08d3" },
+    "C2.3a-fix1": { "status": "todo", "round": 0, "base_commit": null },
+    "C2.4-fix1": { "status": "todo", "round": 0, "base_commit": null }
   }
 }

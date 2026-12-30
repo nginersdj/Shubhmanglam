@@ -82,7 +82,6 @@ GOAL_GUIDED_OUTPUT_SCHEMA: dict[str, Any] = {
             "enum": [
                 "continue",
                 "ready_for_confirm",
-                "ready_for_reading",
                 "escalate_deterministic",
             ],
         },
