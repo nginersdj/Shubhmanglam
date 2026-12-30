@@ -83,7 +83,9 @@ class UpdateRoutingRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     tester_group: str | None = None
-    flow_override: Literal["legacy", "conv_v2", "agent_trial"] | None = None
+    flow_override: Literal["legacy", "conv_v2", "agent_trial", "goal_guided"] | None = (
+        None
+    )
 
 
 class UpdateRoutingData(BaseModel):

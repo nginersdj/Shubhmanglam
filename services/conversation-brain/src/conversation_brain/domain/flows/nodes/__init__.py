@@ -5,6 +5,7 @@ from conversation_brain.domain.flows.nodes.birth_and_city import BirthAndCityNod
 from conversation_brain.domain.flows.nodes.chart_request import ChartRequestNode
 from conversation_brain.domain.flows.nodes.compaction import CompactionNode
 from conversation_brain.domain.flows.nodes.conv_v2 import ConvV2Node
+from conversation_brain.domain.flows.nodes.goal_guided import GoalGuidedNode
 from conversation_brain.domain.flows.nodes.language import LanguageNode
 from conversation_brain.domain.flows.nodes.precautionary import PrecautionaryNode
 from conversation_brain.domain.flows.nodes.priority_gates import PriorityGatesNode
@@ -20,6 +21,7 @@ __all__ = [
     "ChartRequestNode",
     "CompactionNode",
     "ConvV2Node",
+    "GoalGuidedNode",
     "LanguageNode",
     "PrecautionaryNode",
     "PriorityGatesNode",

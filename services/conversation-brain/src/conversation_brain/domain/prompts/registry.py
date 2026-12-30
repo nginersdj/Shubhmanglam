@@ -13,6 +13,7 @@ from typing import Any
 from conversation_brain.domain.prompts.schemas import (
     CONV_V2_OUTPUT_SCHEMA,
     FOLLOWUP_CLASSIFIER_SCHEMA,
+    GOAL_GUIDED_OUTPUT_SCHEMA,
     LIVE_AGENT_OUTPUT_SCHEMA,
     QUALITY_JUDGE_OUTPUT_SCHEMA,
     SCRIPTURE_ENRICHMENT_SCHEMA,
@@ -24,6 +25,7 @@ _SCHEMA_MAP: dict[str, dict[str, Any]] = {
     "QUALITY_JUDGE_OUTPUT_SCHEMA": QUALITY_JUDGE_OUTPUT_SCHEMA,
     "FOLLOWUP_CLASSIFIER_SCHEMA": FOLLOWUP_CLASSIFIER_SCHEMA,
     "SCRIPTURE_ENRICHMENT_SCHEMA": SCRIPTURE_ENRICHMENT_SCHEMA,
+    "GOAL_GUIDED_OUTPUT_SCHEMA": GOAL_GUIDED_OUTPUT_SCHEMA,
 }
 
 _TEMPLATES_PACKAGE = "conversation_brain.domain.prompts"
@@ -44,6 +46,7 @@ class PromptKey(StrEnum):
     SHADOW_LIVE_AGENT = "shadow_live_agent"
     SHADOW_QUALITY_JUDGE = "shadow_quality_judge"
     SCRIPTURE_REMEDY = "scripture_remedy"
+    GOAL_GUIDED_RESPONDER = "goal_guided_responder"
 
 
 @dataclass(frozen=True)

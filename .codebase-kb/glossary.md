@@ -14,3 +14,5 @@
 - birth form, readback => in_chat_birth_form_enabled, auto_confirm_readback_count, birth_profiles
 - voice note, speech to text, text to speech => transcribe_voice, generate_voice, stt_transcript_cache, voice_usage_logs
 - temp link, download link => temp_access_links, issue_temp_link, download_media
+- stage transition, strict stage transitions => strict_stage_transitions, StageTransitionGuard
+- free follow-up, in-context follow-up => FollowUpService, FollowUpClassification, is_in_context_followup, free_followups_used

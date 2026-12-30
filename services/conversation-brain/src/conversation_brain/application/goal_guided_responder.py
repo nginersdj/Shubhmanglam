@@ -1,0 +1,313 @@
+"""Application service executing the opt-in Goal-Guided Responder (`goal_guided`)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from shared.logging import get_logger
+
+from conversation_brain.domain.birth_rules import evaluate_age_guard, has_child_context
+from conversation_brain.domain.copy.catalog import MessageKey, render_reply
+from conversation_brain.domain.entities import (
+    BirthProfile,
+    ChatMessage,
+    CompactedSummary,
+    ConversationState,
+    TurnQueueItem,
+    UserAccount,
+    UserLongTermMemory,
+)
+from conversation_brain.domain.flows.goal_guided_flow import (
+    GoalGuidedOutput,
+    TurnBrief,
+    build_turn_brief,
+    parse_goal_guided_output,
+    validate_goal_guided_slots,
+    validate_selected_buttons,
+)
+from conversation_brain.domain.persona_guardrails import evaluate_draft
+from conversation_brain.domain.prompts.registry import PromptKey, render_prompt
+from conversation_brain.ports.clients import (
+    AstrologyClient,
+    LlmClient,
+    LocationResolveResult,
+)
+
+logger = get_logger("conversation_brain.application.goal_guided_responder")
+
+
+@dataclass(frozen=True)
+class GoalGuidedOutcome:
+    """Typed outcome returned by GoalGuidedResponder without holding DB locks."""
+
+    status: str  # "handled" | "underage_blocked" | "fallback"
+    reply_text: str | None = None
+    verified_slots: dict[str, Any] = field(default_factory=dict)
+    detour_handled: bool = False
+    selected_buttons: tuple[str, ...] = ()
+    goal_signal: str = "continue"
+    is_underage_blocked: bool = False
+    is_under_12: bool = False
+    location_result: LocationResolveResult | None = None
+    fallback_reason: str | None = None
+    turn_brief: TurnBrief | None = None
+
+
+def _parse_iso_date(raw: Any) -> date | None:
+    if isinstance(raw, date):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        with contextlib.suppress(ValueError):
+            return date.fromisoformat(raw.strip())
+    return None
+
+
+def _build_recent_turns(history: list[ChatMessage]) -> tuple[dict[str, str], ...]:
+    turns: list[dict[str, str]] = []
+    for msg in history[-6:]:
+        role = "user" if msg.direction == "inbound" else "assistant"
+        content = (msg.content_text or "").strip()
+        if content:
+            turns.append({"role": role, "text": content})
+    return tuple(turns)
+
+
+class GoalGuidedResponder:
+    """Orchestrates one opt-in goal_guided turn outside any FOR UPDATE DB lock."""
+
+    def __init__(
+        self,
+        *,
+        llm_client: LlmClient | None,
+        astrology_client: AstrologyClient | None = None,
+    ) -> None:
+        self._llm_client = llm_client
+        self._astrology_client = astrology_client
+
+    async def respond(
+        self,
+        *,
+        user: UserAccount,
+        state: ConversationState,
+        profile: BirthProfile | None,
+        memory: UserLongTermMemory | None,
+        text: str,
+        item: TurnQueueItem,
+        compacted_summary: CompactedSummary | None,
+        history: list[ChatMessage],
+        reference_date: date,
+        underage_cutoff_years: int = 18,
+        child_safe_cutoff_years: int = 12,
+    ) -> GoalGuidedOutcome:
+        """Run TurnBrief -> LLM -> validation -> age gate -> city resolution."""
+        if self._llm_client is None:
+            return GoalGuidedOutcome(status="fallback", fallback_reason="no_llm_client")
+
+        recent_turns = _build_recent_turns(history)
+        recent_bot_replies = tuple(
+            m.content_text
+            for m in history
+            if m.direction == "outbound" and (m.content_text or "").strip()
+        )[-5:]
+        summary_text = compacted_summary.summary_text if compacted_summary else ""
+        brief = build_turn_brief(
+            state=state,
+            profile=profile,
+            memory=memory,
+            language=user.language,
+            text=text,
+            compacted_summary=summary_text,
+            recent_turns=recent_turns,
+        )
+
+        prompt_spec = render_prompt(PromptKey.GOAL_GUIDED_RESPONDER)
+        inputs: list[dict[str, str]] = [
+            {
+                "role": "system",
+                "content": json.dumps(brief.to_payload(), ensure_ascii=False),
+            },
+            {"role": "user", "content": text},
+        ]
+
+        logger.info(
+            "llm_prompt_invoked",
+            trace_id=item.trace_id,
+            turn_id=item.turn_id,
+            user_id=user.user_id,
+            **prompt_spec.log_fields(),
+        )
+
+        try:
+            llm_resp = await self._llm_client.generate(
+                task_type=prompt_spec.task_type,
+                inputs=inputs,
+                instructions=prompt_spec.instructions,
+                expected_output_format=prompt_spec.expected_output_format,
+                output_schema=prompt_spec.output_schema,
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "goal_guided_llm_error",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                **prompt_spec.log_fields(),
+                error_type=type(exc).__name__,
+            )
+            return GoalGuidedOutcome(
+                status="fallback",
+                fallback_reason="llm_error",
+                turn_brief=brief,
+            )
+
+        raw_json = (
+            llm_resp.get("result_json") or llm_resp.get("structured_output")
+            if isinstance(llm_resp, dict)
+            else None
+        )
+        parsed: GoalGuidedOutput | None = parse_goal_guided_output(raw_json)
+        if parsed is None:
+            logger.warning(
+                "goal_guided_malformed_output",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                **prompt_spec.log_fields(),
+            )
+            return GoalGuidedOutcome(
+                status="fallback",
+                fallback_reason="malformed_output",
+                turn_brief=brief,
+            )
+
+        if parsed.goal_signal == "escalate_deterministic":
+            return GoalGuidedOutcome(
+                status="fallback",
+                fallback_reason="escalate_deterministic",
+                turn_brief=brief,
+            )
+
+        verification = validate_goal_guided_slots(
+            user_text=text,
+            extracted_slots=parsed.extracted_slots,
+        )
+        if verification.discarded_fields:
+            logger.warning(
+                "goal_guided_hallucinated_slots_rejected",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                discarded=list(verification.discarded_fields),
+                **prompt_spec.log_fields(),
+            )
+            return GoalGuidedOutcome(
+                status="fallback",
+                fallback_reason="hallucinated_slots",
+                turn_brief=brief,
+            )
+
+        if not validate_selected_buttons(
+            selected_buttons=parsed.selected_buttons,
+            allowed_buttons=brief.allowed_buttons,
+        ):
+            logger.warning(
+                "goal_guided_disallowed_button_rejected",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                selected=list(parsed.selected_buttons),
+                **prompt_spec.log_fields(),
+            )
+            return GoalGuidedOutcome(
+                status="fallback",
+                fallback_reason="disallowed_button",
+                turn_brief=brief,
+            )
+
+        guardrail = evaluate_draft(
+            parsed.reply_text,
+            recent_bot_replies=recent_bot_replies,
+        )
+        if not guardrail.passed:
+            logger.warning(
+                "goal_guided_guardrail_rejected",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                flags=list(guardrail.flags),
+                **prompt_spec.log_fields(),
+            )
+            return GoalGuidedOutcome(
+                status="fallback",
+                fallback_reason="guardrail_rejected",
+                turn_brief=brief,
+            )
+
+        verified_slots = dict(verification.verified_fields)
+        is_under_12 = False
+        extracted_dob = _parse_iso_date(verified_slots.get("birth_date"))
+        if extracted_dob is not None:
+            rel_val = verified_slots.get("relationship")
+            relationship = (
+                rel_val.strip().lower()
+                if isinstance(rel_val, str) and rel_val.strip()
+                else (profile.relationship if profile is not None else "self")
+            )
+            age_result = evaluate_age_guard(
+                birth_date=extracted_dob,
+                reference_date=reference_date,
+                relationship=relationship,
+                child_context_mentioned=has_child_context(text),
+                underage_cutoff_years=underage_cutoff_years,
+                child_safe_cutoff_years=child_safe_cutoff_years,
+            )
+            if age_result.is_underage_blocked:
+                return GoalGuidedOutcome(
+                    status="underage_blocked",
+                    reply_text=age_result.reply_text
+                    or render_reply(MessageKey.GATES_UNDERAGE_BLOCKED).text,
+                    is_underage_blocked=True,
+                    is_under_12=age_result.is_under_12,
+                    turn_brief=brief,
+                )
+            is_under_12 = age_result.is_under_12
+
+        location_result: LocationResolveResult | None = None
+        birthplace = verified_slots.get("birthplace")
+        if (
+            isinstance(birthplace, str)
+            and birthplace.strip()
+            and self._astrology_client is not None
+        ):
+            try:
+                location_result = await self._astrology_client.resolve_location(
+                    query=birthplace.strip(),
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                )
+            except Exception as loc_exc:
+                logger.warning(
+                    "goal_guided_location_resolve_failed",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                    user_id=user.user_id,
+                    error_type=type(loc_exc).__name__,
+                )
+
+        return GoalGuidedOutcome(
+            status="handled",
+            reply_text=parsed.reply_text,
+            verified_slots=verified_slots,
+            detour_handled=parsed.detour_handled,
+            selected_buttons=parsed.selected_buttons,
+            goal_signal=parsed.goal_signal,
+            is_under_12=is_under_12,
+            location_result=location_result,
+            turn_brief=brief,
+        )

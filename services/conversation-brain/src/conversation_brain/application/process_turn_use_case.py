@@ -23,6 +23,9 @@ from conversation_brain.application.compaction_service import CompactionService
 from conversation_brain.application.dto import ProcessTurnResult
 from conversation_brain.application.entitlement_service import EntitlementService
 from conversation_brain.application.followup_service import FollowUpService
+from conversation_brain.application.goal_guided_responder import (
+    GoalGuidedResponder,
+)
 from conversation_brain.application.reading_orchestrator import (
     ReadingExecutionRequest,
     ReadingOrchestrator,
@@ -62,6 +65,7 @@ from conversation_brain.domain.flows.engine import (
     NodeResult,
     TurnContext,
 )
+from conversation_brain.domain.flows.goal_guided_flow import is_goal_guided_eligible
 from conversation_brain.domain.flows.graph_default import build_default_flow
 from conversation_brain.domain.flows.legacy_flow import (
     MindPassDecision,
@@ -298,6 +302,10 @@ class ProcessTurnUseCase:
             clock=clock,
         )
         self._flow_runner = FlowRunner(build_default_flow())
+        self._goal_guided_responder = GoalGuidedResponder(
+            llm_client=llm_client,
+            astrology_client=astrology_client,
+        )
         self._shadow_trial_runner = ShadowTrialRunner(
             llm_client=llm_client,
             alert_sink=alert_sink,
@@ -1054,6 +1062,7 @@ class ProcessTurnUseCase:
             ((reply is not None and reply.text) or pending_resend is not None)
             and reading_req is None
             and not handled_by_conv_v2
+            and state.active_flow != "goal_guided"
             and state.stage != FlowStage.PROBING
             and agent_trial_mode in {"shadow", "live", "lead"}
         ):
@@ -1290,6 +1299,7 @@ class ProcessTurnUseCase:
             "reply": None,
             "reading_req": None,
             "handled_by_conv_v2": False,
+            "handled_by_goal_guided": False,
             "pending_resend": None,
             "mind_decision": None,
         }
@@ -1339,6 +1349,146 @@ class ProcessTurnUseCase:
                     status="fallback",
                 )
             return NodeResult(outcome=NodeOutcome.CONTINUE)
+
+        async def _node_goal_guided(ctx: TurnContext) -> NodeResult:
+            nonlocal active_profile, profile_is_confirmed
+            if state.active_flow != "goal_guided" or not is_goal_guided_eligible(
+                consent_status=user.consent_status,
+                state=state,
+            ):
+                return NodeResult(outcome=NodeOutcome.CONTINUE)
+
+            memory = await uow.memories.get(user.user_id)
+            summaries = await uow.compacted_summaries.list_for_user(user.user_id)
+            compacted = summaries[-1] if summaries else None
+            history = await uow.chat_messages.list_for_user(user.user_id)
+
+            gg_outcome = await self._goal_guided_responder.respond(
+                user=user,
+                state=state,
+                profile=active_profile,
+                memory=memory,
+                text=text,
+                item=item,
+                compacted_summary=compacted,
+                history=history,
+                reference_date=reference_date,
+                underage_cutoff_years=underage_cutoff_years,
+                child_safe_cutoff_years=child_safe_cutoff_years,
+            )
+
+            if gg_outcome.status == "fallback":
+                logger.warning(
+                    "goal_guided_fallback_to_deterministic",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                    user_id=user.user_id,
+                    flow="goal_guided",
+                    stage=state.stage.value,
+                    reason=gg_outcome.fallback_reason,
+                )
+                return NodeResult(outcome=NodeOutcome.CONTINUE)
+
+            if gg_outcome.status == "underage_blocked":
+                user.is_underage_blocked = True
+                outcome_box["reply"] = TurnReply(text=gg_outcome.reply_text or "")
+                outcome_box["handled_by_goal_guided"] = True
+                return NodeResult(
+                    outcome=NodeOutcome.HANDLED,
+                    detail="goal_guided_underage_blocked",
+                )
+
+            slot_fields = dict(gg_outcome.verified_slots)
+            worry_val = slot_fields.pop("worry", None)
+            if isinstance(worry_val, str) and worry_val.strip():
+                probing = dict(state.probing_state_json or {})
+                probing["worry"] = worry_val.strip()
+                state.probing_state_json = probing
+
+            if "birthplace" in slot_fields and "raw_birthplace" not in slot_fields:
+                slot_fields["raw_birthplace"] = slot_fields.pop("birthplace")
+
+            prof_created = False
+            if slot_fields or gg_outcome.is_under_12 or gg_outcome.location_result:
+                if active_profile is None:
+                    rel_val = slot_fields.get("relationship")
+                    relationship = (
+                        rel_val.strip().lower()
+                        if isinstance(rel_val, str) and rel_val.strip()
+                        else "self"
+                    )
+                    active_profile = BirthProfile(
+                        profile_id=generate_id("prf_"),
+                        user_id=user.user_id,
+                        relationship=relationship,
+                    )
+                    prof_created = True
+                _apply_verified_conv_v2_fields(active_profile, slot_fields)
+                if gg_outcome.is_under_12:
+                    active_profile.is_under_12 = True
+
+            loc = gg_outcome.location_result
+            if loc is not None and active_profile is not None:
+                if loc.match_type == "exact" and loc.resolved is not None:
+                    active_profile.resolved_city = loc.resolved.city
+                    active_profile.latitude = loc.resolved.latitude
+                    active_profile.longitude = loc.resolved.longitude
+                    active_profile.timezone = loc.resolved.timezone
+                elif loc.match_type == "ambiguous" and loc.candidates:
+                    cand_dicts = [
+                        {
+                            "city": c.city,
+                            "district": c.district,
+                            "state": c.state,
+                            "latitude": c.latitude,
+                            "longitude": c.longitude,
+                            "timezone": c.timezone,
+                        }
+                        for c in loc.candidates
+                    ]
+                    state.pending_city_candidates_json = {
+                        "profile_id": active_profile.profile_id,
+                        "attempts": 0,
+                        "candidates": cand_dicts,
+                    }
+                    self._stage_guard.transition(
+                        state,
+                        FlowStage.CITY_DISAMBIGUATION,
+                        reason="goal_guided_ambiguous_city",
+                        turn_id=item.turn_id,
+                        trace_id=item.trace_id,
+                    )
+
+            if (
+                gg_outcome.goal_signal == "ready_for_confirm"
+                and state.stage == FlowStage.BIRTH_COLLECTION
+                and active_profile is not None
+                and active_profile.confirmation_status
+                != ProfileConfirmStatus.CONFIRMED.value
+            ):
+                active_profile.confirmation_status = (
+                    ProfileConfirmStatus.PENDING_CONFIRM.value
+                )
+
+            if active_profile is not None and (
+                slot_fields
+                or gg_outcome.is_under_12
+                or loc is not None
+                or gg_outcome.goal_signal == "ready_for_confirm"
+            ):
+                if prof_created:
+                    await uow.profiles.create(active_profile)
+                    user.active_profile_id = active_profile.profile_id
+                else:
+                    await uow.profiles.save(active_profile)
+                profile_is_confirmed = (
+                    active_profile.confirmation_status
+                    == ProfileConfirmStatus.CONFIRMED.value
+                )
+
+            outcome_box["reply"] = TurnReply(text=gg_outcome.reply_text or "")
+            outcome_box["handled_by_goal_guided"] = True
+            return NodeResult(outcome=NodeOutcome.HANDLED, detail="goal_guided")
 
         async def _node_side_talk(ctx: TurnContext) -> NodeResult:
             (
@@ -1641,6 +1791,7 @@ class ProcessTurnUseCase:
                 "utr_side_flow": _noop_continue,
                 "balance_check": _noop_continue,
                 "conv_v2": _node_conv_v2,
+                "goal_guided": _node_goal_guided,
                 "side_talk": _node_side_talk,
                 "chart_request": _node_chart_request,
                 "precautionary": _node_precautionary,
@@ -1654,7 +1805,7 @@ class ProcessTurnUseCase:
         return (
             outcome_box["reply"],
             outcome_box["reading_req"],
-            outcome_box["handled_by_conv_v2"],
+            outcome_box["handled_by_conv_v2"] or outcome_box["handled_by_goal_guided"],
             outcome_box["pending_resend"],
         )
 

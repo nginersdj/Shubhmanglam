@@ -6,7 +6,7 @@ from typing import Any
 
 from conversation_brain.domain.errors import InvalidConfigError
 
-VALID_FLOWS = frozenset({"legacy", "conv_v2", "agent_trial"})
+VALID_FLOWS = frozenset({"legacy", "conv_v2", "agent_trial", "goal_guided"})
 VALID_TRIAL_MODES = frozenset({"off", "shadow", "live", "lead"})
 VALID_REPLY_MODES = frozenset({"voice", "text", "both"})
 ZERO_ALLOWED_INT_KEYS = frozenset({"max_free_followups_per_reading"})
