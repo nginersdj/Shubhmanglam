@@ -76,12 +76,12 @@ Internal helpers skipped from public table: `_GRIEF_KEYWORDS`, `_BODY_WEIGHT_KEY
 ### Client protocols (`ports/clients.py`)
 | Protocol | Methods | Source |
 |---|---|---|
-| `MediaClient` | `check_media_info`, `batch_delete` | [services/conversation-brain/src/conversation_brain/ports/clients.py:130-144] |
-| `AstrologyClient` | `resolve_location`, `get_or_create_chart`, `generate_or_get_chart_image`, `get_chart`, `get_transits` | [services/conversation-brain/src/conversation_brain/ports/clients.py:147-198] |
-| `MessagingGatewayClient` | `send_message`, `show_typing`, `check_reachability` | [services/conversation-brain/src/conversation_brain/ports/clients.py:201-229] |
-| `OrdersClient` | `check_entitlement`, `get_balance_history`, `spend_credits`, `reserve_hold`, `release_hold`, `commit_hold`, `heartbeat_hold`, `get_catalog_offers`, `start_payment`, `submit_manual_claim` | [services/conversation-brain/src/conversation_brain/ports/clients.py:232-323] |
-| `LlmClient` | `generate` | [services/conversation-brain/src/conversation_brain/ports/clients.py:326-337] |
-| `VoiceSpeechClient` | `generate_tts` | [services/conversation-brain/src/conversation_brain/ports/clients.py:340-350] |
+| `MediaClient` | `check_media_info`, `batch_delete` | [services/conversation-brain/src/conversation_brain/ports/clients.py:131-145] |
+| `AstrologyClient` | `resolve_location`, `get_or_create_chart`, `generate_or_get_chart_image`, `get_chart`, `get_transits` | [services/conversation-brain/src/conversation_brain/ports/clients.py:148-199] |
+| `MessagingGatewayClient` | `send_message`, `show_typing`, `check_reachability` | [services/conversation-brain/src/conversation_brain/ports/clients.py:202-230] |
+| `OrdersClient` | `check_entitlement`, `get_balance_history`, `spend_credits`, `reserve_hold`, `release_hold`, `commit_hold`, `heartbeat_hold`, `get_catalog_offers`, `start_payment`, `submit_manual_claim` | [services/conversation-brain/src/conversation_brain/ports/clients.py:233-324] |
+| `LlmClient` | `generate` | [services/conversation-brain/src/conversation_brain/ports/clients.py:327-338] |
+| `VoiceSpeechClient` | `generate_tts` | [services/conversation-brain/src/conversation_brain/ports/clients.py:341-351] |
 
 ### Provider protocol (`ports/providers.py`)
 | Symbol | Kind | Methods / Fields | Source |
@@ -106,23 +106,25 @@ Internal helpers skipped from public table: `_GRIEF_KEYWORDS`, `_BODY_WEIGHT_KEY
 | `ProcessedEventRepository` | `exists`, `record` | [services/conversation-brain/src/conversation_brain/ports/repositories.py:185-188] |
 | `OutboundNotificationRepository` | `enqueue`, `claim_due`, `save`, `list_all` | [services/conversation-brain/src/conversation_brain/ports/repositories.py:191-210] |
 | `ShadowTrialLogRepository` | `create`, `list_for_user`, `count_by_mode` | [services/conversation-brain/src/conversation_brain/ports/repositories.py:213-218] |
-| `BrainUnitOfWork` | Properties for all 14 repositories above (`outbound_notifications` included), plus `__aenter__`, `__aexit__`, `commit`, `rollback` | [services/conversation-brain/src/conversation_brain/ports/repositories.py:221-275] |
+| `TurnChatMessageRepository` | `create`, `list_for_user`, `list_uncompacted_for_user`, `mark_compacted` | [services/conversation-brain/src/conversation_brain/ports/repositories.py:221-230] |
+| `TurnWorkRepos` | Properties `profiles`, `memories`, `compacted_summaries`, `chat_messages` (narrow turn-orchestration surface without open lock) | [services/conversation-brain/src/conversation_brain/ports/repositories.py:233-246] |
+| `BrainUnitOfWork` | Properties for all 14 repositories above (`outbound_notifications` included), plus `__aenter__`, `__aexit__`, `commit`, `rollback` | [services/conversation-brain/src/conversation_brain/ports/repositories.py:249-303] |
 
 ## 4. Data and state
 ### Client result dataclasses (`ports/clients.py`)
-All dataclasses below are decorated with `@dataclass(frozen=True)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:10-127]
-- `SendMessageResult(status, message_id=None, failure_reason=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:10-14]
-- `ReachabilityResult(reachable, reason, window_expires_at=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:17-21]
-- `HoldSettlementResult(status, hold_id, credits_affected=0)` and `HoldHeartbeatResult(status, hold_id, expires_at=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:24-35]
-- `TransitsResult(kundli_id, status="Success", raw_data=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:38-42]
-- `BatchDeleteResult(deleted_count, results=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:45-48]
-- `MediaInfoResult(media_id, status, file_type=None, size_bytes=None)` where inline comment lists `"active" | "not_found" | "expired"`. [services/conversation-brain/src/conversation_brain/ports/clients.py:51-56]
-- `LocationCandidate(city, district, state, latitude, longitude, timezone="Asia/Kolkata")` and `LocationResolveResult(match_type, resolved=None, candidates=())`. [services/conversation-brain/src/conversation_brain/ports/clients.py:59-73]
-- `KundliResult(kundli_id, cache_hit=False, approximate_time=False, boundary_caution=False, chart_image_media_id=None, raw_data=None)` and `ChartImageResult(kundli_id, media_id, reused=False)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:76-90]
-- `EntitlementCheckResult(eligible, credits_required, available_credits, held_credits, shortfall_credits, resolved_action_type, is_free_allowance=False, welcome_just_granted=False, profile_already_unlocked=False)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:93-103]
-- `BalanceHistoryResult(available_credits, held_credits, welcome_granted)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:106-110]
-- `SpendCreditsResult(status, credits_spent, available_credits=0, service_order_id=None, ledger_entry_id=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:113-119]
-- `ReserveHoldResult(status, hold_id, credits_held=0, expires_at=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:122-127]
+All dataclasses below are decorated with `@dataclass(frozen=True)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:10-128]
+- `SendMessageResult(status, message_id=None, failure_reason=None, error_code=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:10-15]
+- `ReachabilityResult(reachable, reason, window_expires_at=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:18-22]
+- `HoldSettlementResult(status, hold_id, credits_affected=0)` and `HoldHeartbeatResult(status, hold_id, expires_at=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:25-36]
+- `TransitsResult(kundli_id, status="Success", raw_data=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:39-43]
+- `BatchDeleteResult(deleted_count, results=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:46-49]
+- `MediaInfoResult(media_id, status, file_type=None, size_bytes=None)` where inline comment lists `"active" | "not_found" | "expired"`. [services/conversation-brain/src/conversation_brain/ports/clients.py:52-57]
+- `LocationCandidate(city, district, state, latitude, longitude, timezone="Asia/Kolkata")` and `LocationResolveResult(match_type, resolved=None, candidates=())`. [services/conversation-brain/src/conversation_brain/ports/clients.py:60-74]
+- `KundliResult(kundli_id, cache_hit=False, approximate_time=False, boundary_caution=False, chart_image_media_id=None, raw_data=None)` and `ChartImageResult(kundli_id, media_id, reused=False)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:77-91]
+- `EntitlementCheckResult(eligible, credits_required, available_credits, held_credits, shortfall_credits, resolved_action_type, is_free_allowance=False, welcome_just_granted=False, profile_already_unlocked=False)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:94-104]
+- `BalanceHistoryResult(available_credits, held_credits, welcome_granted)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:107-111]
+- `SpendCreditsResult(status, credits_spent, available_credits=0, service_order_id=None, ledger_entry_id=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:114-120]
+- `ReserveHoldResult(status, hold_id, credits_held=0, expires_at=None)`. [services/conversation-brain/src/conversation_brain/ports/clients.py:123-128]
 
 ## 5. Key flows
 ### Reading prompt assembly and part splitting
@@ -146,10 +148,10 @@ NOT_IN_CODE: no environment variables or settings objects are read in this shard
 - `_chunk_long_text` falls back to a hard cut at `limit` when no space appears before `limit + 1`. [services/conversation-brain/src/conversation_brain/domain/reading_rules.py:222-224]
 
 ## 9. Tests
-- `test_3_2c_02_script_splitter_and_text_chunks_boundaries` exercises `split_voice_script` and `split_text_chunks` boundaries (short, exact limit, combined, unbroken text). [services/conversation-brain/tests/unit/test_script_splitter_and_tts_fallback_unit.py:282-287]
+- `test_3_2c_02_script_splitter_and_text_chunks_boundaries` exercises `split_voice_script` and `split_text_chunks` boundaries (short, exact limit, combined, unbroken text). [services/conversation-brain/tests/unit/test_script_splitter_and_tts_fallback_unit.py:282-310]
 - `state_machine` enums are imported across unit, integration, and contract suites under services/conversation-brain/tests/ (for example test_crisis_gate_unit.py, test_receive_turn_and_queue_unit.py, and test_3_3_multi_flow_contract.py). [services/conversation-brain/tests/unit/test_crisis_gate_unit.py:7-7]
 
 ## 10. Unknowns and gaps
 - UNKNOWN: concrete transition guards for `state_machine.py` enums are not defined in this shard; enums only declare string values. [services/conversation-brain/src/conversation_brain/domain/state_machine.py:8-83]
-- UNKNOWN: `OrdersClient.get_catalog_offers`, `start_payment`, `submit_manual_claim`, `LlmClient.generate`, and `VoiceSpeechClient.generate_tts` return untyped `dict[str, Any]` / `list[dict[str, Any]]`; exact payload keys are defined in adapter/client implementations outside this shard. [services/conversation-brain/src/conversation_brain/ports/clients.py:300-350]
+- UNKNOWN: `OrdersClient.get_catalog_offers`, `start_payment`, `submit_manual_claim`, `LlmClient.generate`, and `VoiceSpeechClient.generate_tts` return untyped `dict[str, Any]` / `list[dict[str, Any]]`; exact payload keys are defined in adapter/client implementations outside this shard. [services/conversation-brain/src/conversation_brain/ports/clients.py:301-351]
 - NOT_IN_CODE: no dedicated unit test file importing reading_rules was found. searched: grep "reading_rules|detect_reading_overrides|split_reading_parts" --kind test

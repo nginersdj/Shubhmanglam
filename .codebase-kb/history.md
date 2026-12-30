@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2026-12-30 23d06d6 C2.4-fix1 done
+- files in this push: .codebase-kb/glossary.md, .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-application-2.md, .codebase-kb/modules/conversation-brain-application-3.md, .env.example, docker-compose.yml, docs/build/phases/C2/C2.4-fix1/cases.md, docs/build/phases/C2/C2.4-fix1/plan.md, docs/build/phases/C2/C2.4-fix1/report.md, docs/build/state.json (+11 more)
+
 ## 2026-12-30 9cc6e40 C2.3a-fix1 completed
 - files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-application-2.md, .codebase-kb/modules/conversation-brain-domain-1-models-gates.md, .codebase-kb/modules/conversation-brain-domain-1-rules-flows.md, .codebase-kb/modules/conversation-brain-domain-2.md, docs/build/phases/C2/C2.3a-fix1/cases.md, docs/build/phases/C2/C2.3a-fix1/plan.md, docs/build/phases/C2/C2.3a-fix1/report.md, docs/build/state.json, docs/build/test-lock.json (+8 more)
 

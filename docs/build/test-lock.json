@@ -127,7 +127,7 @@
   "services/messaging-gateway/tests/contract/test_4_1b_clients_signals_contract.py": "0cf8095670719d373449542729054d5c81223fef4e8b2895c3a1a827d95cef07",
   "services/messaging-gateway/tests/contract/test_4_2_fix1_contract.py": "3897eea9b7486fc43bd18c1e03468b6e08b7c1696672f4098645c80c1369c177",
   "services/messaging-gateway/tests/contract/test_4_2_outbound_admin_contract.py": "8b4bc9a38d212bfefb9d81a39e1e6f78a6e25d014c3607292942198d37b5ba13",
-  "services/messaging-gateway/tests/contract/test_c1_2_webhooks_and_config_contract.py": "4cb9bc7a7a1b46330ed6cdfcd40bc8d349ec36810c8c4467e29d1f6f073ad749",
+  "services/messaging-gateway/tests/contract/test_c1_2_webhooks_and_config_contract.py": "719e9b5a7d01a1ae8b9a2210df7591600dfdb982b0002971f79e1581c18c1cee",
   "services/messaging-gateway/tests/integration/conftest.py": "15ffd7e34cfecce5d848f79305f9b40004e47f781f2854c3ec32b43925339541",
   "services/messaging-gateway/tests/integration/test_4_1a_schema_admin_gating_integration.py": "6db4f42e68f9781fb5d7b5691688a6c894e46834befe46ca72f6ece1427b6c92",
   "services/messaging-gateway/tests/integration/test_4_1b_workers_postgres_integration.py": "3763e99f1d08358637178300cd37968e943f501bab4092d856cf9e9afaa18c46",

@@ -1,5 +1,5 @@
 {
- "created": "2026-12-30T21:00:06",
+ "created": "2026-12-30T23:10:03",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -375,7 +375,7 @@
     "services/conversation-brain/src/conversation_brain/application/birth_collection_service.py": "34754a7e43fcca4222b5562b91d3f1321a54e090",
     "services/conversation-brain/src/conversation_brain/application/chart_reuse_service.py": "36906b29708ed501f58542cfe722d8a77ddfd4cd",
     "services/conversation-brain/src/conversation_brain/application/compaction_service.py": "9dac98dab9068d70e71086cd4badcac48471c802",
-    "services/conversation-brain/src/conversation_brain/application/credits_released_use_case.py": "72f6f221162da3c4283d40bb6e497ff35ccad8e2",
+    "services/conversation-brain/src/conversation_brain/application/credits_released_use_case.py": "b7da709ca37702f3ed675d3188ac48797daebfb3",
     "services/conversation-brain/src/conversation_brain/application/crisis_checkin_use_case.py": "24ca7b548b5f1955742aaf320a0be49850cc1abe",
     "services/conversation-brain/src/conversation_brain/application/delayed_flow_use_case.py": "108f6358a6baa064cb83974bc8570ef645cafb00",
     "services/conversation-brain/src/conversation_brain/application/delivery_status_use_case.py": "61d3fcdc5ff9f6dd8eb56c64f667cdc3b1cbad22",
@@ -384,11 +384,11 @@
     "services/conversation-brain/src/conversation_brain/application/followup_service.py": "d585f0b976ecea4bc852eb7d6299b10f0423d0ab",
     "services/conversation-brain/src/conversation_brain/application/goal_guided_responder.py": "d570435451a95a2278810db965f1eb8e450193f5",
     "services/conversation-brain/src/conversation_brain/application/hold_settlement_outbox_use_case.py": "1516085c4bd022d00cd7cae44c77292773f13bac",
-    "services/conversation-brain/src/conversation_brain/application/outbound_notification_use_case.py": "8901bc347a60b458c13f3b27dfd4d2fb6059210d",
+    "services/conversation-brain/src/conversation_brain/application/outbound_notification_use_case.py": "83da2082760c699fd0657863a0dcf76f4bce92ec",
     "services/conversation-brain/src/conversation_brain/application/payment_confirmed_use_case.py": "763acb975ee98e2784c58d0910fd18b051f49e67"
    },
    "verified": true,
-   "doc_sha1": "aa2d6fd706860bed6d37c07faebc3be88cd2e7c5"
+   "doc_sha1": "2c739475d9ce291f6f23a03009d3a372dbbfcc0b"
   },
   "modules/conversation-brain-application-2": {
    "title": "Conversation Brain \u2014 ProcessTurnUseCase",
@@ -491,12 +491,12 @@
     "services/conversation-brain/src/conversation_brain/domain/script_splitter.py": "2b5ec2a1abb5200401276adf28bb0c463478c3ee",
     "services/conversation-brain/src/conversation_brain/domain/state_machine.py": "a563682fafbb3e4f7de701850632ba0001c7188b",
     "services/conversation-brain/src/conversation_brain/ports/__init__.py": "0ee10f865d6316c557017be53f2b356040caf429",
-    "services/conversation-brain/src/conversation_brain/ports/clients.py": "bbbcabd3e4a43b2ca1ca9488df3bcc4e19e3041e",
+    "services/conversation-brain/src/conversation_brain/ports/clients.py": "edb75eb6c042d8a39738593f82b6d641db7a9bce",
     "services/conversation-brain/src/conversation_brain/ports/providers.py": "49cb9f10d79276def4388b78fb839a6ba2d0a3d4",
-    "services/conversation-brain/src/conversation_brain/ports/repositories.py": "2aadbe44a4894d15c52d2d3ddacc4092821edd51"
+    "services/conversation-brain/src/conversation_brain/ports/repositories.py": "e3aad7ce4d7dfba750a265f1c9bd8947f19c10d7"
    },
    "verified": true,
-   "doc_sha1": "22474b0f98fe77eafc2eb0113a5b1a6d42aaa167"
+   "doc_sha1": "9c94a4dd70d10cb038448bc7a914886ec6b0e6f9"
   },
   "modules/conversation-brain-entry": {
    "title": "Conversation Brain Entry, API & Worker Layer",
@@ -509,7 +509,7 @@
    ],
    "files": {
     "services/conversation-brain/Dockerfile": "aa89eee66966e591291e8e9ed6e6a704ee472f47",
-    "services/conversation-brain/README.md": "d8b4524ae0a861253817932d7b79ab912cfb7669",
+    "services/conversation-brain/README.md": "2f2d8d852021e350fdb4d848e1077defa1f5f6bb",
     "services/conversation-brain/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
     "services/conversation-brain/pyproject.toml": "7d626bb6fd9c65556395c3f7dc1323c608728b2c",
     "services/conversation-brain/src/conversation_brain/__init__.py": "7684d35ac94478710dc89ae62f6e6728355756d4",
@@ -1191,6 +1191,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "9cc6e404fe24653e6a7d009e5142fcaf9a85e8c1",
+ "repo_commit": "23d06d69349edd144a73479edd04a72f4c71e320",
  "repo_dirty_at_index": true
 }

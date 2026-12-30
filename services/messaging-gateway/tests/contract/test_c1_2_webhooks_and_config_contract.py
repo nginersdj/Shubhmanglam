@@ -479,7 +479,7 @@ async def test_chg_001_same_1_interactive_validation_422_vs_400_and_200() -> Non
 
     class _DummySession:
         def __init__(self) -> None:
-            self.now = datetime(2026, 12, 29, 10, 0, 0, tzinfo=UTC)
+            self.now = datetime.now(UTC)
 
         async def get(
             self, channel: str, channel_user_id: str

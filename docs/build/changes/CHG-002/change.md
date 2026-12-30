@@ -1,6 +1,6 @@
 # CHG-002: Conversation Brain Maintainability, Flow Orchestration & Scalable Workers
 
-Status: planned
+Status: verified
 Size: Full
 Date: 2026-12-29
 
@@ -46,7 +46,7 @@ Today `conversation-brain` is hard to evolve safely and will bottleneck under co
 
 ## After the change
 - **Phase 1 — Centralized Prompts (`domain/prompts/`):**
-  - All 10 LLM call sites (11 versioned Markdown templates in `domain/prompts/templates/*.md` + centralized JSON schemas in `domain/prompts/schemas.py` + `PromptKey` enum & `render_prompt(...)` in `domain/prompts/registry.py`) live in one package with zero inline prompt strings elsewhere.
+  - All 10 LLM call sites (12 versioned Markdown templates in `domain/prompts/templates/*.md` + centralized JSON schemas in `domain/prompts/schemas.py` + `PromptKey` enum & `render_prompt(...)` in `domain/prompts/registry.py`) live in one package with zero inline prompt strings elsewhere.
   - Every LLM call emits `prompt_id` and `prompt_version` in structured `structlog` logs (no changes to `services/llm` API or `db_brain` tables).
 - **Phase 2 — Centralized Copy & Buttons (`domain/copy/`):**
   - All static user-facing strings across the 14 files move into typed `MessageKey`s + JSON templates (`gates.json`, `birth.json`, `payments.json`, `probing.json`) under `domain/copy/templates/`, and all button builders move into `domain/copy/buttons.py`.
