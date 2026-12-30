@@ -1,5 +1,5 @@
 {
- "created": "2026-12-31T02:51:35",
+ "created": "2026-12-31T02:54:23",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -338,15 +338,15 @@
     "services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/adapters/db/models.py": "87ee3f7a7a7dba37bb3288c6a4726cc5061d6e95",
-    "services/conversation-brain/src/conversation_brain/adapters/db/repositories.py": "8caa6cb156d1cd4eb8076574924bea4e62d9db2b",
-    "services/conversation-brain/src/conversation_brain/adapters/db/uow.py": "d082de2d1ab4f9bff8b5a765d1e4138ad98dbf4f",
+    "services/conversation-brain/src/conversation_brain/adapters/db/models.py": "66c0eb81e7342262663b3e09cc02e22e46adc194",
+    "services/conversation-brain/src/conversation_brain/adapters/db/repositories.py": "d387acc9a388a18d87ac1ddafe48a71720540407",
+    "services/conversation-brain/src/conversation_brain/adapters/db/uow.py": "d7cd059b683955f3d1f3928db0525793a2ad0339",
     "services/conversation-brain/src/conversation_brain/adapters/providers/__init__.py": "0a43293320ff2a2c50ef0a95d115831beb1821a4",
     "services/conversation-brain/src/conversation_brain/adapters/providers/fake_scripture_adapter.py": "e0755f1d1285859c05ab69054dea9880490fc656",
-    "services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py": "2582003bb9eb8c55ce76419f82af6978cd8d0237"
+    "services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py": "f2405c0b407e617a7eb76ef6f3fe102532a4dfb1"
    },
    "verified": true,
-   "doc_sha1": "0ef43ad05acfd89b738ea2b4cecac293baffaa58"
+   "doc_sha1": "a5d7310632f79c51a587a93a5b77104f62930734"
   },
   "modules/conversation-brain-application-1": {
    "title": "Conversation Brain Application Layer (Part 1)",
@@ -1191,6 +1191,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "012ae10305290a246e8ab01e7c55c12397a3c32f",
+ "repo_commit": "c775a28496fda2407eb8e730f51b77e9b35c12ce",
  "repo_dirty_at_index": true
 }

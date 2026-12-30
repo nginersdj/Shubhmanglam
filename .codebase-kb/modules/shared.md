@@ -4,7 +4,7 @@ title: Shared Utilities (libs/shared)
 kind: module
 covers:
   - libs/**
-verified: true
+verified: false
 ---
 
 # Shared Utilities (libs/shared)
@@ -15,9 +15,9 @@ Its README scopes the package to transport envelopes, IDs, auth dependencies, er
 The root module re-exports 35 symbols in `__all__` from nine submodules. [libs/shared/src/shared/__init__.py:3-47] [libs/shared/src/shared/__init__.py:49-85]
 
 ## 2. Responsibilities and behaviour
-- The ID generator emits prefixed RFC 9562 UUIDv7 strings for the 30 prefixes in `ALLOWED_PREFIXES`. [libs/shared/src/shared/ids.py:10-43] [libs/shared/src/shared/ids.py:50-84]
-- `_next_uuidv7` serializes timestamp and counter updates under `_LOCK`, seeding `_LAST_RAND_A` with 11 random bits on a new millisecond and incrementing within the same millisecond. [libs/shared/src/shared/ids.py:50-67]
-- When `_LAST_RAND_A` exceeds 0x0FFF, `_next_uuidv7` increments `_LAST_TIMESTAMP_MS` and resets `_LAST_RAND_A` to `0`. [libs/shared/src/shared/ids.py:61-65]
+- The ID generator emits prefixed RFC 9562 UUIDv7 strings for the 31 prefixes in `ALLOWED_PREFIXES`. [libs/shared/src/shared/ids.py:10-44] [libs/shared/src/shared/ids.py:51-85]
+- `_next_uuidv7` serializes timestamp and counter updates under `_LOCK`, seeding `_LAST_RAND_A` with 11 random bits on a new millisecond and incrementing within the same millisecond. [libs/shared/src/shared/ids.py:51-68]
+- When `_LAST_RAND_A` exceeds 0x0FFF, `_next_uuidv7` increments `_LAST_TIMESTAMP_MS` and resets `_LAST_RAND_A` to `0`. [libs/shared/src/shared/ids.py:62-66]
 - All envelope models set `extra="ignore"` via `ConfigDict` to discard unknown input fields. [libs/shared/src/shared/envelope.py:14-14] [libs/shared/src/shared/envelope.py:24-24] [libs/shared/src/shared/envelope.py:36-36] [libs/shared/src/shared/envelope.py:45-45] [libs/shared/src/shared/envelope.py:56-56]
 - `Money.amount_minor` uses `StrictInt` with default `currency` `"INR"`. [libs/shared/src/shared/envelope.py:37-39]
 - `register_exception_handlers` registers handlers for `DomainError`, `StarletteHTTPException`, `RequestValidationError`, and `Exception` on a `FastAPI` app. [libs/shared/src/shared/errors.py:157-162]
@@ -43,8 +43,8 @@ The root module re-exports 35 symbols in `__all__` from nine submodules. [libs/s
 ## 3. Public interface
 | Symbol | Kind | Signature | Behaviour | Source |
 | :--- | :--- | :--- | :--- | :--- |
-| `ALLOWED_PREFIXES` | const | `frozenset[str]` | 30 permitted ID prefixes (`usr_`..`bit_`) | [libs/shared/src/shared/ids.py:10-43] |
-| `generate_id` | function | `(prefix: str) -> str` | Generates prefixed RFC 9562 UUIDv7; raises `ValueError` for unknown prefix | [libs/shared/src/shared/ids.py:80-84] |
+| `ALLOWED_PREFIXES` | const | `frozenset[str]` | 31 permitted ID prefixes (`usr_`..`ntf_`) | [libs/shared/src/shared/ids.py:10-44] |
+| `generate_id` | function | `(prefix: str) -> str` | Generates prefixed RFC 9562 UUIDv7; raises `ValueError` for unknown prefix | [libs/shared/src/shared/ids.py:81-85] |
 | `ErrorDetail` | class | `BaseModel` | Error payload with `code`, `message`, optional `details` | [libs/shared/src/shared/envelope.py:11-18] |
 | `ApiResponse` | class | `ApiResponse[T](BaseModel)` | Envelope with `schema_version`, `status`, `data`, `error`, `trace_id` | [libs/shared/src/shared/envelope.py:21-30] |
 | `Money` | class | `BaseModel` | `amount_minor: StrictInt`, `currency: str = "INR"` | [libs/shared/src/shared/envelope.py:33-39] |
@@ -84,7 +84,7 @@ The root module re-exports 35 symbols in `__all__` from nine submodules. [libs/s
 - `PostgresKeyValueStore` defines table `table_name` (default `"kv_store"`) with `key` (`Text`, PK), `value_json` (`JSONB`, non-null), `expires_at` (`DateTime(timezone=True)`, nullable), and `updated_at` (`DateTime(timezone=True)`, non-null). [libs/shared/src/shared/kv_store.py:132-142]
 - `PostgresConfigRepository` defines table `table_name` (default `"service_config"`) with `key` (`Text`, PK), `value_json` (`JSONB`, non-null), `updated_at` (`DateTime(timezone=True)`, non-null), and `updated_by` (`Text`, non-null). [libs/shared/src/shared/config_store.py:63-78]
 - The logging module holds module-level `_service_name` (default `"unknown"`) and three `ContextVar` slots: `shared_trace_id`, `shared_turn_id`, and `shared_extra_log_context`. [libs/shared/src/shared/logging.py:14-20]
-- The IDs module holds module-level `_LOCK`, `_LAST_TIMESTAMP_MS`, and `_LAST_RAND_A` for monotonic UUIDv7 generation. [libs/shared/src/shared/ids.py:45-47]
+- The IDs module holds module-level `_LOCK`, `_LAST_TIMESTAMP_MS`, and `_LAST_RAND_A` for monotonic UUIDv7 generation. [libs/shared/src/shared/ids.py:46-48]
 - `InMemoryKeyValueStore` holds `_entries: dict[str, tuple[str, float | None]]`. [libs/shared/src/shared/kv_store.py:61-63]
 - `InMemoryLockStore` holds `_locks: dict[str, asyncio.Lock]`. [libs/shared/src/shared/kv_store.py:98-102]
 - `RuntimeConfigStore` holds `_cache`, `_cache_expires_at`, and `_cache_version` in memory. [libs/shared/src/shared/config_store.py:194-196]
@@ -128,7 +128,7 @@ The root module re-exports 35 symbols in `__all__` from nine submodules. [libs/s
 | `PostgresConfigRepository.table_name` | `"service_config"` | `PostgresConfigRepository.__init__` | Table name for Postgres config store | [libs/shared/src/shared/config_store.py:63-72] |
 
 ## 8. Errors and edge cases handled
-- `generate_id` raises `ValueError` if `prefix` is not in `ALLOWED_PREFIXES`. [libs/shared/src/shared/ids.py:80-84]
+- `generate_id` raises `ValueError` if `prefix` is not in `ALLOWED_PREFIXES`. [libs/shared/src/shared/ids.py:81-85]
 - `verify_whatsapp_signature` returns `False` for empty signature, empty secret, missing `"sha256="` prefix, or empty hex suffix. [libs/shared/src/shared/auth.py:22-28]
 - `verify_razorpay_signature` returns `False` for empty signature or empty secret. [libs/shared/src/shared/auth.py:33-36]
 - `_verify_api_key_and_header` raises `DomainError` HTTP `401` (`"UNAUTHORIZED"`) if env secret is empty, header is missing, or key mismatch; raises HTTP `403` (`"FORBIDDEN"`) if identity header is missing or whitespace. [libs/shared/src/shared/auth.py:49-67]
@@ -139,7 +139,7 @@ The root module re-exports 35 symbols in `__all__` from nine submodules. [libs/s
 - `RuntimeConfigStore.get` and `get_entry` raise `KeyError` for unknown keys. [libs/shared/src/shared/config_store.py:221-233]
 
 ## 9. Tests
-- `libs/shared/tests/unit/test_ids.py`: `test_shared_1_all_12_prefixes_produce_valid_uuidv7`, `test_shared_1_sequential_ids_unique_and_monotonic`, `test_shared_1_invalid_prefix_raises_value_error`. [libs/shared/tests/unit/test_ids.py:44-76]
+- `libs/shared/tests/unit/test_ids.py`: `test_shared_1_all_12_prefixes_produce_valid_uuidv7`, `test_shared_1_sequential_ids_unique_and_monotonic`, `test_shared_1_invalid_prefix_raises_value_error`. [libs/shared/tests/unit/test_ids.py:45-77]
 - `libs/shared/tests/unit/test_envelope.py`: `test_shared_2_api_response_success_and_error_roundtrip`, `test_shared_2_money_and_pagination_cursor`, `test_shared_2_signal_envelope_and_extra_fields_ignored`. [libs/shared/tests/unit/test_envelope.py:19-113]
 - `libs/shared/tests/unit/test_errors.py`: `test_shared_2b_domain_error_returns_uniform_envelope`, `test_shared_2b_unhandled_exception_sanitized_500`. [libs/shared/tests/unit/test_errors.py:31-72]
 - `libs/shared/tests/unit/test_errors_d030.py`: `test_02_fix1_1_validation_error_returns_api_response_envelope`, `test_02_fix1_2_custom_validator_value_error_serializes_to_422`, `test_02_fix1_3_starlette_http_exceptions_404_and_405_return_envelope`. [libs/shared/tests/unit/test_errors_d030.py:66-156]

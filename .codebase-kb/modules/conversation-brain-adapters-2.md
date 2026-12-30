@@ -9,13 +9,13 @@ covers:
   - services/conversation-brain/src/conversation_brain/adapters/providers/__init__.py
   - services/conversation-brain/src/conversation_brain/adapters/providers/fake_scripture_adapter.py
   - services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py
-verified: false
+verified: true
 ---
 
 # Conversation Brain DB & Scripture Provider Adapters
 
 ## 1. Purpose
-This shard contains the SQLAlchemy 2.1 ORM models for all 15 `db_brain` tables [services/conversation-brain/src/conversation_brain/adapters/db/models.py:1-1].
+This shard contains the SQLAlchemy 2.1 ORM models for all 15 `db_brain` tables (note: the module docstring on line 1 still says "14") [services/conversation-brain/src/conversation_brain/adapters/db/models.py:1-1] [services/conversation-brain/src/conversation_brain/adapters/db/models.py:32-561].
 It provides 14 async SQLAlchemy repository implementations and `SqlAlchemyBrainUnitOfWork` to manage per-context transactions over those models [services/conversation-brain/src/conversation_brain/adapters/db/repositories.py:1-1] [services/conversation-brain/src/conversation_brain/adapters/db/uow.py:41-42].
 It also contains the provider adapters package with `LlmScriptureAdapter` (backed by `LlmClient`) and `FakeScriptureAdapter` (deterministic test double) [services/conversation-brain/src/conversation_brain/adapters/providers/__init__.py:1-1] [services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py:1-1] [services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py:14-15] [services/conversation-brain/src/conversation_brain/adapters/providers/fake_scripture_adapter.py:10-11].
 
@@ -30,7 +30,7 @@ It also contains the provider adapters package with `LlmScriptureAdapter` (backe
 - `SqlAlchemyBrainUnitOfWork` opens a session and constructs all 14 repository instances on `__aenter__`, rolls back if an exception occurred on `__aexit__`, and closes/clears all references in `finally` [services/conversation-brain/src/conversation_brain/adapters/db/uow.py:123-171].
 - Accessing any repository property, `commit`, or `rollback` outside an active context raises `RuntimeError` [services/conversation-brain/src/conversation_brain/adapters/db/uow.py:62-65] [services/conversation-brain/src/conversation_brain/adapters/db/uow.py:173-181].
 - `LlmScriptureAdapter.enrich_remedies` renders `PromptKey.SCRIPTURE_REMEDY` via `render_prompt`, logs `llm_prompt_invoked`, and calls `self._llm_client.generate` with `prompt.task_type`, `prompt.instructions`, `prompt.expected_output_format`, and `prompt.output_schema` [services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py:31-57].
-- `LlmScriptureAdapter.enrich_remedies` logs `scripture_enrichment_failed` and returns `None` on any `Exception` or when neither `result_json` nor `structured_output` in the response is a `dict` [services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py:58-71].
+- `LlmScriptureAdapter.enrich_remedies` logs `scripture_enrichment_failed` and returns `None` on any `Exception`, and returns `None` without logging when neither `result_json` nor `structured_output` in the response is a `dict` [services/conversation-brain/src/conversation_brain/adapters/providers/llm_scripture_adapter.py:58-71].
 - `FakeScriptureAdapter.enrich_remedies` appends each invocation's arguments to `self.calls`, raises `self.fail_with` if configured, or returns `self.default_result` [services/conversation-brain/src/conversation_brain/adapters/providers/fake_scripture_adapter.py:34-56].
 
 ## 3. Public interface
