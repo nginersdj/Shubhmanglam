@@ -9,6 +9,21 @@
     "hindi": null,
     "english": null
   },
+  "birth.guided_readback.summary": {
+    "hinglish": "Kripya apni janam details check kar lein:\nName: {name}\nDOB: {dob}\nTime: {time}\nPlace: {place}\n\nAgar yeh sab sahi hai toh Confirm par tap karein, ya badalne ke liye Fix par tap karein.",
+    "hindi": "कृपया अपनी जन्म डिटेल्स देख लें:\nनाम: {name}\nजन्म तिथि: {dob}\nसमय: {time}\nस्थान: {place}\n\nअगर सही है तो Confirm पर टैप करें, या बदलने के लिए Fix पर टैप करें।",
+    "english": "Please check your birth details:\nName: {name}\nDOB: {dob}\nTime: {time}\nPlace: {place}\n\nTap Confirm if everything is correct, or Fix to edit."
+  },
+  "birth.guided_confirm.worry_ack_fallback": {
+    "hinglish": "Aapki chinta samajh sakta hoon. Pehle apni janam details ek baar confirm kar dein taaki hum sahi vichaar kar sakein.",
+    "hindi": "आपकी चिंता समझ सकता हूँ। पहले अपनी जन्म डिटेल्स एक बार कन्फर्म कर दें।",
+    "english": "I understand your concern. Please confirm your birth details first so we can look into it."
+  },
+  "birth.guided_confirm.confirmed_with_worry": {
+    "hinglish": "Dhanyawad! Aapki janam kundli taiyaar ho gayi hai. Ab aapki samasya par vichaar shuru karte hain.",
+    "hindi": "धन्यवाद! आपकी जन्म कुंडली तैयार हो गई है। अब आपकी समस्या पर विचार शुरू करते हैं।",
+    "english": "Thank you! Your birth chart is ready. Let's look into your concern now."
+  },
   "birth.city.reprompt": {
     "hinglish": "Kripya apna janam sthan (shehar) dobara batayein.",
     "hindi": null,
@@ -60,7 +75,7 @@
     "english": null
   },
   "birth.collect.fix_prompt": {
-    "hinglish": "Kripya batayein ki kaunsi jaankari (date, time, ya shehar) sahi karni hai.",
+    "hinglish": "Kripya batayein ki kaunsi jaankari (date, time, ya shehar) sahi karni hai?",
     "hindi": null,
     "english": null
   },

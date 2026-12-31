@@ -367,10 +367,47 @@ def is_birth_fix_intent(
         if rid in ("birth_fix", "fix", "edit_birth"):
             return True
     lowered = text.lower()
-    return any(
-        word in lowered
-        for word in ("fix", "galat", "wrong", "change", "edit", "correct")
+    return bool(
+        re.search(
+            r"\b(?:fix|galat|wrong|change|edit|correct|badal|badalna)\b",
+            lowered,
+        )
     )
+
+
+_CONFIRM_BUTTON_IDS: frozenset[str] = frozenset({"birth_confirm", "confirm"})
+
+_RE_CONFIRM_INTENT = re.compile(
+    r"^\s*(?:(?:confirm(?:ed)?|haan|ha|ji|yes|yep|yeah|sahi\s+hai|theek\s+hai|"
+    r"thik\s+hai|ok(?:ay)?|done|bilkul\s+sahi)(?:\s+(?:theek|thik|sahi)\s+hai)?)"
+    r"(?:\s*[,!.\-]|$)",
+    re.IGNORECASE,
+)
+
+_RE_CONFIRM_NEGATION = re.compile(
+    r"\b(?:nahi|nahin|no|not|galat|wrong|fix|change|edit|correct|badal|badalna|"
+    r"pandit\s+ji|guru\s+ji|se\s+pehle)\b",
+    re.IGNORECASE,
+)
+
+
+def is_birth_confirm_intent(
+    text: str,
+    interactive_reply: dict[str, Any] | None = None,
+) -> bool:
+    """Return True if the user tapped Confirm or gave explicit confirm intent."""
+    if isinstance(interactive_reply, dict):
+        rid = str(interactive_reply.get("id") or "").strip().lower()
+        if rid in _CONFIRM_BUTTON_IDS:
+            return True
+        if rid in ("birth_fix", "fix", "edit_birth"):
+            return False
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    if _RE_CONFIRM_NEGATION.search(stripped):
+        return False
+    return bool(_RE_CONFIRM_INTENT.search(stripped))
 
 
 def is_chart_request(text: str) -> bool:
@@ -700,18 +737,54 @@ def _is_plausible_place(candidate: str) -> bool:
     return bool(re.match(r"^[A-Za-z][A-Za-z\s\-']+$", candidate))
 
 
+def _format_readback_place(profile: BirthProfile) -> str:
+    place_str = profile.resolved_city or profile.raw_birthplace or "unknown"
+    if profile.resolved_state and profile.resolved_city:
+        place_str = f"{profile.resolved_city}, {profile.resolved_state}"
+    return place_str
+
+
 def format_readback_summary(profile: BirthProfile) -> str:
     """Format a warm read-back summary (never exposes boundary_caution)."""
     dob_str = profile.birth_date.isoformat() if profile.birth_date else "unknown"
     time_str = profile.birth_time.strftime("%H:%M") if profile.birth_time else "unknown"
     if profile.time_accuracy == "Approximate":
         time_str = f"{time_str} (approx)"
-    place_str = profile.resolved_city or profile.raw_birthplace or "unknown"
-    if profile.resolved_state and profile.resolved_city:
-        place_str = f"{profile.resolved_city}, {profile.resolved_state}"
     return render_reply(
         MessageKey.BIRTH_READBACK_SUMMARY,
         dob=dob_str,
         time=time_str,
-        place=place_str,
+        place=_format_readback_place(profile),
+    ).text
+
+
+def format_guided_readback_summary(
+    profile: BirthProfile,
+    language: str = "hinglish",
+) -> str:
+    """Format deterministic goal_guided read-back with Name, DOB, 12h AM/PM, Place.
+
+    Never exposes boundary_caution.
+    """
+    name_str = (profile.display_name or "").strip() or "Friend"
+    dob_str = (
+        profile.birth_date.strftime("%d/%m/%Y") if profile.birth_date else "unknown"
+    )
+    if profile.birth_time is not None:
+        time_str = profile.birth_time.strftime("%I:%M %p")
+        if profile.time_accuracy == "Approximate":
+            approx_label = {
+                "hindi": "लगभग",
+                "english": "approx",
+            }.get((language or "").strip().lower(), "approx")
+            time_str = f"{time_str} ({approx_label})"
+    else:
+        time_str = "unknown"
+    return render_reply(
+        MessageKey.BIRTH_GUIDED_READBACK_SUMMARY,
+        lang=language,
+        name=name_str,
+        dob=dob_str,
+        time=time_str,
+        place=_format_readback_place(profile),
     ).text

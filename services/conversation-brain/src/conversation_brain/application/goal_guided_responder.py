@@ -264,8 +264,26 @@ class GoalGuidedResponder:
                 turn_brief=brief,
             )
 
-        if not validate_selected_buttons(
-            selected_buttons=parsed.selected_buttons,
+        # C3.2: On ready_for_confirm during birth goals, orchestrator owns the
+        # deterministic [birth_confirm, birth_fix] pair, so LLM selected_buttons
+        # must never cause a fallback that drops the read-back button pair.
+        effective_selected_buttons = parsed.selected_buttons
+        if parsed.goal_signal == "ready_for_confirm" and brief.current_goal in (
+            "collect_birth_details",
+            "confirm_birth_details",
+        ):
+            if parsed.selected_buttons:
+                logger.info(
+                    "goal_guided_buttons_ignored_for_readback",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                    user_id=user.user_id,
+                    selected=list(parsed.selected_buttons),
+                    **prompt_spec.log_fields(),
+                )
+            effective_selected_buttons = ()
+        elif not validate_selected_buttons(
+            selected_buttons=effective_selected_buttons,
             allowed_buttons=brief.allowed_buttons,
         ):
             logger.warning(
@@ -398,7 +416,7 @@ class GoalGuidedResponder:
             reply_text=parsed.reply_text,
             verified_slots=verified_slots,
             detour_handled=parsed.detour_handled,
-            selected_buttons=parsed.selected_buttons,
+            selected_buttons=effective_selected_buttons,
             goal_signal=parsed.goal_signal,
             is_under_12=is_under_12,
             location_result=location_result,

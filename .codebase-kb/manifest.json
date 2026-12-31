@@ -1,5 +1,5 @@
 {
- "created": "2026-12-31T13:41:34",
+ "created": "2026-12-31T19:44:30",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -399,10 +399,10 @@
     "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "e3a280e658f097009fecc0b57067f0693677e0c5"
+    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "0197653ddb36458d1bcbf1be1f9be1e459e91c47"
    },
    "verified": true,
-   "doc_sha1": "a2f74aef8841469d0368a19d7294c6655be80a5c"
+   "doc_sha1": "0a3e944f736a5c3817dcc9984c8c8f23dac14972"
   },
   "modules/conversation-brain-application-3": {
    "title": "Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial, Short UoW Buffer)",
@@ -443,10 +443,10 @@
     "services/conversation-brain/src/conversation_brain/domain/entities.py": "71482677f660b020dffc07ce3a2663506904ce1f",
     "services/conversation-brain/src/conversation_brain/domain/errors.py": "a5fb3ffc47a14c95e2a0b2361e6775d0323a4779",
     "services/conversation-brain/src/conversation_brain/domain/persona_guardrails.py": "ba017ed877b1eeee31dd690718dd77564f5b3958",
-    "services/conversation-brain/src/conversation_brain/domain/priority_gates.py": "476997572cc453486a974c8608ca6639b46f595e"
+    "services/conversation-brain/src/conversation_brain/domain/priority_gates.py": "ea02f7b1d6327e028eb8f91731eba1071c02192d"
    },
    "verified": true,
-   "doc_sha1": "e202fc85e085d7d80165dae61a0c7ca165560f07"
+   "doc_sha1": "00b81325b030893513c2bce2edf1e827c7c77433"
   },
   "modules/conversation-brain-domain-1-rules-flows": {
    "title": "Conversation Brain Domain \u2014 Birth, Language, Paywall, Probing Rules & Flows",
@@ -511,11 +511,11 @@
     "services/conversation-brain/src/conversation_brain/domain/birth_rules.py": "cfea3522364e23d256dcd567f72799f7a625bd93",
     "services/conversation-brain/src/conversation_brain/domain/compaction_rules.py": "b4f22432aef370bb5d043707c0d792f45b959147",
     "services/conversation-brain/src/conversation_brain/domain/config_rules.py": "a0277e84c20fbc101c0aa584f124d9312fcc7625",
-    "services/conversation-brain/src/conversation_brain/domain/copy/__init__.py": "c88a6fbdc7120e580b6b783e50f96f10c187eb81",
-    "services/conversation-brain/src/conversation_brain/domain/copy/buttons.py": "c7bb532fd597637094581d597c50bcb995e18bfd",
-    "services/conversation-brain/src/conversation_brain/domain/copy/catalog.py": "72680d336672468adb44db100d60f7656cc631b7",
+    "services/conversation-brain/src/conversation_brain/domain/copy/__init__.py": "5f78c3ed2fd5bb162b25b1cbd423cbf40afa7822",
+    "services/conversation-brain/src/conversation_brain/domain/copy/buttons.py": "16a9eff9137992a1056c1f12236e50ebf5144798",
+    "services/conversation-brain/src/conversation_brain/domain/copy/catalog.py": "1f49764d08b3265a7e6ce8592696b1d4d610ad55",
     "services/conversation-brain/src/conversation_brain/domain/copy/templates/birth.json": "5747920cb2405b3fe4c1d6f2c90c02f205ed4e96",
-    "services/conversation-brain/src/conversation_brain/domain/copy/templates/gates.json": "d8981bf1518d0e4dd048688591eb78028a6031b9",
+    "services/conversation-brain/src/conversation_brain/domain/copy/templates/gates.json": "157ae891fcb9fddb9015505cc24a4a6b1934f650",
     "services/conversation-brain/src/conversation_brain/domain/copy/templates/payments.json": "a1ea9552e34ea2fbc0ccae1e17c067bb21c4fcea",
     "services/conversation-brain/src/conversation_brain/domain/copy/templates/probing.json": "741d48a529efb6aaeb4fe2179567a6778aad90c7",
     "services/conversation-brain/src/conversation_brain/domain/crisis_gate.py": "c88252c5a4910cd63ccc160e3d5e7455605519dc",
@@ -534,7 +534,7 @@
     "services/conversation-brain/src/conversation_brain/domain/flows/nodes/chart_request.py": "cd68f95e033da457122a30c3e6f257508386a3c7"
    },
    "verified": true,
-   "doc_sha1": "03fa9f36fe010fb2d2400b9da7355d9f1727962d"
+   "doc_sha1": "9126cffb5816d445c1b5ab7d9370fd6b2dd6f41a"
   },
   "modules/conversation-brain-domain-2": {
    "title": "Conversation Brain Domain (Flow Nodes, Transitions, Rules, Prompts & Ports)",
@@ -611,7 +611,7 @@
    ],
    "files": {
     "services/conversation-brain/Dockerfile": "aa89eee66966e591291e8e9ed6e6a704ee472f47",
-    "services/conversation-brain/README.md": "2f2d8d852021e350fdb4d848e1077defa1f5f6bb",
+    "services/conversation-brain/README.md": "521a3785e6363e2c99b965408b875a593c482162",
     "services/conversation-brain/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
     "services/conversation-brain/pyproject.toml": "7d626bb6fd9c65556395c3f7dc1323c608728b2c",
     "services/conversation-brain/src/conversation_brain/__init__.py": "7684d35ac94478710dc89ae62f6e6728355756d4",
@@ -1293,6 +1293,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "6d85005d72773db7457ba63eebc59e36102cd43f",
- "repo_dirty_at_index": false
+ "repo_commit": "870e529825023dd152d6409f863c58d77c6198c7",
+ "repo_dirty_at_index": true
 }

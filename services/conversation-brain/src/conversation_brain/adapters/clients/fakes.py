@@ -649,6 +649,11 @@ class FakeAstrologyClient:
         )
         key = query.strip().lower()
         outcome = self.location_responses.get(key)
+        if outcome is None:
+            for resp_key, resp_val in self.location_responses.items():
+                if resp_key.strip().lower() == key:
+                    outcome = resp_val
+                    break
         if isinstance(outcome, Exception):
             raise outcome
         if outcome is not None:

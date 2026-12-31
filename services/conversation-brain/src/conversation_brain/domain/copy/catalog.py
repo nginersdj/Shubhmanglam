@@ -67,6 +67,11 @@ class MessageKey(StrEnum):
     # Birth collection, city disambiguation, edits & charts
     BIRTH_AGE_CLARIFY_CHILD = "birth.age.clarify_child"
     BIRTH_READBACK_SUMMARY = "birth.readback.summary"
+    BIRTH_GUIDED_READBACK_SUMMARY = "birth.guided_readback.summary"
+    BIRTH_GUIDED_CONFIRM_WORRY_ACK_FALLBACK = "birth.guided_confirm.worry_ack_fallback"
+    BIRTH_GUIDED_CONFIRM_CONFIRMED_WITH_WORRY = (
+        "birth.guided_confirm.confirmed_with_worry"
+    )
     BIRTH_CITY_REPROMPT = "birth.city.reprompt"
     BIRTH_CITY_CANDIDATES_HEADER = "birth.city.candidates_header"
     BIRTH_CITY_LOCATION_ERROR = "birth.city.location_error"

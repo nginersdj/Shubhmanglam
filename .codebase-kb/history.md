@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2026-12-31 870e529 C1.3-16 done
+- files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, docs/build/phases/C3/C3.1/cases.md, docs/build/phases/C3/C3.1/plan.md, docs/build/phases/C3/C3.1/report.md, docs/build/state.json, docs/build/test-lock.json, mycommands.txt, services/conversation-brain/README.md, services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py, services/conversation-brain/src/conversation_brain/domain/copy/__init__.py, services/conversation-brain/src/conversation_brain/domain/copy/buttons.py (+7 more)
+
 ## 2026-12-31 6d85005 C3 planned
 - files in this push: .codebase-kb/00-overview.md, .codebase-kb/cross-cutting/api-surface.md, .codebase-kb/cross-cutting/auth.md, .codebase-kb/cross-cutting/build-test-deploy.md, .codebase-kb/cross-cutting/config-env.md, .codebase-kb/cross-cutting/data-model.md, .codebase-kb/cross-cutting/errors-logging.md, .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-domain-1.md, .codebase-kb/modules/conversation-brain-domain-2.md, .codebase-kb/modules/platform.md (+9 more)
 

@@ -35,7 +35,12 @@ from conversation_brain.application.short_uow_buffer import ShortUoWBuffer
 from conversation_brain.domain.birth_rules import (
     BirthUncertaintyDefaults,
     detect_family_relationship,
+    evaluate_age_guard,
     extract_birth_details,
+    format_guided_readback_summary,
+    has_child_context,
+    is_birth_confirm_intent,
+    is_birth_fix_intent,
     is_chart_request,
     is_post_confirm_edit_request,
 )
@@ -70,7 +75,11 @@ from conversation_brain.domain.flows.engine import (
     NodeResult,
     TurnContext,
 )
-from conversation_brain.domain.flows.goal_guided_flow import is_goal_guided_eligible
+from conversation_brain.domain.flows.goal_guided_flow import (
+    has_complete_guided_birth_slots,
+    is_goal_guided_eligible,
+    is_substantive_worry_text,
+)
 from conversation_brain.domain.flows.graph_default import build_default_flow
 from conversation_brain.domain.flows.legacy_flow import (
     MindPassDecision,
@@ -1412,6 +1421,161 @@ class ProcessTurnUseCase:
                 )
             return NodeResult(outcome=NodeOutcome.CONTINUE)
 
+        async def _load_goal_guided_context() -> tuple[Any, Any, Any]:
+            mem = await uow.memories.get(user.user_id)
+            summaries = await uow.compacted_summaries.list_for_user(user.user_id)
+            comp = summaries[-1] if summaries else None
+            hist = await uow.chat_messages.list_for_user(user.user_id)
+            return mem, comp, hist
+
+        async def _handle_goal_guided_pending_confirm(
+            profile: BirthProfile,
+        ) -> NodeResult:
+            nonlocal profile_is_confirmed
+            if is_birth_fix_intent(text, interactive_reply):
+                profile.confirmation_status = ProfileConfirmStatus.COLLECTING.value
+                profile.readback_count = 0
+                await uow.profiles.save(profile)
+                outcome_box["reply"] = TurnReply(
+                    text=render_reply(
+                        MessageKey.BIRTH_COLLECT_FIX_PROMPT, user.language
+                    ).text
+                )
+                outcome_box["handled_by_goal_guided"] = True
+                return NodeResult(
+                    outcome=NodeOutcome.HANDLED,
+                    detail="goal_guided_pending_confirm_fix",
+                )
+
+            if is_birth_confirm_intent(text, interactive_reply):
+                if profile.birth_date is not None:
+                    age_result = evaluate_age_guard(
+                        birth_date=profile.birth_date,
+                        reference_date=reference_date,
+                        relationship=profile.relationship or "self",
+                        child_context_mentioned=has_child_context(text),
+                        underage_cutoff_years=underage_cutoff_years,
+                        child_safe_cutoff_years=child_safe_cutoff_years,
+                    )
+                    if age_result.needs_clarification:
+                        outcome_box["reply"] = TurnReply(
+                            text=age_result.reply_text
+                            or render_reply(
+                                MessageKey.BIRTH_AGE_CLARIFY_CHILD, user.language
+                            ).text
+                        )
+                        outcome_box["handled_by_goal_guided"] = True
+                        return NodeResult(
+                            outcome=NodeOutcome.HANDLED,
+                            detail="goal_guided_confirm_age_clarify",
+                        )
+                    if age_result.is_underage_blocked:
+                        user.is_underage_blocked = True
+                        profile.confirmation_status = (
+                            ProfileConfirmStatus.COLLECTING.value
+                        )
+                        profile.readback_count = 0
+                        await uow.profiles.save(profile)
+                        outcome_box["reply"] = TurnReply(
+                            text=age_result.reply_text
+                            or render_reply(
+                                MessageKey.GATES_UNDERAGE_BLOCKED, user.language
+                            ).text
+                        )
+                        outcome_box["handled_by_goal_guided"] = True
+                        return NodeResult(
+                            outcome=NodeOutcome.HANDLED,
+                            detail="goal_guided_confirm_underage_blocked",
+                        )
+                    if age_result.is_under_12:
+                        profile.is_under_12 = True
+
+                probing = state.probing_state_json or {}
+                has_worry = bool(
+                    str(probing.get("worry") or "").strip()
+                    or str(probing.get("topic") or "").strip()
+                )
+                reply_key = (
+                    MessageKey.BIRTH_GUIDED_CONFIRM_CONFIRMED_WITH_WORRY
+                    if has_worry
+                    else MessageKey.BIRTH_COLLECT_CONFIRMED_ASK_TOPIC
+                )
+                confirmed, confirm_reply = await self._birth_service.confirm_profile(
+                    uow,
+                    user=user,
+                    state=state,
+                    profile=profile,
+                    item=item,
+                    language=user.language,
+                    success_key=reply_key,
+                    transition_reason="goal_guided_birth_confirmed",
+                    incomplete_reply_text=render_reply(
+                        MessageKey.BIRTH_COLLECT_FIX_PROMPT, user.language
+                    ).text,
+                )
+                if confirmed:
+                    profile_is_confirmed = True
+                outcome_box["reply"] = confirm_reply
+                outcome_box["handled_by_goal_guided"] = True
+                return NodeResult(
+                    outcome=NodeOutcome.HANDLED,
+                    detail="goal_guided_pending_confirm_confirmed"
+                    if confirmed
+                    else "goal_guided_confirm_failed",
+                )
+
+            # Non-confirm / non-fix message while PENDING_CONFIRM: persist
+            # substantive worry, get warm 1-line ack, append exact summary.
+            if is_substantive_worry_text(text):
+                probing = dict(state.probing_state_json or {})
+                if not str(probing.get("worry") or "").strip():
+                    probing["worry"] = text.strip()
+                    state.probing_state_json = probing
+
+            memory, compacted, history = await _load_goal_guided_context()
+            gg_ack = await self._goal_guided_responder.respond(
+                user=user,
+                state=state,
+                profile=profile,
+                memory=memory,
+                text=text,
+                item=item,
+                compacted_summary=compacted,
+                history=history,
+                reference_date=reference_date,
+                underage_cutoff_years=underage_cutoff_years,
+                child_safe_cutoff_years=child_safe_cutoff_years,
+            )
+            ack_line = ""
+            if gg_ack.status == "handled":
+                worry_slot = gg_ack.verified_slots.get("worry")
+                if isinstance(worry_slot, str) and worry_slot.strip():
+                    probing = dict(state.probing_state_json or {})
+                    probing["worry"] = worry_slot.strip()
+                    state.probing_state_json = probing
+                ack_line = (gg_ack.reply_text or "").strip()
+            if not ack_line:
+                ack_line = render_reply(
+                    MessageKey.BIRTH_GUIDED_CONFIRM_WORRY_ACK_FALLBACK,
+                    user.language,
+                ).text
+
+            summary = format_guided_readback_summary(profile, user.language)
+            body = f"{ack_line}\n\n{summary}"
+            interactive_payload = wrap_interactive_buttons(
+                body, birth_readback_buttons(user.language)
+            )
+            outcome_box["reply"] = TurnReply(
+                text=body,
+                message_type="interactive",
+                interactive=interactive_payload,
+            )
+            outcome_box["handled_by_goal_guided"] = True
+            return NodeResult(
+                outcome=NodeOutcome.HANDLED,
+                detail="goal_guided_pending_confirm_worry_ack",
+            )
+
         async def _node_goal_guided(ctx: TurnContext) -> NodeResult:
             nonlocal active_profile, profile_is_confirmed
             if state.active_flow != "goal_guided" or not is_goal_guided_eligible(
@@ -1420,10 +1584,16 @@ class ProcessTurnUseCase:
             ):
                 return NodeResult(outcome=NodeOutcome.CONTINUE)
 
-            memory = await uow.memories.get(user.user_id)
-            summaries = await uow.compacted_summaries.list_for_user(user.user_id)
-            compacted = summaries[-1] if summaries else None
-            history = await uow.chat_messages.list_for_user(user.user_id)
+            # C3.2: Deterministic PENDING_CONFIRM interception before GoalGuidedNode.
+            if (
+                state.stage == FlowStage.BIRTH_COLLECTION
+                and active_profile is not None
+                and active_profile.confirmation_status
+                == ProfileConfirmStatus.PENDING_CONFIRM.value
+            ):
+                return await _handle_goal_guided_pending_confirm(active_profile)
+
+            memory, compacted, history = await _load_goal_guided_context()
 
             gg_outcome = await self._goal_guided_responder.respond(
                 user=user,
@@ -1522,6 +1692,7 @@ class ProcessTurnUseCase:
             if loc is not None and active_profile is not None:
                 if loc.match_type == "exact" and loc.resolved is not None:
                     active_profile.resolved_city = loc.resolved.city
+                    active_profile.resolved_state = loc.resolved.state
                     active_profile.latitude = loc.resolved.latitude
                     active_profile.longitude = loc.resolved.longitude
                     active_profile.timezone = loc.resolved.timezone
@@ -1550,26 +1721,24 @@ class ProcessTurnUseCase:
                         trace_id=item.trace_id,
                     )
 
-            if (
-                gg_outcome.goal_signal == "ready_for_confirm"
-                and state.stage == FlowStage.BIRTH_COLLECTION
+            ready_for_guided_readback = (
+                state.stage == FlowStage.BIRTH_COLLECTION
                 and active_profile is not None
                 and active_profile.confirmation_status
                 != ProfileConfirmStatus.CONFIRMED.value
-                and active_profile.birth_date is not None
-                and active_profile.birth_time is not None
-                and bool(active_profile.raw_birthplace)
-                and active_profile.latitude is not None
-                and active_profile.longitude is not None
-            ):
+                and has_complete_guided_birth_slots(active_profile)
+            )
+            if ready_for_guided_readback and active_profile is not None:
                 active_profile.confirmation_status = (
                     ProfileConfirmStatus.PENDING_CONFIRM.value
                 )
+                active_profile.readback_count = 1
 
             if active_profile is not None and (
                 slot_fields
                 or gg_outcome.is_under_12
                 or loc is not None
+                or ready_for_guided_readback
                 or gg_outcome.goal_signal == "ready_for_confirm"
             ):
                 if prof_created:
@@ -1582,7 +1751,23 @@ class ProcessTurnUseCase:
                     == ProfileConfirmStatus.CONFIRMED.value
                 )
 
-            interactive_payload: dict[str, Any] | None = None
+            if ready_for_guided_readback and active_profile is not None:
+                summary = format_guided_readback_summary(active_profile, user.language)
+                interactive_payload = wrap_interactive_buttons(
+                    summary, birth_readback_buttons(user.language)
+                )
+                outcome_box["reply"] = TurnReply(
+                    text=summary,
+                    message_type="interactive",
+                    interactive=interactive_payload,
+                )
+                outcome_box["handled_by_goal_guided"] = True
+                return NodeResult(
+                    outcome=NodeOutcome.HANDLED,
+                    detail="goal_guided_readback",
+                )
+
+            btn_interactive: dict[str, Any] | None = None
             if gg_outcome.selected_buttons:
                 catalog_buttons = birth_readback_buttons(user.language)
                 selected_set = set(gg_outcome.selected_buttons)
@@ -1590,13 +1775,14 @@ class ProcessTurnUseCase:
                     btn for btn in catalog_buttons if btn["id"] in selected_set
                 ]
                 if matched_buttons:
-                    interactive_payload = wrap_interactive_buttons(
+                    btn_interactive = wrap_interactive_buttons(
                         gg_outcome.reply_text or "",
                         matched_buttons,
                     )
             outcome_box["reply"] = TurnReply(
                 text=gg_outcome.reply_text or "",
-                interactive=interactive_payload,
+                message_type="interactive" if btn_interactive is not None else "text",
+                interactive=btn_interactive,
             )
             outcome_box["handled_by_goal_guided"] = True
             return NodeResult(outcome=NodeOutcome.HANDLED, detail="goal_guided")

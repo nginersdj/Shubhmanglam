@@ -98,6 +98,26 @@ class GoalGuidedOutput:
     goal_signal: str = "continue"
 
 
+def has_complete_guided_birth_slots(profile: BirthProfile | None) -> bool:
+    """Return True when all required birth slots and geocoded coords are saved."""
+    if profile is None:
+        return False
+    return (
+        bool((profile.display_name or "").strip())
+        and profile.birth_date is not None
+        and profile.birth_time is not None
+        and bool((profile.raw_birthplace or "").strip())
+        and profile.latitude is not None
+        and profile.longitude is not None
+    )
+
+
+def is_substantive_worry_text(text: str) -> bool:
+    """Return True if a non-confirm/non-fix message looks like a real worry."""
+    stripped = (text or "").strip()
+    return len(stripped.split()) >= 3 or len(stripped) >= 12
+
+
 def is_goal_guided_eligible(
     *,
     consent_status: ConsentStatus,

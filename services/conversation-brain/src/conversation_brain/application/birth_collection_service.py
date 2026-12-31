@@ -594,6 +594,100 @@ class BirthCollectionService:
         await uow.profiles.save(profile)
         return TurnReply(text=_missing_fields_prompt(profile))
 
+    async def confirm_profile(
+        self,
+        uow: TurnWorkRepos,
+        *,
+        user: UserAccount,
+        state: ConversationState,
+        profile: BirthProfile,
+        item: TurnQueueItem,
+        language: str = "hinglish",
+        success_key: MessageKey = MessageKey.BIRTH_COLLECT_CONFIRMED_ASK_TOPIC,
+        transition_reason: str = "birth_profile_confirmed",
+        incomplete_reply_text: str | None = None,
+    ) -> tuple[bool, TurnReply]:
+        """Confirm profile, create Kundli + best-effort chart image, enter PROBING.
+
+        Returns (confirmed, reply).
+        """
+        if (
+            profile.birth_date is None
+            or profile.birth_time is None
+            or profile.latitude is None
+            or profile.longitude is None
+        ):
+            profile.confirmation_status = ProfileConfirmStatus.COLLECTING.value
+            profile.readback_count = 0
+            await uow.profiles.save(profile)
+            return False, TurnReply(
+                text=incomplete_reply_text or _missing_fields_prompt(profile)
+            )
+
+        profile.confirmation_status = ProfileConfirmStatus.CONFIRMED.value
+        if self._astrology_client is not None:
+            try:
+                kundli = await self._create_chart_safely(
+                    birth_date=profile.birth_date.isoformat(),
+                    birth_time=profile.birth_time.strftime("%H:%M:%S"),
+                    time_accuracy=profile.time_accuracy,
+                    latitude=profile.latitude,
+                    longitude=profile.longitude,
+                    timezone=profile.timezone,
+                    item=item,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "birth_confirm_kundli_unexpected_error",
+                    trace_id=item.trace_id,
+                    turn_id=item.turn_id,
+                    user_id=user.user_id,
+                    error_type=type(exc).__name__,
+                )
+                await self._emit_astrology_alert(
+                    item=item, reason=f"unexpected_{type(exc).__name__}"
+                )
+                kundli = None
+            if kundli is None:
+                profile.confirmation_status = ProfileConfirmStatus.PENDING_CONFIRM.value
+                await uow.profiles.save(profile)
+                return False, TurnReply(
+                    text=render_reply(
+                        MessageKey.BIRTH_COLLECT_CHART_CREATE_FAILED,
+                        language,
+                    ).text
+                )
+
+            _apply_kundli_to_profile(profile, kundli)
+            if not profile.chart_media_id:
+                try:
+                    chart_img = (
+                        await self._astrology_client.generate_or_get_chart_image(
+                            kundli_id=kundli.kundli_id,
+                            trace_id=item.trace_id,
+                            turn_id=item.turn_id,
+                        )
+                    )
+                    profile.chart_media_id = chart_img.media_id
+                except Exception as exc:
+                    logger.warning(
+                        "best_effort_chart_image_failed",
+                        trace_id=item.trace_id,
+                        turn_id=item.turn_id,
+                        user_id=user.user_id,
+                        error_type=type(exc).__name__,
+                    )
+
+        await uow.profiles.save(profile)
+        self._stage_guard.transition(
+            state,
+            FlowStage.PROBING,
+            reason=transition_reason,
+            turn_id=item.turn_id,
+            trace_id=item.trace_id,
+        )
+        return True, TurnReply(text=render_reply(success_key, language).text)
+
     async def _handle_readback_response(
         self,
         uow: TurnWorkRepos,
@@ -672,63 +766,17 @@ class BirthCollectionService:
                 interactive=_readback_buttons(summary),
             )
 
-        if (
-            profile.birth_date is None
-            or profile.birth_time is None
-            or profile.latitude is None
-            or profile.longitude is None
-        ):
-            profile.confirmation_status = ProfileConfirmStatus.COLLECTING.value
-            await uow.profiles.save(profile)
-            return TurnReply(text=_missing_fields_prompt(profile))
-
-        # Confirm profile, create Kundli and best-effort chart image.
-        profile.confirmation_status = ProfileConfirmStatus.CONFIRMED.value
-        if self._astrology_client is not None:
-            kundli = await self._create_chart_safely(
-                birth_date=profile.birth_date.isoformat(),
-                birth_time=profile.birth_time.strftime("%H:%M:%S"),
-                time_accuracy=profile.time_accuracy,
-                latitude=profile.latitude,
-                longitude=profile.longitude,
-                timezone=profile.timezone,
-                item=item,
-            )
-            if kundli is None:
-                profile.confirmation_status = ProfileConfirmStatus.PENDING_CONFIRM.value
-                await uow.profiles.save(profile)
-                return TurnReply(
-                    text=render_reply(MessageKey.BIRTH_COLLECT_CHART_CREATE_FAILED).text
-                )
-
-            _apply_kundli_to_profile(profile, kundli)
-            if not profile.chart_media_id:
-                try:
-                    chart_img = (
-                        await self._astrology_client.generate_or_get_chart_image(
-                            kundli_id=kundli.kundli_id,
-                            trace_id=item.trace_id,
-                            turn_id=item.turn_id,
-                        )
-                    )
-                    profile.chart_media_id = chart_img.media_id
-                except (AstrologyError, BrainError):
-                    logger.warning(
-                        "best_effort_chart_image_failed",
-                        trace_id=item.trace_id,
-                        turn_id=item.turn_id,
-                        user_id=user.user_id,
-                    )
-
-        await uow.profiles.save(profile)
-        self._stage_guard.transition(
-            state,
-            FlowStage.PROBING,
-            reason="birth_profile_confirmed",
+        _, confirm_reply = await self.confirm_profile(
+            uow,
+            user=user,
+            state=state,
+            profile=profile,
+            item=item,
+            language="hinglish",
+            success_key=MessageKey.BIRTH_COLLECT_CONFIRMED_ASK_TOPIC,
+            transition_reason="birth_profile_confirmed",
         )
-        return TurnReply(
-            text=render_reply(MessageKey.BIRTH_COLLECT_CONFIRMED_ASK_TOPIC).text
-        )
+        return confirm_reply
 
     async def _resolve_profile_location(
         self,
