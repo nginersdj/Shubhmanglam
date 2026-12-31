@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from conversation_brain.domain.copy.catalog import MessageKey, render_reply
+from conversation_brain.domain.copy.catalog import (
+    MessageKey,
+    render_buttons,
+    render_reply,
+)
+
+
+def consent_buttons(lang: str = "hinglish") -> list[dict[str, str]]:
+    """Return Hinglish-first consent prompt interactive buttons from JSON metadata."""
+    return render_buttons(MessageKey.GATES_CONSENT_PROMPT, lang)
 
 
 def wrap_interactive_buttons(

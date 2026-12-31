@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2026-12-31 6d85005 C3 planned
+- files in this push: .codebase-kb/00-overview.md, .codebase-kb/cross-cutting/api-surface.md, .codebase-kb/cross-cutting/auth.md, .codebase-kb/cross-cutting/build-test-deploy.md, .codebase-kb/cross-cutting/config-env.md, .codebase-kb/cross-cutting/data-model.md, .codebase-kb/cross-cutting/errors-logging.md, .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-domain-1.md, .codebase-kb/modules/conversation-brain-domain-2.md, .codebase-kb/modules/platform.md (+9 more)
+
 ## 2026-12-31 4d0c80e final completion
 - files in this push: .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-adapters-2.md, .codebase-kb/modules/shared.md, docs/build/state.json
 

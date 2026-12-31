@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from conversation_brain.domain.copy import MessageKey, render_reply
+from conversation_brain.domain.copy import (
+    MessageKey,
+    consent_buttons,
+    render_reply,
+    wrap_interactive_buttons,
+)
 from conversation_brain.domain.entities import ConversationState, UserAccount
 from conversation_brain.domain.state_machine import ConsentStatus
 
@@ -111,8 +116,8 @@ _HARD_REFUSAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _CONSENT_ACCEPT_TEXT_RE = re.compile(
-    r"^\s*(yes|y|i agree|agree|accept|yes,?\s*i agree|haan|ha|ji haan|theek hai|"
-    r"manzoor hai|ok|okay)\s*[.!?]*$",
+    r"^\s*(yes|y|i agree|agree|accept|yes,?\s*i agree|haan|ha|ji haan|"
+    r"haan,?\s*sahmat(?:\s+hoon)?|theek hai|manzoor hai|ok|okay)\s*[.!?]*$",
     re.IGNORECASE,
 )
 _CONSENT_DECLINE_TEXT_RE = re.compile(
@@ -149,6 +154,7 @@ class GateDecision:
     set_held_first_message: str | None = None
     clear_held_first_message: bool = False
     new_last_angry_alert_at: datetime | None = None
+    interactive: dict[str, Any] | None = None
 
 
 def resolve_effective_flow(
@@ -294,10 +300,15 @@ def _evaluate_consent_gate(
         and stripped
         else None
     )
+    prompt_text = render_reply(MessageKey.GATES_CONSENT_PROMPT, user.language).text
     return GateDecision(
         action="consent_prompt",
         should_continue=False,
-        reply_text=render_reply(MessageKey.GATES_CONSENT_PROMPT).text,
+        reply_text=prompt_text,
+        interactive=wrap_interactive_buttons(
+            prompt_text,
+            consent_buttons(user.language),
+        ),
         auto_resumed_from_opt_out=auto_resumed,
         new_is_opted_out=new_opted_out,
         set_held_first_message=hold_msg,

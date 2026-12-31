@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
+from typing import Any
 
 _TEMPLATES_PACKAGE = "conversation_brain.domain.copy.templates"
 _TEMPLATE_FILES: tuple[str, ...] = (
@@ -18,6 +19,21 @@ _TEMPLATE_FILES: tuple[str, ...] = (
     "probing.json",
 )
 _SUPPORTED_LANGUAGES: frozenset[str] = frozenset({"hinglish", "hindi", "english"})
+ALLOWED_BUTTON_MEANINGS: frozenset[str] = frozenset(
+    {
+        "yes",
+        "no",
+        "confirm",
+        "cancel",
+        "fix",
+        "lang_hinglish",
+        "lang_hindi",
+        "lang_english",
+    }
+)
+_MAX_BUTTONS = 3
+_MAX_BUTTON_ID_LEN = 256
+_MAX_BUTTON_TITLE_LEN = 20
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
 
@@ -153,11 +169,104 @@ class ReplySpec:
     text: str
 
 
+def _validate_button_titles(
+    key_name: str,
+    idx: int,
+    raw_titles: object,
+) -> dict[str, str | None]:
+    if not isinstance(raw_titles, dict):
+        raise ValueError(
+            f"Template {key_name}.buttons[{idx}].title must be a language object"
+        )
+    normalized_titles: dict[str, str | None] = {}
+    for t_lang, t_val in raw_titles.items():
+        if t_lang not in _SUPPORTED_LANGUAGES:
+            raise ValueError(
+                f"Template {key_name}.buttons[{idx}].title has unsupported "
+                f"language {t_lang!r}"
+            )
+        if t_val is None:
+            normalized_titles[t_lang] = None
+            continue
+        if not isinstance(t_val, str):
+            raise ValueError(
+                f"Template {key_name}.buttons[{idx}].title.{t_lang} must be a "
+                "string or null"
+            )
+        trimmed = t_val.strip()
+        if not (1 <= len(trimmed) <= _MAX_BUTTON_TITLE_LEN):
+            raise ValueError(
+                f"Template {key_name}.buttons[{idx}].title.{t_lang} must be "
+                f"1..{_MAX_BUTTON_TITLE_LEN} chars (got {len(trimmed)})"
+            )
+        normalized_titles[t_lang] = trimmed
+
+    hinglish_title = normalized_titles.get("hinglish")
+    if not isinstance(hinglish_title, str) or not hinglish_title:
+        raise ValueError(
+            f"Template {key_name}.buttons[{idx}].title requires a non-empty "
+            "'hinglish' fallback title"
+        )
+    return normalized_titles
+
+
+def validate_button_definitions(
+    key_name: str,
+    raw_buttons: object,
+) -> list[dict[str, Any]]:
+    """Validate optional JSON 'buttons' metadata against WhatsApp & schema limits."""
+    if not isinstance(raw_buttons, list):
+        raise ValueError(f"Template {key_name}.buttons must be a JSON list")
+    if len(raw_buttons) == 0 or len(raw_buttons) > _MAX_BUTTONS:
+        raise ValueError(
+            f"Template {key_name}.buttons must contain 1..{_MAX_BUTTONS} buttons "
+            f"(got {len(raw_buttons)})"
+        )
+
+    validated: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for idx, btn in enumerate(raw_buttons):
+        if not isinstance(btn, dict):
+            raise ValueError(f"Template {key_name}.buttons[{idx}] must be an object")
+        btn_id = btn.get("id")
+        if not isinstance(btn_id, str) or not btn_id.strip():
+            raise ValueError(
+                f"Template {key_name}.buttons[{idx}] must have a non-empty string id"
+            )
+        normalized_id = btn_id.strip()
+        if len(normalized_id) > _MAX_BUTTON_ID_LEN:
+            raise ValueError(
+                f"Template {key_name}.buttons[{idx}].id must be "
+                f"<= {_MAX_BUTTON_ID_LEN} chars (got {len(normalized_id)})"
+            )
+        if normalized_id in seen_ids:
+            raise ValueError(
+                f"Template {key_name}.buttons has duplicate button id {normalized_id!r}"
+            )
+        seen_ids.add(normalized_id)
+
+        meaning = btn.get("meaning")
+        if not isinstance(meaning, str) or meaning not in ALLOWED_BUTTON_MEANINGS:
+            raise ValueError(
+                f"Template {key_name}.buttons[{idx}] has unknown meaning {meaning!r}"
+            )
+
+        normalized_titles = _validate_button_titles(key_name, idx, btn.get("title"))
+        validated.append(
+            {
+                "id": normalized_id,
+                "meaning": meaning,
+                "title": normalized_titles,
+            }
+        )
+    return validated
+
+
 @lru_cache(maxsize=1)
-def _load_catalog() -> dict[str, dict[str, str | None]]:
+def _load_catalog() -> dict[str, dict[str, Any]]:
     """Load and validate all packaged JSON copy template files."""
     templates_pkg = importlib.resources.files(_TEMPLATES_PACKAGE)
-    catalog: dict[str, dict[str, str | None]] = {}
+    catalog: dict[str, dict[str, Any]] = {}
     for filename in _TEMPLATE_FILES:
         raw = templates_pkg.joinpath(filename).read_text(encoding="utf-8")
         data = json.loads(raw)
@@ -168,14 +277,21 @@ def _load_catalog() -> dict[str, dict[str, str | None]]:
                 raise ValueError(f"Duplicate copy template key: {key_name}")
             if not isinstance(entry, dict):
                 raise ValueError(f"Template entry {key_name} must be a JSON object")
-            catalog[str(key_name)] = {
-                str(lang): (str(val) if isinstance(val, str) else None)
-                for lang, val in entry.items()
-            }
+            normalized_entry: dict[str, Any] = {}
+            for field_name, val in entry.items():
+                if field_name == "buttons":
+                    normalized_entry["buttons"] = validate_button_definitions(
+                        str(key_name), val
+                    )
+                else:
+                    normalized_entry[str(field_name)] = (
+                        str(val) if isinstance(val, str) else None
+                    )
+            catalog[str(key_name)] = normalized_entry
     return catalog
 
 
-def list_all_templates() -> dict[str, dict[str, str | None]]:
+def list_all_templates() -> dict[str, dict[str, Any]]:
     """Return a deep copy of all loaded copy template entries."""
     return copy.deepcopy(_load_catalog())
 
@@ -185,20 +301,24 @@ def extract_placeholders(template_text: str) -> set[str]:
     return set(_PLACEHOLDER_RE.findall(template_text))
 
 
+def _lookup_entry_and_lang(key: MessageKey, lang: str) -> tuple[dict[str, Any], str]:
+    catalog = _load_catalog()
+    entry = catalog.get(key.value)
+    if entry is None:
+        raise KeyError(f"Unknown copy template key: {key.value}")
+    normalized_lang = (lang or "").strip().lower()
+    if normalized_lang not in _SUPPORTED_LANGUAGES:
+        normalized_lang = "hinglish"
+    return entry, normalized_lang
+
+
 def render_reply(
     key: MessageKey,
     lang: str = "hinglish",
     **vars: object,
 ) -> ReplySpec:
     """Render a MessageKey template with Hinglish-first fallback and strict vars."""
-    catalog = _load_catalog()
-    entry = catalog.get(key.value)
-    if entry is None:
-        raise KeyError(f"Unknown copy template key: {key.value}")
-
-    normalized_lang = (lang or "").strip().lower()
-    if normalized_lang not in _SUPPORTED_LANGUAGES:
-        normalized_lang = "hinglish"
+    entry, normalized_lang = _lookup_entry_and_lang(key, lang)
 
     template = entry.get(normalized_lang)
     resolved_lang = normalized_lang
@@ -211,3 +331,24 @@ def render_reply(
 
     rendered = template.format(**vars) if extract_placeholders(template) else template
     return ReplySpec(key=key, language=resolved_lang, text=rendered)
+
+
+def render_buttons(
+    key: MessageKey,
+    lang: str = "hinglish",
+) -> list[dict[str, str]]:
+    """Render validated JSON button definitions with Hinglish-first fallback."""
+    entry, normalized_lang = _lookup_entry_and_lang(key, lang)
+
+    raw_buttons = entry.get("buttons")
+    if not isinstance(raw_buttons, list):
+        raise ValueError(f"Template {key.value} has no 'buttons' metadata")
+
+    rendered_buttons: list[dict[str, str]] = []
+    for btn in raw_buttons:
+        title_map = btn["title"]
+        title = title_map.get(normalized_lang)
+        if not isinstance(title, str) or not title.strip():
+            title = title_map["hinglish"]
+        rendered_buttons.append({"id": str(btn["id"]), "title": str(title)})
+    return rendered_buttons

@@ -953,12 +953,16 @@ class ProcessTurnUseCase:
             )
 
         if decision.reply_text is not None:
+            gate_msg_type = (
+                "interactive" if decision.interactive is not None else "text"
+            )
             await self._gateway_client.send_message(
                 channel=item.channel,
                 channel_user_id=item.channel_user_id,
-                message_type="text",
+                message_type=gate_msg_type,
                 idempotency_key=f"msg:{item.turn_id}:gate:a1",
                 text=decision.reply_text,
+                interactive=decision.interactive,
                 turn_id=item.turn_id,
             )
 

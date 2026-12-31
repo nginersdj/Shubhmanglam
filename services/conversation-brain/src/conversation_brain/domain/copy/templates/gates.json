@@ -57,7 +57,27 @@
   "gates.consent.prompt": {
     "hinglish": "Aage badhne ke liye kripya hamari Terms & Privacy Policy ko swikar karein (reply 'Yes, I agree' ya 'No, I decline').",
     "hindi": null,
-    "english": null
+    "english": null,
+    "buttons": [
+      {
+        "id": "consent_accept",
+        "meaning": "yes",
+        "title": {
+          "hinglish": "Haan, sahmat hoon",
+          "hindi": null,
+          "english": null
+        }
+      },
+      {
+        "id": "consent_decline",
+        "meaning": "no",
+        "title": {
+          "hinglish": "Nahi",
+          "hindi": null,
+          "english": null
+        }
+      }
+    ]
   },
   "gates.underage_blocked": {
     "hinglish": "Yeh seva sirf 18 varsh ya usse adhik umr ke logon ke liye hai. Kripya apne mata-pita ya abhibhavak se sampark karein.",

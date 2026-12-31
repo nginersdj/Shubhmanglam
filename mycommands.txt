@@ -1,0 +1,12 @@
+docker compose exec postgres psql -U postgres -d db_brain       -c "SELECT user_id, channel_user_id, created_at FROM user_accounts ORDER BY created_at DESC LIMIT 10;"
+
+USER_ID=usr_01a2cb8c-5d78-71ad-951e-af50e0567257
+
+ADMIN_KEY=$(grep '^ADMIN_API_KEY=' .env | cut -d= -f2-)
+curl    -sS -X DELETE "http://127.0.0.1:8004/v1/admin/users/${USER_ID}"       -H "X-Admin-Api-Key: $ADMIN_KEY"       -H "X-Operator-Id: dev" | python3 -m json.tool
+
+./local-terminal-chat/chat.sh up
+
+docker compose up -d --build <service>
+docker compose up -d --build conversation-brain conversation-brain-worker
+docker compose logs -f --tail=50 <service>

@@ -125,6 +125,58 @@ def _sample_vars_for_template(template_text: str) -> dict[str, str]:
     }
 
 
+_ALLOWED_BUTTON_MEANINGS = frozenset(
+    {
+        "yes",
+        "no",
+        "confirm",
+        "cancel",
+        "fix",
+        "lang_hinglish",
+        "lang_hindi",
+        "lang_english",
+    }
+)
+
+
+def _assert_valid_optional_buttons(key_name: str, raw_buttons: Any) -> None:
+    assert isinstance(raw_buttons, list), (
+        f"{key_name}.buttons must be a list when present"
+    )
+    assert 1 <= len(raw_buttons) <= 3, (
+        f"{key_name}.buttons must contain 1..3 buttons, got {len(raw_buttons)}"
+    )
+    seen_ids: set[str] = set()
+    for idx, btn in enumerate(raw_buttons):
+        assert isinstance(btn, dict), f"{key_name}.buttons[{idx}] must be a dict"
+        btn_id = btn.get("id")
+        assert isinstance(btn_id, str) and btn_id.strip(), (
+            f"{key_name}.buttons[{idx}] missing non-empty id"
+        )
+        assert btn_id not in seen_ids, f"{key_name}.buttons has duplicate id {btn_id!r}"
+        seen_ids.add(btn_id)
+        meaning = btn.get("meaning")
+        assert meaning in _ALLOWED_BUTTON_MEANINGS, (
+            f"{key_name}.buttons[{idx}] invalid meaning {meaning!r}"
+        )
+        title_map = btn.get("title")
+        assert isinstance(title_map, dict), (
+            f"{key_name}.buttons[{idx}].title must be a language dict"
+        )
+        hinglish_title = title_map.get("hinglish")
+        assert (
+            isinstance(hinglish_title, str) and 1 <= len(hinglish_title.strip()) <= 20
+        ), f"{key_name}.buttons[{idx}].title.hinglish must be 1..20 chars"
+        for t_lang, t_val in title_map.items():
+            assert t_lang in _SUPPORTED_LANGS, (
+                f"{key_name}.buttons[{idx}].title unexpected language {t_lang!r}"
+            )
+            if t_val is not None:
+                assert isinstance(t_val, str) and 1 <= len(t_val.strip()) <= 20, (
+                    f"{key_name}.buttons[{idx}].title.{t_lang} must be 1..20 chars"
+                )
+
+
 def test_c2_2_01_message_keys_map_one_to_one_to_json_templates() -> None:
     """Case C2.2-01 (CHG-002#2, conversation-brain#27): 1:1 MessageKey <-> JSON."""
     from conversation_brain.domain.copy.catalog import (
@@ -158,9 +210,12 @@ def test_c2_2_01_message_keys_map_one_to_one_to_json_templates() -> None:
             f"{key_name} must define a non-empty 'hinglish' string"
         )
         for lang in entry:
+            if lang == "buttons":
+                _assert_valid_optional_buttons(key_name, entry["buttons"])
+                continue
             assert lang in _SUPPORTED_LANGS, (
                 f"{key_name} has unexpected language key {lang!r}; "
-                f"allowed: {_SUPPORTED_LANGS}"
+                f"allowed: {_SUPPORTED_LANGS} or 'buttons'"
             )
 
 
