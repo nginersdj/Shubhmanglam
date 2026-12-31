@@ -12,17 +12,47 @@ from conversation_brain.domain.copy import (
     wrap_interactive_buttons,
 )
 
+_MAX_ALLOWED_FREE_PROBES = 3
+
 _HURRIED_MARKERS: tuple[str, ...] = (
     "jaldi",
+    "jldi",
+    "btayiye",
+    "bataiye",
+    "bata do",
+    "bata bhi do",
     "turant",
     "urgent",
     "abhi batao",
+    "seedha batao",
+    "time nahi",
     "quickly",
     "right now",
     "hurry",
     "fast",
     "fatafat",
     "immediately",
+)
+
+_SHORT_AFFIRMATIVES: frozenset[str] = frozenset(
+    {
+        "ji",
+        "haan",
+        "ha",
+        "han",
+        "ok",
+        "okay",
+        "yes",
+        "yep",
+        "yup",
+        "bilkul",
+        "ji haan",
+        "haan ji",
+        "theek hai",
+        "thik hai",
+        "sure",
+        "go ahead",
+    }
 )
 
 _REPEAT_MARKERS: tuple[str, ...] = (
@@ -116,6 +146,17 @@ class ProbingDecision:
     worry: str
 
 
+@dataclass(frozen=True)
+class GoalGuidedProbingDecision:
+    """Outcome of deterministic probing cap & trigger check in goal_guided."""
+
+    should_trigger_reading: bool
+    reason: str
+    updated_state: dict[str, Any]
+    topic: str
+    worry: str
+
+
 def detect_topic(text: str) -> str:
     """Best-effort keyword classification for astrology reading topic."""
     lowered = text.lower()
@@ -125,14 +166,100 @@ def detect_topic(text: str) -> str:
     return "general"
 
 
-def is_hurried_or_detailed(text: str) -> bool:
-    """Return True when the user asks urgently or already gave a detailed worry."""
+def is_hurried_or_irritated(text: str) -> bool:
+    """Return True when the user expresses hurry, impatience, or irritation."""
+    lowered = text.strip().lower()
+    return any(marker in lowered for marker in _HURRIED_MARKERS)
+
+
+def is_detailed_worry(text: str) -> bool:
+    """Return True when the user already gave a detailed worry."""
     cleaned = text.strip()
-    lowered = cleaned.lower()
-    if any(marker in lowered for marker in _HURRIED_MARKERS):
-        return True
     words = [w for w in cleaned.split() if w]
     return len(words) >= 15 or len(cleaned) >= 100
+
+
+def is_hurried_or_detailed(text: str) -> bool:
+    """Return True when the user asks urgently or already gave a detailed worry."""
+    return is_hurried_or_irritated(text) or is_detailed_worry(text)
+
+
+def is_short_affirmative(text: str) -> bool:
+    """Return True when the user sends a short affirmative reply."""
+    normalized = " ".join(text.strip().strip(".,!?।").lower().split())
+    return normalized in _SHORT_AFFIRMATIVES
+
+
+def _resolve_topic(text: str, existing_topic: str) -> str:
+    detected = detect_topic(text)
+    if detected != "general" or not existing_topic:
+        return detected
+    return existing_topic
+
+
+def _merge_worry(existing_worry: str, cleaned_text: str) -> str:
+    if existing_worry and cleaned_text:
+        return f"{existing_worry}; {cleaned_text}"
+    return cleaned_text or existing_worry
+
+
+def evaluate_goal_guided_probing_turn(
+    probing_state: dict[str, Any] | None,
+    *,
+    text: str,
+    max_free_probes: int = 2,
+) -> GoalGuidedProbingDecision:
+    """Evaluate hard probing cap and deterministic overview triggers for goal_guided."""
+    state = dict(probing_state or {})
+    probe_count = int(state.get("probe_count") or 0)
+    existing_worry = str(state.get("worry") or state.get("user_worry") or "").strip()
+    existing_topic = str(state.get("topic") or "").strip()
+    has_existing_worry = bool(existing_worry) or (
+        bool(existing_topic) and existing_topic != "general"
+    )
+
+    cleaned_text = text.strip()
+    topic = _resolve_topic(cleaned_text, existing_topic)
+    has_any_worry = has_existing_worry or topic != "general"
+
+    hurried = is_hurried_or_irritated(cleaned_text)
+    affirmative = is_short_affirmative(cleaned_text)
+    detailed = is_detailed_worry(cleaned_text)
+
+    if detailed or (not hurried and not affirmative and cleaned_text):
+        worry = (
+            existing_worry
+            if existing_worry and cleaned_text == existing_worry
+            else _merge_worry(existing_worry, cleaned_text)
+        )
+    else:
+        worry = existing_worry
+
+    updated_state = dict(state)
+    updated_state["probe_count"] = probe_count
+    if topic:
+        updated_state["topic"] = topic
+    if worry:
+        updated_state["worry"] = worry
+
+    effective_max = max(0, min(max_free_probes, _MAX_ALLOWED_FREE_PROBES))
+    reason: str | None = None
+    if probe_count >= effective_max:
+        reason = "probe_cap_reached"
+    elif hurried and (has_any_worry or probe_count >= 1):
+        reason = "hurried_or_irritated"
+    elif has_existing_worry and affirmative:
+        reason = "affirmative_with_worry"
+    elif detailed:
+        reason = "detailed_worry"
+
+    return GoalGuidedProbingDecision(
+        should_trigger_reading=reason is not None,
+        reason=reason or "continue_probing",
+        updated_state=updated_state,
+        topic=topic or "general",
+        worry=worry,
+    )
 
 
 def evaluate_probing_turn(
@@ -157,21 +284,10 @@ def evaluate_probing_turn(
     if cleaned_text:
         answers.append(cleaned_text)
 
-    detected_topic = detect_topic(cleaned_text)
-    existing_topic = state.get("topic")
-    topic = (
-        detected_topic
-        if detected_topic != "general" or not existing_topic
-        else str(existing_topic)
-    )
+    topic = _resolve_topic(cleaned_text, str(state.get("topic") or ""))
+    worry = _merge_worry(str(state.get("worry") or "").strip(), cleaned_text)
 
-    existing_worry = str(state.get("worry") or "").strip()
-    if existing_worry and cleaned_text:
-        worry = f"{existing_worry}; {cleaned_text}"
-    else:
-        worry = cleaned_text or existing_worry
-
-    effective_max = max(0, min(max_free_probes, 3))
+    effective_max = max(0, min(max_free_probes, _MAX_ALLOWED_FREE_PROBES))
     next_count = current_count + 1
     should_stop = (
         current_count >= effective_max

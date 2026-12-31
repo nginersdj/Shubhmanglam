@@ -180,8 +180,39 @@ class ReadingOrchestrator:
         item: TurnQueueItem,
         text: str,
         max_free_probes: int,
+        force_reading: bool = False,
+        topic_override: str | None = None,
+        worry_override: str | None = None,
+        trigger_reason: str = "probing_completed",
     ) -> tuple[TurnReply | None, ReadingExecutionRequest | None]:
         """Advance durable probing state with 0 holds; start overview on stop."""
+        if force_reading:
+            existing_state = state.probing_state_json or {}
+            resolved_topic = (
+                topic_override
+                or str(existing_state.get("topic") or "")
+                or detect_topic(text)
+            )
+            resolved_worry = (
+                worry_override
+                or str(
+                    existing_state.get("worry")
+                    or existing_state.get("user_worry")
+                    or text
+                ).strip()
+                or text
+            )
+            return await self._launch_initial_overview(
+                user=user,
+                state=state,
+                profile=profile,
+                item=item,
+                question=resolved_worry,
+                topic=resolved_topic,
+                reason=trigger_reason,
+                include_reason_in_log=True,
+            )
+
         decision = evaluate_probing_turn(
             state.probing_state_json,
             text=text,
@@ -208,38 +239,64 @@ class ReadingOrchestrator:
             )
             return TurnReply(text=decision.question_to_ask), None
 
+        return await self._launch_initial_overview(
+            user=user,
+            state=state,
+            profile=profile,
+            item=item,
+            question=decision.worry or text,
+            topic=decision.topic,
+            reason="probing_completed",
+            include_reason_in_log=False,
+        )
+
+    async def _launch_initial_overview(
+        self,
+        *,
+        user: UserAccount,
+        state: ConversationState,
+        profile: BirthProfile,
+        item: TurnQueueItem,
+        question: str,
+        topic: str,
+        reason: str,
+        include_reason_in_log: bool,
+    ) -> tuple[TurnReply | None, ReadingExecutionRequest | None]:
+        """Check non-self entitlement or transition into initial_overview generation."""
         if profile.relationship != "self":
             return await self._check_entitlement_and_prompt(
                 user=user,
                 state=state,
                 profile=profile,
                 item=item,
-                text=decision.worry or text,
-                topic=decision.topic,
+                text=question,
+                topic=topic,
             )
 
         self._stage_guard.transition(
             state,
             FlowStage.GENERATING_READING,
-            reason="probing_completed",
+            reason=reason,
             trace_id=item.trace_id,
             turn_id=item.turn_id,
         )
-        logger.info(
-            "probing_completed",
-            trace_id=item.trace_id,
-            turn_id=item.turn_id,
-            user_id=user.user_id,
-            stage=FlowStage.GENERATING_READING.value,
-            status="generating_reading",
-        )
+        log_kwargs: dict[str, Any] = {
+            "trace_id": item.trace_id,
+            "turn_id": item.turn_id,
+            "user_id": user.user_id,
+            "stage": FlowStage.GENERATING_READING.value,
+            "status": "generating_reading",
+        }
+        if include_reason_in_log:
+            log_kwargs["reason"] = reason
+        logger.info("probing_completed", **log_kwargs)
         return None, ReadingExecutionRequest(
             user=user,
             profile=profile,
             item=item,
             action_type="initial_overview",
-            question=decision.worry or text,
-            topic=decision.topic,
+            question=question,
+            topic=topic,
         )
 
     async def handle_post_overview_turn(

@@ -100,7 +100,10 @@ from conversation_brain.domain.priority_gates import (
     evaluate_priority_gates,
     resolve_effective_flow,
 )
-from conversation_brain.domain.probing_rules import build_interactive_buttons
+from conversation_brain.domain.probing_rules import (
+    build_interactive_buttons,
+    evaluate_goal_guided_probing_turn,
+)
 from conversation_brain.domain.prompts import PromptKey, render_prompt
 from conversation_brain.domain.state_machine import (
     ConsentStatus,
@@ -1576,6 +1579,43 @@ class ProcessTurnUseCase:
                 detail="goal_guided_pending_confirm_worry_ack",
             )
 
+        async def _maybe_trigger_goal_guided_reading(
+            profile: BirthProfile,
+        ) -> NodeResult | None:
+            """Apply C3.3 deterministic probing cap and overview trigger."""
+            gg_probe = evaluate_goal_guided_probing_turn(
+                state.probing_state_json,
+                text=text,
+                max_free_probes=max_free_probes,
+            )
+            state.probing_state_json = gg_probe.updated_state
+            if not gg_probe.should_trigger_reading:
+                return None
+            (
+                probe_reply,
+                probe_req,
+            ) = await self._reading_orchestrator.handle_probing_turn(
+                user=user,
+                state=state,
+                profile=profile,
+                item=item,
+                text=text,
+                max_free_probes=max_free_probes,
+                force_reading=True,
+                topic_override=gg_probe.topic,
+                worry_override=gg_probe.worry,
+                trigger_reason=gg_probe.reason,
+            )
+            if probe_reply is not None:
+                outcome_box["reply"] = probe_reply
+            if probe_req is not None:
+                outcome_box["reading_req"] = probe_req
+            outcome_box["handled_by_goal_guided"] = True
+            return NodeResult(
+                outcome=NodeOutcome.HANDLED,
+                detail=f"goal_guided_reading_trigger:{gg_probe.reason}",
+            )
+
         async def _node_goal_guided(ctx: TurnContext) -> NodeResult:
             nonlocal active_profile, profile_is_confirmed
             if state.active_flow != "goal_guided" or not is_goal_guided_eligible(
@@ -1592,6 +1632,17 @@ class ProcessTurnUseCase:
                 == ProfileConfirmStatus.PENDING_CONFIRM.value
             ):
                 return await _handle_goal_guided_pending_confirm(active_profile)
+
+            # C3.3: Deterministic PROBING cap & free-reading trigger for goal_guided.
+            is_goal_guided_probing = (
+                state.stage == FlowStage.PROBING
+                and active_profile is not None
+                and profile_is_confirmed
+            )
+            if is_goal_guided_probing and active_profile is not None:
+                triggered = await _maybe_trigger_goal_guided_reading(active_profile)
+                if triggered is not None:
+                    return triggered
 
             memory, compacted, history = await _load_goal_guided_context()
 
@@ -1779,6 +1830,10 @@ class ProcessTurnUseCase:
                         gg_outcome.reply_text or "",
                         matched_buttons,
                     )
+            if is_goal_guided_probing:
+                probing = dict(state.probing_state_json or {})
+                probing["probe_count"] = int(probing.get("probe_count") or 0) + 1
+                state.probing_state_json = probing
             outcome_box["reply"] = TurnReply(
                 text=gg_outcome.reply_text or "",
                 message_type="interactive" if btn_interactive is not None else "text",

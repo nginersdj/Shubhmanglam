@@ -20,3 +20,4 @@
 - worker process, background worker, reading bulkhead, graceful drain => worker_main, run_worker, BrainWorkerRunner, ReadingBulkhead, turn_worker_concurrency, reading_concurrency, worker_shutdown_drain_sec
 - outbound notification, notification outbox, inbound event => outbound_notifications, OutboundNotificationUseCase, OutboundNotification, InboundEvent
 - short uow buffer, detached session buffer, flush pending writes => ShortUoWBuffer, _ShortUoWProfilesFacade, _ShortUoWMemoriesFacade, _ShortUoWSummariesFacade, _ShortUoWChatMessagesFacade, flush
+- guided readback, pending confirm interception => _handle_goal_guided_pending_confirm, has_complete_guided_birth_slots, format_guided_readback_summary, is_birth_confirm_intent, is_birth_fix_intent

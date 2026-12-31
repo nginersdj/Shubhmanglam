@@ -1,5 +1,5 @@
 {
- "created": "2026-12-31T19:44:30",
+ "created": "2026-12-31T21:40:31",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -374,7 +374,7 @@
    "files": {
     "services/conversation-brain/src/conversation_brain/application/__init__.py": "ce046bcba9cc7d0b8e9d3aa00b0dc2f599c0fdb0",
     "services/conversation-brain/src/conversation_brain/application/admin_user_use_case.py": "ab270e228680c1810b0b587fbfdd6053bdfd2857",
-    "services/conversation-brain/src/conversation_brain/application/birth_collection_service.py": "34754a7e43fcca4222b5562b91d3f1321a54e090",
+    "services/conversation-brain/src/conversation_brain/application/birth_collection_service.py": "eafc60b702c98ebe19e703e5973215f778f10e80",
     "services/conversation-brain/src/conversation_brain/application/chart_reuse_service.py": "36906b29708ed501f58542cfe722d8a77ddfd4cd",
     "services/conversation-brain/src/conversation_brain/application/compaction_service.py": "9dac98dab9068d70e71086cd4badcac48471c802",
     "services/conversation-brain/src/conversation_brain/application/credits_released_use_case.py": "b7da709ca37702f3ed675d3188ac48797daebfb3",
@@ -384,13 +384,13 @@
     "services/conversation-brain/src/conversation_brain/application/dto.py": "ea719b3d81879a0ff84e80c6dd572485945dcea6",
     "services/conversation-brain/src/conversation_brain/application/entitlement_service.py": "bfa51bcd9e81370382d36c9b8ff32012d7c8b151",
     "services/conversation-brain/src/conversation_brain/application/followup_service.py": "d585f0b976ecea4bc852eb7d6299b10f0423d0ab",
-    "services/conversation-brain/src/conversation_brain/application/goal_guided_responder.py": "d570435451a95a2278810db965f1eb8e450193f5",
+    "services/conversation-brain/src/conversation_brain/application/goal_guided_responder.py": "3c42b4ac3a10a3f87ca9acd3d8050c39e837b219",
     "services/conversation-brain/src/conversation_brain/application/hold_settlement_outbox_use_case.py": "1516085c4bd022d00cd7cae44c77292773f13bac",
     "services/conversation-brain/src/conversation_brain/application/outbound_notification_use_case.py": "83da2082760c699fd0657863a0dcf76f4bce92ec",
     "services/conversation-brain/src/conversation_brain/application/payment_confirmed_use_case.py": "763acb975ee98e2784c58d0910fd18b051f49e67"
    },
    "verified": true,
-   "doc_sha1": "2c739475d9ce291f6f23a03009d3a372dbbfcc0b"
+   "doc_sha1": "c75ae57a4d0076b1d08f6f08d57b2e9017d9484d"
   },
   "modules/conversation-brain-application-2": {
    "title": "Conversation Brain \u2014 ProcessTurnUseCase",
@@ -399,10 +399,10 @@
     "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "0197653ddb36458d1bcbf1be1f9be1e459e91c47"
+    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "997ce95148f16213fd6e38fbd5ec90da698f0836"
    },
    "verified": true,
-   "doc_sha1": "0a3e944f736a5c3817dcc9984c8c8f23dac14972"
+   "doc_sha1": "e26d0a48b2e11beecc9cde23878bbe7c2657b083"
   },
   "modules/conversation-brain-application-3": {
    "title": "Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial, Short UoW Buffer)",
@@ -611,7 +611,7 @@
    ],
    "files": {
     "services/conversation-brain/Dockerfile": "aa89eee66966e591291e8e9ed6e6a704ee472f47",
-    "services/conversation-brain/README.md": "521a3785e6363e2c99b965408b875a593c482162",
+    "services/conversation-brain/README.md": "190b020c14129133988b1307152b5f49e441d1ad",
     "services/conversation-brain/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
     "services/conversation-brain/pyproject.toml": "7d626bb6fd9c65556395c3f7dc1323c608728b2c",
     "services/conversation-brain/src/conversation_brain/__init__.py": "7684d35ac94478710dc89ae62f6e6728355756d4",
@@ -1293,6 +1293,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "870e529825023dd152d6409f863c58d77c6198c7",
+ "repo_commit": "2ee8e92d17af47bc8e61014a1c4db2aec5e5d6cf",
  "repo_dirty_at_index": true
 }
