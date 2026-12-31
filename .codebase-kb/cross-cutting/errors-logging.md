@@ -22,7 +22,7 @@ Shared utilities in `libs/shared` standardize HTTP error envelopes (ApiResponse 
 | `ApiResponse` | Generic envelope with `schema_version`, `status`, `data`, `error`, `trace_id` (`extra="ignore"`) | [libs/shared/src/shared/envelope.py:21-30] |
 | `DomainError` | Base exception storing `http_status`, `domain_status`, `message`, `details`, `code` | [libs/shared/src/shared/errors.py:18-35] |
 | `_resolve_trace_id` | Reads `X-Trace-Id` header, else `get_trace_id()` contextvar, else generates a `trc_` ID via `generate_id` | [libs/shared/src/shared/errors.py:37-45] |
-| `make_validation_error_handler` | Strips `"input"` from each validation error dict and returns HTTP 422 envelope | [libs/shared/src/shared/errors.py:92-112] |
+| `make_validation_error_handler` | Strips `"input"` from each validation error dict and returns HTTP 422 envelope | [libs/shared/src/shared/errors.py:92-128] |
 | `_handle_unhandled_error` | Logs `unhandled_exception` with `path`, `trace_id`, and `exc_info`, returning HTTP `500` with `code` `"INTERNAL_ERROR"` | [libs/shared/src/shared/errors.py:134-154] |
 | `register_exception_handlers` | Registers handlers for `DomainError`, `StarletteHTTPException`, `RequestValidationError`, and `Exception` | [libs/shared/src/shared/errors.py:157-162] |
 

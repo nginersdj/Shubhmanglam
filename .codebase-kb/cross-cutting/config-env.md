@@ -8,6 +8,7 @@ covers:
   - libs/shared/src/shared/auth.py
   - libs/shared/src/shared/alerts.py
   - services/*/src/*/settings.py
+  - services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py
 verified: true
 ---
 
@@ -32,21 +33,27 @@ INTERNAL_API_KEY, ADMIN_API_KEY, and `ALERT_WEBHOOK_URL` are also read directly 
 
 ## 3. Service-specific `BaseSettings` variables
 
-### `messaging-gateway` (`GatewaySettings`)
+### `messaging-gateway` (`GatewaySettings` & `WhatsAppSettings`)
 | Field / Env var | Default | Source |
 | :--- | :--- | :--- |
 | `database_url` | `"postgresql+asyncpg://postgres:postgres@localhost:5433/db_gateway"` | [services/messaging-gateway/src/messaging_gateway/settings.py:13-15] |
-| `whatsapp_mode` | `"real"` | [services/messaging-gateway/src/messaging_gateway/settings.py:18-18] |
-| `whatsapp_fake_media_base_url` | `""` | [services/messaging-gateway/src/messaging_gateway/settings.py:19-19] |
-| `whatsapp_api_base_url` | `"https://graph.facebook.com"` | [services/messaging-gateway/src/messaging_gateway/settings.py:20-20] |
-| `whatsapp_api_version` | `"v21.0"` | [services/messaging-gateway/src/messaging_gateway/settings.py:21-21] |
-| `whatsapp_phone_number_id` | `""` | [services/messaging-gateway/src/messaging_gateway/settings.py:22-22] |
-| `whatsapp_access_token` | `""` | [services/messaging-gateway/src/messaging_gateway/settings.py:23-23] |
-| `whatsapp_app_secret` | `""` | [services/messaging-gateway/src/messaging_gateway/settings.py:24-24] |
-| `whatsapp_verify_token` | `""` | [services/messaging-gateway/src/messaging_gateway/settings.py:25-25] |
-| `media_storage_url` | `"http://media-storage:8007"` | [services/messaging-gateway/src/messaging_gateway/settings.py:26-26] |
-| `voice_speech_url` | `"http://voice-speech:8002"` | [services/messaging-gateway/src/messaging_gateway/settings.py:27-27] |
-| `conversation_brain_url` | `"http://conversation-brain:8004"` | [services/messaging-gateway/src/messaging_gateway/settings.py:28-28] |
+| `internal_api_key` | `""` | [services/messaging-gateway/src/messaging_gateway/settings.py:16-16] |
+| `admin_api_key` | `""` | [services/messaging-gateway/src/messaging_gateway/settings.py:17-17] |
+| `default_channel` | `""` (`whatsapp` in .env.example / Compose) | [services/messaging-gateway/src/messaging_gateway/settings.py:18-18] [.env.example:25-25] |
+| `media_storage_url` | `"http://media-storage:8007"` | [services/messaging-gateway/src/messaging_gateway/settings.py:19-19] |
+| `voice_speech_url` | `"http://voice-speech:8002"` | [services/messaging-gateway/src/messaging_gateway/settings.py:20-20] |
+| `conversation_brain_url` | `"http://conversation-brain:8004"` | [services/messaging-gateway/src/messaging_gateway/settings.py:21-21] |
+| `alert_webhook_url` | `""` | [services/messaging-gateway/src/messaging_gateway/settings.py:22-22] |
+| `log_level` | `"INFO"` | [services/messaging-gateway/src/messaging_gateway/settings.py:23-23] |
+| `GATEWAY_WHATSAPP__` `mode` | `"real"` | [services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py:12-16] |
+| `GATEWAY_WHATSAPP__` `verify_token` | `""` | [services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py:12-17] |
+| `GATEWAY_WHATSAPP__` `app_secret` | `""` | [services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py:12-18] |
+| `GATEWAY_WHATSAPP__` `phone_number_id` | `""` | [services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py:12-19] |
+| `GATEWAY_WHATSAPP__` `access_token` | `""` | [services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py:12-20] |
+| `GATEWAY_WHATSAPP__` `api_base_url` | `"https://graph.facebook.com"` | [services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py:12-21] |
+| `GATEWAY_WHATSAPP__` `api_version` | `"v21.0"` | [services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py:12-22] |
+| `GATEWAY_WHATSAPP__` `timeout_sec` | `9.0` | [services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py:12-23] |
+| `GATEWAY_WHATSAPP__` `fake_media_base_url` | `None` | [services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/settings.py:12-24] |
 
 ### `voice-speech` (`VoiceSpeechSettings`)
 | Field / Env var | Default | Source |
@@ -91,7 +98,13 @@ INTERNAL_API_KEY, ADMIN_API_KEY, and `ALERT_WEBHOOK_URL` are also read directly 
 | `astrology_kundli_url` | `"http://astrology-kundli:8005"` | [services/conversation-brain/src/conversation_brain/settings.py:69-69] |
 | `orders_payments_url` | `"http://orders-payments:8006"` | [services/conversation-brain/src/conversation_brain/settings.py:70-70] |
 | `media_storage_url` | `"http://media-storage:8007"` | [services/conversation-brain/src/conversation_brain/settings.py:71-71] |
-| `enable_workers` | `False` (`true` in Compose) | [services/conversation-brain/src/conversation_brain/settings.py:74-74] [docker-compose.yml:216-216] |
+| `enable_workers` | `False` (`"false"` in API Compose, `"true"` in worker Compose) | [services/conversation-brain/src/conversation_brain/settings.py:74-74] [docker-compose.yml:216-216] [docker-compose.yml:261-261] |
+| `strict_stage_transitions` | `False` | [services/conversation-brain/src/conversation_brain/settings.py:75-75] |
+| `turn_worker_concurrency` | `20` | [services/conversation-brain/src/conversation_brain/settings.py:76-76] |
+| `reading_concurrency` | `5` | [services/conversation-brain/src/conversation_brain/settings.py:77-77] |
+| `db_pool_size` | `20` (`${API_DB_POOL_SIZE:-5}` in API Compose) | [services/conversation-brain/src/conversation_brain/settings.py:78-78] [docker-compose.yml:217-217] |
+| `db_max_overflow` | `10` (`${API_DB_MAX_OVERFLOW:-5}` in API Compose) | [services/conversation-brain/src/conversation_brain/settings.py:79-79] [docker-compose.yml:218-218] |
+| `worker_shutdown_drain_sec` | `30` | [services/conversation-brain/src/conversation_brain/settings.py:80-80] |
 
 ### `astrology-kundli` (`AstrologySettings`)
 | Field / Env var | Default | Source |
@@ -130,8 +143,8 @@ INTERNAL_API_KEY, ADMIN_API_KEY, and `ALERT_WEBHOOK_URL` are also read directly 
 | `media_allow_private_source_urls` | `False` | [services/media-storage/src/media_storage/settings.py:17-17] |
 
 ## 4. Notable defaults & drift
-- .env.example sets `NAVANA_MODE=fake` and `BOLNA_MODE=fake` while `VoiceSpeechSettings` and docker-compose.yml default both to `"real"`. [.env.example:48-53] [services/voice-speech/src/voice_speech/settings.py:23-29] [docker-compose.yml:170-175]
-- .env.example defines `VOICE_PROVIDER_MODE=real` and `STORAGE_MODE=real`, which do not appear in any BaseSettings class or docker-compose.yml service block. [.env.example:26-30]
+- .env.example sets `NAVANA_MODE=fake` and `BOLNA_MODE=fake` while `VoiceSpeechSettings` and docker-compose.yml default both to `"real"`. [.env.example:49-54] [services/voice-speech/src/voice_speech/settings.py:23-29] [docker-compose.yml:170-175]
+- .env.example defines `VOICE_PROVIDER_MODE=real` and `STORAGE_MODE=real`, which do not appear in any BaseSettings class or docker-compose.yml service block. [.env.example:27-31]
 - media-storage has `MEDIA_INTERNAL_BASE_URL` while callers mix `MEDIA_STORAGE_URL` (messaging-gateway, conversation-brain) and `MEDIA_STORAGE_BASE_URL` (astrology-kundli, voice-speech). [docker-compose.yml:34-34] [docker-compose.yml:132-132] [docker-compose.yml:210-210]
 
 ## 5. Completeness checks

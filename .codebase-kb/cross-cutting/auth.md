@@ -28,4 +28,4 @@ Shared authentication in `libs/shared/src/shared/auth.py` implements service-to-
 
 ## 4. Completeness checks
 - UNKNOWN: completeness grep for auth dependencies across all service routers was not run in this doc; individual router auth dependencies are documented in each service's entry shard.
-- Note: llm stores provider API keys encrypted with `llm_key_encryption_key`, and orders-payments signs approval tokens with `approval_token_secret`; those service-specific schemes are documented in their respective module PRDs (llm-adapters and orders-payments-domain). [services/llm/src/llm_service/settings.py:20-20] [services/orders-payments/src/orders_payments/settings.py:22-22]
+- Note: llm declares `llm_key_encryption_key` and orders-payments declares `approval_token_secret`; those service-specific schemes are documented in their respective module PRDs (llm-adapters and orders-payments-domain). [services/llm/src/llm_service/settings.py:20-20] [services/orders-payments/src/orders_payments/settings.py:22-22]

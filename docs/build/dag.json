@@ -64,6 +64,11 @@
       "id": "C2",
       "title": "CHG-002: Conversation Brain Maintainability, Flow Orchestration & Scalable Workers",
       "depends_on": ["P8", "C1"]
+    },
+    {
+      "id": "C3",
+      "title": "CHG-003: Goal-Guided Orchestrator Control, Reading Trigger & JSON-Driven Buttons",
+      "depends_on": ["C2"]
     }
   ],
   "tasks": [
@@ -1677,6 +1682,96 @@
       "requirements": [],
       "acceptance_tests": [
         "CHG-001#10"
+      ]
+    },
+    {
+      "id": "C3.1",
+      "phase": "C3",
+      "title": "JSON-driven interactive buttons metadata & Hinglish consent prompt buttons",
+      "depends_on": ["C2.4-fix1"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/build/changes/CHG-003/change.md"
+      ],
+      "requirements": ["REQ-CONV-033"],
+      "acceptance_tests": [
+        "CHG-003#1",
+        "CHG-003#2",
+        "conversation-brain#32"
+      ]
+    },
+    {
+      "id": "C3.2",
+      "phase": "C3",
+      "title": "Deterministic goal_guided birth read-back & PENDING_CONFIRM interception",
+      "depends_on": ["C3.1"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/build/changes/CHG-003/change.md"
+      ],
+      "requirements": ["REQ-CONV-034"],
+      "acceptance_tests": [
+        "CHG-003#3",
+        "CHG-003#4",
+        "CHG-003#5",
+        "CHG-003#6",
+        "CHG-003#10",
+        "conversation-brain#33"
+      ]
+    },
+    {
+      "id": "C3.3",
+      "phase": "C3",
+      "title": "Hard probing cap & deterministic free-reading trigger on hurry/affirmative",
+      "depends_on": ["C3.2"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/build/changes/CHG-003/change.md"
+      ],
+      "requirements": ["REQ-CONV-035"],
+      "acceptance_tests": [
+        "CHG-003#7",
+        "conversation-brain#34"
+      ]
+    },
+    {
+      "id": "C3.4",
+      "phase": "C3",
+      "title": "Topic lock (must_ask_for), no-repeat memory & dead-end reply guardrail",
+      "depends_on": ["C3.3"],
+      "folders": [
+        "services/conversation-brain/"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/build/changes/CHG-003/change.md"
+      ],
+      "requirements": ["REQ-CONV-036"],
+      "acceptance_tests": [
+        "CHG-003#8",
+        "CHG-003#9",
+        "conversation-brain#35"
       ]
     }
   ],

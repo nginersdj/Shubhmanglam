@@ -10,7 +10,7 @@ verified: true
 # Cross-Cutting HTTP API Surface
 
 ## 1. Purpose
-This document enumerates every FastAPI route decorator across the seven microservices (82 total HTTP endpoints), grouped by service, along with its handler name and source location. [services/conversation-brain/src/conversation_brain/api/router.py:69-70]
+This document enumerates every FastAPI route decorator across the seven microservices (82 total HTTP endpoints), grouped by service, along with its handler name and source location. [services/conversation-brain/src/conversation_brain/api/router.py:73-74]
 
 ## 2. Routes by service
 
@@ -33,10 +33,10 @@ This document enumerates every FastAPI route decorator across the seven microser
 | :--- | :--- | :--- | :--- |
 | GET | /healthz | `healthz` | [services/conversation-brain/src/conversation_brain/api/health_router.py:13-14] |
 | GET | /readyz | `readyz` | [services/conversation-brain/src/conversation_brain/api/health_router.py:18-19] |
-| POST | /v1/turns | `receive_turn` | [services/conversation-brain/src/conversation_brain/api/router.py:69-70] |
-| POST | /v1/callbacks/delivery-status | `callback_delivery_status` | [services/conversation-brain/src/conversation_brain/api/router.py:120-124] |
-| POST | /v1/callbacks/payment-confirmed | `callback_payment_confirmed` | [services/conversation-brain/src/conversation_brain/api/router.py:155-159] |
-| POST | /v1/callbacks/credits-released | `callback_credits_released` | [services/conversation-brain/src/conversation_brain/api/router.py:193-197] |
+| POST | /v1/turns | `receive_turn` | [services/conversation-brain/src/conversation_brain/api/router.py:73-74] |
+| POST | /v1/callbacks/delivery-status | `callback_delivery_status` | [services/conversation-brain/src/conversation_brain/api/router.py:132-136] |
+| POST | /v1/callbacks/payment-confirmed | `callback_payment_confirmed` | [services/conversation-brain/src/conversation_brain/api/router.py:175-179] |
+| POST | /v1/callbacks/credits-released | `callback_credits_released` | [services/conversation-brain/src/conversation_brain/api/router.py:220-224] |
 | POST | /v1/admin/users/{user_id}/resume | `resume_user` | [services/conversation-brain/src/conversation_brain/api/admin_router.py:29-33] |
 | PATCH | /v1/admin/users/{user_id}/routing | `update_user_routing` | [services/conversation-brain/src/conversation_brain/api/admin_router.py:59-63] |
 | DELETE | /v1/admin/users/{user_id} | `delete_user` | [services/conversation-brain/src/conversation_brain/api/admin_router.py:94-98] |
@@ -75,16 +75,16 @@ This document enumerates every FastAPI route decorator across the seven microser
 | :--- | :--- | :--- | :--- |
 | GET | /healthz | `healthz` | [services/messaging-gateway/src/messaging_gateway/api/health_router.py:11-12] |
 | GET | /readyz | `readyz` | [services/messaging-gateway/src/messaging_gateway/api/health_router.py:17-18] |
-| GET | /v1/webhooks/whatsapp | `verify_whatsapp_webhook` | [services/messaging-gateway/src/messaging_gateway/api/router.py:28-29] |
-| POST | /v1/webhooks/whatsapp | `receive_whatsapp_webhook` | [services/messaging-gateway/src/messaging_gateway/api/router.py:49-50] |
-| POST | /v1/messages | `send_message` | [services/messaging-gateway/src/messaging_gateway/api/router.py:72-73] |
-| POST | /v1/activity/typing | `show_typing` | [services/messaging-gateway/src/messaging_gateway/api/router.py:101-102] |
-| GET | /v1/users/{channel}/{channel_user_id}/reachability | `check_reachability` | [services/messaging-gateway/src/messaging_gateway/api/router.py:120-124] |
+| GET | /v1/webhooks/{channel} | `verify_channel_webhook` | [services/messaging-gateway/src/messaging_gateway/api/router.py:27-28] |
+| POST | /v1/webhooks/{channel} | `receive_channel_webhook` | [services/messaging-gateway/src/messaging_gateway/api/router.py:38-39] |
+| POST | /v1/messages | `send_message` | [services/messaging-gateway/src/messaging_gateway/api/router.py:64-65] |
+| POST | /v1/activity/typing | `show_typing` | [services/messaging-gateway/src/messaging_gateway/api/router.py:93-94] |
+| GET | /v1/users/{channel}/{channel_user_id}/reachability | `check_reachability` | [services/messaging-gateway/src/messaging_gateway/api/router.py:112-116] |
 | GET | /v1/admin/metrics | `get_metrics` | [services/messaging-gateway/src/messaging_gateway/api/admin_router.py:22-23] |
 | GET | /v1/admin/config | `get_config` | [services/messaging-gateway/src/messaging_gateway/api/admin_router.py:36-37] |
 | PATCH | /v1/admin/config | `patch_config` | [services/messaging-gateway/src/messaging_gateway/api/admin_router.py:50-51] |
 | POST | /v1/admin/blocklist | `manage_blocklist` | [services/messaging-gateway/src/messaging_gateway/api/admin_router.py:66-67] |
-| POST | /v1/admin/allowlist | `manage_allowlist` | [services/messaging-gateway/src/messaging_gateway/api/admin_router.py:87-88] |
+| POST | /v1/admin/allowlist | `manage_allowlist` | [services/messaging-gateway/src/messaging_gateway/api/admin_router.py:88-89] |
 
 ### `orders-payments` (port `8006`, 21 routes)
 | Method | Path | Handler | Source |
@@ -127,4 +127,4 @@ This document enumerates every FastAPI route decorator across the seven microser
 ## 3. Completeness checks
 - Completeness grep: python3 .codebase-kb/tools/grep.py "@.*router\.(get|post|put|patch|delete)" --path services (82 matches in 22 files). [services/astrology-kundli/src/astrology_kundli/api/router.py:86-90]
 - Auth requirements for internal, admin, and webhook routes are documented in [auth.md](auth.md). [libs/shared/src/shared/auth.py:14-96]
-- Note: 00-overview.md and wiring.py report messaging-gateway webhook routes at /webhooks/whatsapp, while the router declares prefix=/v1 making the full mounted path /v1/webhooks/whatsapp. [services/messaging-gateway/src/messaging_gateway/api/router.py:28-50]
+- Note: messaging-gateway webhook routes use the parameterized path `/webhooks/{channel}` under `prefix="/v1"`, making the full mounted path `/v1/webhooks/{channel}` (dispatched via `adapter_registry.get(channel)`). [services/messaging-gateway/src/messaging_gateway/api/router.py:24-45]

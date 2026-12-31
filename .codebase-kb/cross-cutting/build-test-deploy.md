@@ -29,10 +29,10 @@ The repository uses a `uv` workspace targeting Python `>=3.13,<3.14` with Makefi
 ## 3. Quality gates and architecture contracts
 | Tool | Key configuration | Source |
 | :--- | :--- | :--- |
-| `ruff` | `target-version = "py313"`, `line-length = 88`, `select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]` | [pyproject.toml:48-61] |
-| `mypy` | `python_version = "3.13"`, `strict = true`, `explicit_package_bases = true`, `namespace_packages = true` | [pyproject.toml:66-71] |
-| `importlinter` | Two `forbidden` contracts per service across all 7 packages (`domain` pure; `application` isolated from adapters and frameworks) | [pyproject.toml:90-288] |
-| `pytest` | `addopts = ["--import-mode=importlib"]`, `asyncio_mode = "auto"`, `asyncio_default_fixture_loop_scope = "function"` | [pyproject.toml:290-293] |
+| `ruff` | `target-version = "py313"`, `line-length = 88`, `select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]` | [pyproject.toml:48-62] |
+| `mypy` | `python_version = "3.13"`, `strict = true`, `explicit_package_bases = true`, `namespace_packages = true` | [pyproject.toml:67-72] |
+| `importlinter` | Two `forbidden` contracts per service across all 7 packages (`domain` pure; `application` isolated from adapters and frameworks), plus WhatsApp provider isolation in `messaging_gateway` | [pyproject.toml:91-309] |
+| `pytest` | `addopts = ["--import-mode=importlib"]`, `asyncio_mode = "auto"`, `asyncio_default_fixture_loop_scope = "function"`, `norecursedirs` excludes `.agents`, `docs`, `prds`, caches | [pyproject.toml:311-324] |
 
 ## 4. Docker Compose topology
 | Service | Host port | Container port | Healthcheck | Dependencies | Source |
@@ -43,8 +43,9 @@ The repository uses a `uv` workspace targeting Python `>=3.13,<3.14` with Makefi
 | `orders-payments` | `127.0.0.1:${ORDERS_PAYMENTS_PORT:-8006}` | `8006` | `/readyz` | `postgres` | [docker-compose.yml:87-117] |
 | `astrology-kundli` | `127.0.0.1:${ASTROLOGY_KUNDLI_PORT:-8005}` | `8005` | `/readyz` | `postgres`, `media-storage` | [docker-compose.yml:121-153] |
 | `voice-speech` | `127.0.0.1:${VOICE_SPEECH_PORT:-8002}` | `8002` | `/readyz` | `postgres`, `media-storage`, `llm` | [docker-compose.yml:157-195] |
-| `conversation-brain` | `127.0.0.1:${CONVERSATION_BRAIN_PORT:-8004}` | `8004` | `/readyz` | `postgres`, `media-storage`, `llm`, `orders-payments`, `astrology-kundli`, `voice-speech` | [docker-compose.yml:199-238] |
-| `messaging-gateway` | `127.0.0.1:${MESSAGING_GATEWAY_PORT:-8001}` | `8001` | `/readyz` | `postgres`, `media-storage`, `voice-speech`, `conversation-brain` | [docker-compose.yml:242-280] |
+| `conversation-brain` | `127.0.0.1:${CONVERSATION_BRAIN_PORT:-8004}` | `8004` | `/readyz` | `postgres`, `media-storage`, `llm`, `orders-payments`, `astrology-kundli`, `voice-speech` | [docker-compose.yml:199-242] |
+| `conversation-brain-worker` | none (`worker_main`) | none | none (`stop_grace_period: 40s`) | `conversation-brain` | [docker-compose.yml:244-273] |
+| `messaging-gateway` | `127.0.0.1:${MESSAGING_GATEWAY_PORT:-8001}` | `8001` | `/readyz` | `postgres`, `media-storage`, `voice-speech`, `conversation-brain` | [docker-compose.yml:275-314] |
 
 ## 5. CI workflow
 - Triggered on `push` and `pull_request`, with `permissions: contents: read` and `timeout-minutes: 15`. [.github/workflows/ci.yml:3-13]

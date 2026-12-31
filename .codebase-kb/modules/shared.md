@@ -4,7 +4,7 @@ title: Shared Utilities (libs/shared)
 kind: module
 covers:
   - libs/**
-verified: false
+verified: true
 ---
 
 # Shared Utilities (libs/shared)
@@ -118,8 +118,8 @@ The root module re-exports 35 symbols in `__all__` from nine submodules. [libs/s
 ## 7. Configuration
 | Variable / Setting | Default | Where Read | Effect | Source |
 | :--- | :--- | :--- | :--- | :--- |
-| `INTERNAL_API_KEY` | `""` | `verify_internal_api_key` via `_verify_api_key_and_header` | Required secret matching `X-Internal-Api-Key` | [libs/shared/src/shared/auth.py:71-82] |
-| `ADMIN_API_KEY` | `""` | `verify_admin_api_key` via `_verify_api_key_and_header` | Required secret matching `X-Admin-Api-Key` | [libs/shared/src/shared/auth.py:85-96] |
+| `INTERNAL_API_KEY` | `""` | `verify_internal_api_key` via `_verify_api_key_and_header` | Required secret matching `X-Internal-Api-Key` | [libs/shared/src/shared/auth.py:41-68] [libs/shared/src/shared/auth.py:71-82] |
+| `ADMIN_API_KEY` | `""` | `verify_admin_api_key` via `_verify_api_key_and_header` | Required secret matching `X-Admin-Api-Key` | [libs/shared/src/shared/auth.py:41-68] [libs/shared/src/shared/auth.py:85-96] |
 | `ALERT_WEBHOOK_URL` | `""` | `build_alert_sink` | Enables `WebhookAlertSink` when non-empty after `strip()` | [libs/shared/src/shared/alerts.py:105-113] |
 | `WebhookAlertSink.timeout_seconds` | `5.0` | `WebhookAlertSink.__init__` | HTTP timeout for webhook POST | [libs/shared/src/shared/alerts.py:54-59] |
 | `RuntimeConfigStore.ttl_seconds` | `30.0` | `RuntimeConfigStore.__init__` | In-memory cache TTL in seconds | [libs/shared/src/shared/config_store.py:187-196] |

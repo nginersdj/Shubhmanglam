@@ -13,15 +13,15 @@ verified: true
 # Cross-Cutting Data Model
 
 ## 1. Purpose
-PostgreSQL initialization provisions seven isolated logical databases—one per microservice—and grep for `__tablename__` locates 61 SQLAlchemy table declarations across the seven models.py files. [infra/postgres/init-dbs.sql:1-8] [services/astrology-kundli/src/astrology_kundli/adapters/db/models.py:34-34]
+PostgreSQL initialization provisions seven isolated logical databases—one per microservice—and grep for `__tablename__` locates 62 SQLAlchemy table declarations across the seven models.py files. [infra/postgres/init-dbs.sql:1-8] [services/astrology-kundli/src/astrology_kundli/adapters/db/models.py:34-34]
 
 ## 2. Logical databases
 | Database | Owning service | Port in Compose | Table count | Cite |
 | :--- | :--- | :--- | :--- | :--- |
-| `db_gateway` | messaging-gateway | `8001` | 10 | [docker-compose.yml:248-250] |
+| `db_gateway` | messaging-gateway | `8001` | 10 | [docker-compose.yml:280-284] |
 | `db_voice` | voice-speech | `8002` | 7 | [docker-compose.yml:163-165] |
 | `db_llm` | llm | `8003` | 7 | [docker-compose.yml:60-62] |
-| `db_brain` | conversation-brain | `8004` | 14 | [docker-compose.yml:205-207] |
+| `db_brain` | conversation-brain | `8004` | 15 | [docker-compose.yml:205-207] |
 | `db_astrology` | astrology-kundli | `8005` | 4 | [docker-compose.yml:127-129] |
 | `db_orders` | orders-payments | `8006` | 14 | [docker-compose.yml:93-95] |
 | `db_media` | media-storage | `8007` | 5 | [docker-compose.yml:29-31] |
@@ -32,7 +32,7 @@ PostgreSQL initialization provisions seven isolated logical databases—one per 
 | `"kv_store"` | `key` (`Text`, PK), `value_json` (`JSONB`), `expires_at` (`DateTime(timezone=True)`), `updated_at` (`DateTime(timezone=True)`) | [libs/shared/src/shared/kv_store.py:132-142] |
 | `"service_config"` | `key` (`Text`, PK), `value_json` (`JSONB`), `updated_at` (`DateTime(timezone=True)`), `updated_by` (`Text`) | [libs/shared/src/shared/config_store.py:63-78] |
 
-## 4. Tables by service (61 total)
+## 4. Tables by service (62 total)
 
 ### `astrology-kundli` (`db_astrology`, 4 tables)
 | Table | Source |
@@ -42,7 +42,7 @@ PostgreSQL initialization provisions seven isolated logical databases—one per 
 | `api_quota_counters` | [services/astrology-kundli/src/astrology_kundli/adapters/db/models.py:110-110] |
 | `service_config` | [services/astrology-kundli/src/astrology_kundli/adapters/db/models.py:138-138] |
 
-### `conversation-brain` (`db_brain`, 14 tables)
+### `conversation-brain` (`db_brain`, 15 tables)
 | Table | Source |
 | :--- | :--- |
 | `user_accounts` | [services/conversation-brain/src/conversation_brain/adapters/db/models.py:33-33] |
@@ -58,7 +58,8 @@ PostgreSQL initialization provisions seven isolated logical databases—one per 
 | `processed_events` | [services/conversation-brain/src/conversation_brain/adapters/db/models.py:454-454] |
 | `hold_settlement_outbox` | [services/conversation-brain/src/conversation_brain/adapters/db/models.py:464-464] |
 | `notified_released_holds` | [services/conversation-brain/src/conversation_brain/adapters/db/models.py:499-499] |
-| `service_config` | [services/conversation-brain/src/conversation_brain/adapters/db/models.py:508-508] |
+| `outbound_notifications` | [services/conversation-brain/src/conversation_brain/adapters/db/models.py:508-508] |
+| `service_config` | [services/conversation-brain/src/conversation_brain/adapters/db/models.py:554-554] |
 
 ### `llm` (`db_llm`, 7 tables)
 | Table | Source |
@@ -124,4 +125,4 @@ PostgreSQL initialization provisions seven isolated logical databases—one per 
 | `service_config` | [services/voice-speech/src/voice_speech/adapters/db/models.py:237-237] |
 
 ## 5. Completeness checks
-- Completeness grep: python3 .codebase-kb/tools/grep.py `__tablename__` --path services (61 matches across 7 files). [services/astrology-kundli/src/astrology_kundli/adapters/db/models.py:34-34]
+- Completeness grep: python3 .codebase-kb/tools/grep.py `__tablename__` --path services (62 matches across 7 files). [services/astrology-kundli/src/astrology_kundli/adapters/db/models.py:34-34]

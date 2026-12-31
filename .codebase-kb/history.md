@@ -1,5 +1,11 @@
 # Push history (from git, newest first)
 
+## 2026-12-31 4d0c80e final completion
+- files in this push: .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-adapters-2.md, .codebase-kb/modules/shared.md, docs/build/state.json
+
+## 2026-12-31 c775a28 2.3c-fix2 completed
+- files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-adapters-1.md, .codebase-kb/modules/conversation-brain-adapters-2.md, docs/build/phases/P5/2.3c-fix2/cases.md, docs/build/phases/P5/2.3c-fix2/plan.md, docs/build/phases/P5/2.3c-fix2/report.md, docs/build/state.json, docs/build/test-lock.json, docs/tech/DECISIONS.md, services/voice-speech/tests/contract/test_admin_and_deploy_contract.py
+
 ## 2026-12-31 012ae10 C1.2-fix2
 - files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-domain-2.md, docs/build/changes/CHG-002/change.md, docs/build/phases/C1/C1.2-fix2/cases.md, docs/build/phases/C1/C1.2-fix2/report.md, docs/build/phases/C2/verify.md, docs/build/state.json, docs/build/test-lock.json, services/messaging-gateway/tests/contract/test_c1_2_webhooks_and_config_contract.py
 
