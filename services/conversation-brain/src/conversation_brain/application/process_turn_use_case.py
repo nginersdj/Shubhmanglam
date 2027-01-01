@@ -43,6 +43,7 @@ from conversation_brain.domain.birth_rules import (
     is_birth_fix_intent,
     is_chart_request,
     is_post_confirm_edit_request,
+    worry_text_from_confirmation,
 )
 from conversation_brain.domain.compaction_rules import estimate_message_tokens
 from conversation_brain.domain.copy import MessageKey, render_reply
@@ -440,6 +441,14 @@ class ProcessTurnUseCase:
         except Exception as exc:
             failed_now = self._clock()
             terminal = item.attempts >= MAX_TURN_ATTEMPTS
+            logger.warning(
+                "turn_processing_error",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=item.user_id,
+                error_type=type(exc).__name__,
+                attempts=item.attempts,
+            )
             async with self._uow_factory() as uow:
                 state = await uow.states.get_for_update(item.user_id)
                 if terminal:
@@ -1436,6 +1445,8 @@ class ProcessTurnUseCase:
             profile: BirthProfile,
         ) -> NodeResult:
             nonlocal profile_is_confirmed
+            # Bare confirm text is never the user's worry (D-089, D-092).
+            worry_text = worry_text_from_confirmation(text, interactive_reply)
             if is_birth_fix_intent(text, interactive_reply):
                 profile.confirmation_status = ProfileConfirmStatus.COLLECTING.value
                 profile.readback_count = 0
@@ -1495,15 +1506,20 @@ class ProcessTurnUseCase:
                         profile.is_under_12 = True
 
                 probing = state.probing_state_json or {}
+                topic = str(probing.get("topic") or "").strip()
+                existing_worry = str(
+                    probing.get("worry") or probing.get("user_worry") or ""
+                ).strip()
+                # A worry stated while confirming counts as known (D-092).
                 has_worry = bool(
-                    str(probing.get("worry") or "").strip()
-                    or str(probing.get("topic") or "").strip()
+                    str(probing.get("worry") or "").strip() or topic or worry_text
                 )
-                reply_key = (
-                    MessageKey.BIRTH_GUIDED_CONFIRM_CONFIRMED_WITH_WORRY
-                    if has_worry
-                    else MessageKey.BIRTH_COLLECT_CONFIRMED_ASK_TOPIC
-                )
+                if not has_worry:
+                    reply_key = MessageKey.BIRTH_COLLECT_CONFIRMED_ASK_TOPIC
+                elif not existing_worry and not worry_text:
+                    reply_key = MessageKey.BIRTH_GUIDED_CONFIRM_CONFIRMED_ASK_WORRY
+                else:
+                    reply_key = MessageKey.BIRTH_GUIDED_CONFIRM_CONFIRMED_WITH_WORRY
                 confirmed, confirm_reply = await self._birth_service.confirm_profile(
                     uow,
                     user=user,
@@ -1520,15 +1536,12 @@ class ProcessTurnUseCase:
                 if confirmed:
                     profile_is_confirmed = True
                     if has_worry:
-                        existing_worry = str(
-                            probing.get("worry") or probing.get("user_worry") or ""
-                        ).strip()
                         (
                             triggered,
                             updated_probe_state,
                         ) = await _maybe_trigger_goal_guided_reading(
                             profile,
-                            text_override=existing_worry or text,
+                            text_override=existing_worry or worry_text,
                         )
                         if triggered is not None:
                             return triggered
@@ -1544,7 +1557,7 @@ class ProcessTurnUseCase:
 
             # Non-confirm / non-fix message while PENDING_CONFIRM: persist
             # substantive worry, get warm 1-line ack, append exact summary.
-            if is_substantive_worry_text(text):
+            if worry_text and is_substantive_worry_text(text):
                 probing = dict(state.probing_state_json or {})
                 if not str(probing.get("worry") or "").strip():
                     probing["worry"] = text.strip()
@@ -1568,7 +1581,7 @@ class ProcessTurnUseCase:
             ack_line = ""
             if gg_ack.status == "handled":
                 worry_slot = gg_ack.verified_slots.get("worry")
-                if isinstance(worry_slot, str) and worry_slot.strip():
+                if worry_text and isinstance(worry_slot, str) and worry_slot.strip():
                     probing = dict(state.probing_state_json or {})
                     probing["worry"] = worry_slot.strip()
                     state.probing_state_json = probing

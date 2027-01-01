@@ -1802,6 +1802,31 @@
         "CHG-003#9",
         "CHG-003#10"
       ]
+    },
+    {
+      "id": "C3.4-fix2",
+      "phase": "C3",
+      "title": "Close C3 re-verify gaps: narrow confirm_profile except, empty-worry Confirm guard & ruff exclude .claude",
+      "depends_on": ["C3.4-fix1"],
+      "folders": [
+        "services/conversation-brain/",
+        "pyproject.toml"
+      ],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/conversation-brain.md",
+        "docs/build/changes/CHG-003/change.md",
+        "docs/build/phases/C3/verify.md"
+      ],
+      "requirements": [
+        "REQ-CONV-034"
+      ],
+      "acceptance_tests": [
+        "CHG-003#4",
+        "CHG-003#6"
+      ]
     }
   ],
   "deferred_requirements": {}

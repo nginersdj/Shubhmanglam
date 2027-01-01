@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, time
 from typing import Any
@@ -408,6 +409,61 @@ def is_birth_confirm_intent(
     if _RE_CONFIRM_NEGATION.search(stripped):
         return False
     return bool(_RE_CONFIRM_INTENT.search(stripped))
+
+
+_RE_CONFIRM_SEPARATORS = re.compile(r"[,!.\-\n]")
+
+# D-091 filler words. "bilkul" stays in "bilkul sahi", itself a confirm phrase,
+# but not in "bilkul sahi hai", where "sahi hai" is the confirm phrase.
+_RE_CONFIRM_FILLER = re.compile(
+    r"\b(?:ji|sab|bilkul(?!\s+sahi\b(?!\s+hai\b))|ok|thank\s+you|kar\s+dijiye)\b",
+    re.IGNORECASE,
+)
+
+
+# Emoji symbols, skin tones, and the joiner / variation selector / keycap marks.
+# Matched by code point so that Devanagari vowel signs are left alone.
+_EMOJI_MARKS: frozenset[str] = frozenset("\u200d\ufe0f\u20e3")
+
+
+def _strip_emoji(text: str) -> str:
+    return "".join(
+        " "
+        if unicodedata.category(ch) == "So"
+        or "\U0001f3fb" <= ch <= "\U0001f3ff"
+        or ch in _EMOJI_MARKS
+        else ch
+        for ch in text
+    )
+
+
+def _is_bare_confirm_part(part: str) -> bool:
+    rest = " ".join(_RE_CONFIRM_FILLER.sub(" ", _strip_emoji(part)).split())
+    return not rest or bool(_RE_CONFIRM_INTENT.fullmatch(rest))
+
+
+def worry_text_from_confirmation(
+    text: str,
+    interactive_reply: dict[str, Any] | None = None,
+) -> str:
+    """Return the part of a read-back reply that may be stored as a worry.
+
+    A bare confirmation (button tap, or confirm phrases, filler words and emoji
+    only) returns "", whether or not it is read as confirming (D-092).
+    """
+    kept = (text or "").strip()
+    if isinstance(interactive_reply, dict):
+        rid = str(interactive_reply.get("id") or "").strip().lower()
+        if rid in _CONFIRM_BUTTON_IDS:
+            # A batched turn can carry a typed worry next to the button title.
+            title = str(interactive_reply.get("title") or "").strip().lower()
+            kept = "\n".join(
+                line for line in kept.splitlines() if line.strip().lower() != title
+            ).strip()
+    parts = [p.strip() for p in _RE_CONFIRM_SEPARATORS.split(kept) if p.strip()]
+    if all(_is_bare_confirm_part(part) for part in parts):
+        return ""
+    return kept
 
 
 def is_chart_request(text: str) -> bool:

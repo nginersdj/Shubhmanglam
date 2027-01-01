@@ -10,6 +10,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash|Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/human_gate.py\" || { echo 'Human gate could not run. Tell the user.' >&2; exit 2; }"
+          }
+        ]
       }
     ]
   }

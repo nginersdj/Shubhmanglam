@@ -42,6 +42,7 @@ from conversation_brain.domain.entities import (
     UserAccount,
     UserLongTermMemory,
 )
+from conversation_brain.domain.errors import AstrologyError
 from conversation_brain.domain.flows.transitions import StageTransitionGuard
 from conversation_brain.domain.state_machine import (
     ConsentStatus,
@@ -540,7 +541,7 @@ async def test_c3_2_06_pending_confirm_underage_guard_and_kundli_failure() -> No
 
     class _FailingKundliAstrology(FakeAstrologyClient):
         async def get_or_create_chart(self, **kwargs: Any) -> Any:
-            raise RuntimeError("astrology-kundli unavailable")
+            raise AstrologyError("astrology-kundli unavailable")
 
     uc_b, gw_b, _, _, _ = _build_use_case(
         store_b,

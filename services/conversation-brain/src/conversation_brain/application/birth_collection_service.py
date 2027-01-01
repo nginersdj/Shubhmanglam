@@ -636,7 +636,7 @@ class BirthCollectionService:
                     timezone=profile.timezone,
                     item=item,
                 )
-            except Exception as exc:
+            except (AstrologyError, BrainError) as exc:
                 logger.warning(
                     "birth_confirm_kundli_unexpected_error",
                     trace_id=item.trace_id,

@@ -12,5 +12,19 @@
         ]
       }
     ]
+  },
+  "human-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"$PWD\"; while [ \"$d\" != / ] && [ ! -f \"$d/.claude/human_gate.py\" ]; do d=$(dirname \"$d\"); done; python3 \"$d/.claude/human_gate.py\" || echo '{\"decision\":\"deny\",\"reason\":\"Human gate could not run. Tell the user.\"}'",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }

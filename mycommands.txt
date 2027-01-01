@@ -16,7 +16,7 @@ set -a; source .env; set +a
 docker compose exec postgres psql -U postgres -d db_brain \
       -c "SELECT user_id, consent_status, flow_override FROM user_accounts WHERE channel_user_id = '8';"
       
-USER_ID=usr_01a2d17c-d7a8-7246-898f-cb4910f999c7
+USER_ID=usr_01a2d1f7-2c9f-760a-b58a-752b88b1785c
 
 curl -X PATCH "http://localhost:8004/v1/admin/users/$USER_ID/routing" \
       -H "X-Admin-Api-Key: $ADMIN_API_KEY" \

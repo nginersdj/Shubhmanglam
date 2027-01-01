@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2027-01-01 32bfddc C3.4 fix1 applied
+- files in this push: .agents/agents/builder.md, .agents/agents/test-designer.md, .agents/skills/autopilot/SKILL.md, .claude/agents/builder.md, .claude/agents/change-analyst.md, .claude/agents/kb-mapper.md, .claude/agents/kb-retriever.md, .claude/agents/kb-synthesizer.md, .claude/agents/kb-updater.md, .claude/agents/kb-verifier.md, .claude/agents/phase-verifier.md, .claude/agents/prd-analyst.md (+58 more)
+
 ## 2027-01-01 7c84c84 C3.4 completed
 - files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-2.md, .codebase-kb/modules/conversation-brain-application-3.md, .gitignore, docs/build/phases/C3/C3.4/cases.md, docs/build/phases/C3/C3.4/plan.md, docs/build/phases/C3/C3.4/report.md, docs/build/state.json, docs/build/test-lock.json, mycommands.txt, services/conversation-brain/README.md (+8 more)
 

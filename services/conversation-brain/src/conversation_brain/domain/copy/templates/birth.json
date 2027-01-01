@@ -24,6 +24,11 @@
     "hindi": "धन्यवाद! आपकी जन्म कुंडली तैयार हो गई है। क्या आप अपनी समस्या के बारे में कुछ और बताना चाहते हैं, या मैं सीधा रीडिंग शुरू करूँ?",
     "english": "Thank you! Your birth chart is ready. Would you like to share anything more about your concern, or should I start your reading?"
   },
+  "birth.guided_confirm.confirmed_ask_worry": {
+    "hinglish": "Dhanyawad! Aapki janam kundli taiyaar ho gayi hai. Is vishay mein aapki sabse badi chinta ya sawaal kya hai?",
+    "hindi": "धन्यवाद! आपकी जन्म कुंडली तैयार हो गई है। इस विषय में आपकी सबसे बड़ी चिंता या सवाल क्या है?",
+    "english": "Thank you! Your birth chart is ready. What is your biggest worry or question about this?"
+  },
   "birth.guided_collect.ask_name": {
     "hinglish": "Kya aap apna poora naam bata sakte hain taaki hum aapki kundli taiyaar kar sakein?",
     "hindi": "क्या आप अपना पूरा नाम बता सकते हैं ताकि हम आपकी कुंडली तैयार कर सकें?",
