@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2027-01-01 47b2336 C3.4-fix2 done
+- files in this push: .agents/hooks.json, .claude/settings.json, .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-application-2.md, docs/build/dag.json, docs/build/human-approvals.json, docs/build/phases/C3/C3.4-fix2/cases.md, docs/build/phases/C3/C3.4-fix2/plan.md, docs/build/phases/C3/C3.4-fix2/report.md, docs/build/phases/C3/verify.md (+14 more)
+
 ## 2027-01-01 32bfddc C3.4 fix1 applied
 - files in this push: .agents/agents/builder.md, .agents/agents/test-designer.md, .agents/skills/autopilot/SKILL.md, .claude/agents/builder.md, .claude/agents/change-analyst.md, .claude/agents/kb-mapper.md, .claude/agents/kb-retriever.md, .claude/agents/kb-synthesizer.md, .claude/agents/kb-updater.md, .claude/agents/kb-verifier.md, .claude/agents/phase-verifier.md, .claude/agents/prd-analyst.md (+58 more)
 

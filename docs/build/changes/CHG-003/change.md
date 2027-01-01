@@ -1,6 +1,6 @@
 # CHG-003: Goal-Guided Orchestrator Control, Reading Trigger & JSON-Driven Buttons
 
-Status: planned
+Status: verified
 Size: Full
 Date: 2026-12-31
 

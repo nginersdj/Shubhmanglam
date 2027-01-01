@@ -1,5 +1,5 @@
 {
- "created": "2027-01-01T19:48:29",
+ "created": "2027-01-01T21:50:52",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -374,7 +374,7 @@
    "files": {
     "services/conversation-brain/src/conversation_brain/application/__init__.py": "ce046bcba9cc7d0b8e9d3aa00b0dc2f599c0fdb0",
     "services/conversation-brain/src/conversation_brain/application/admin_user_use_case.py": "ab270e228680c1810b0b587fbfdd6053bdfd2857",
-    "services/conversation-brain/src/conversation_brain/application/birth_collection_service.py": "eafc60b702c98ebe19e703e5973215f778f10e80",
+    "services/conversation-brain/src/conversation_brain/application/birth_collection_service.py": "2395d6175dbf188ab0e141c16213280d2bf061bd",
     "services/conversation-brain/src/conversation_brain/application/chart_reuse_service.py": "36906b29708ed501f58542cfe722d8a77ddfd4cd",
     "services/conversation-brain/src/conversation_brain/application/compaction_service.py": "9dac98dab9068d70e71086cd4badcac48471c802",
     "services/conversation-brain/src/conversation_brain/application/credits_released_use_case.py": "b7da709ca37702f3ed675d3188ac48797daebfb3",
@@ -390,7 +390,7 @@
     "services/conversation-brain/src/conversation_brain/application/payment_confirmed_use_case.py": "763acb975ee98e2784c58d0910fd18b051f49e67"
    },
    "verified": true,
-   "doc_sha1": "ff909168f780f303338191f55f5d033ada0cdc78"
+   "doc_sha1": "4d5da701d6b49213ed6777babfc32c0f3e536ad7"
   },
   "modules/conversation-brain-application-2": {
    "title": "Conversation Brain \u2014 ProcessTurnUseCase",
@@ -399,10 +399,10 @@
     "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "5434744e8e0f86b471823ae8547b189b959da010"
+    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "c5fdf3db314dcdd1e7ca0713c0edfc48d0f666ae"
    },
    "verified": true,
-   "doc_sha1": "431254a9653375863d14b518005835c85ba4ede2"
+   "doc_sha1": "e58ac85e580ccd25964b8a3e34291fee50cb8fc9"
   },
   "modules/conversation-brain-application-3": {
    "title": "Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial, Short UoW Buffer)",
@@ -631,7 +631,7 @@
    ],
    "files": {
     "services/conversation-brain/Dockerfile": "aa89eee66966e591291e8e9ed6e6a704ee472f47",
-    "services/conversation-brain/README.md": "1b7565e162f65a808c402648b618a5812b9f0fcf",
+    "services/conversation-brain/README.md": "6b4611699d110b9ab6de0c64b1142a37213c90bc",
     "services/conversation-brain/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
     "services/conversation-brain/pyproject.toml": "7d626bb6fd9c65556395c3f7dc1323c608728b2c",
     "services/conversation-brain/src/conversation_brain/__init__.py": "7684d35ac94478710dc89ae62f6e6728355756d4",
@@ -1316,6 +1316,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "32bfddcb430264b4612568b02b3dfd88124980f6",
+ "repo_commit": "47b2336d8324ad9bd2cafb78217eb380553d3698",
  "repo_dirty_at_index": true
 }
