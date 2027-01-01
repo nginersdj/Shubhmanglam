@@ -33,6 +33,27 @@ _ASTRO_CLAIM_RE = re.compile(
 _NUMBER_RE = re.compile(r"\b\d{2,}\b")
 _WORD_RE = re.compile(r"[a-zA-Z0-9\u0900-\u097F]+")
 
+INPUT_EXPECTING_GOALS = frozenset(
+    {
+        "collect_birth_details",
+        "confirm_birth_details",
+        "probe_worry",
+    }
+)
+_TEASER_DEAD_END_RE = re.compile(
+    r"\b(?:aaiye|aiye|chaliye)\s+(?:charcha\s+shuru\s+karte\s+hain|"
+    r"dekhte\s+hain\s+(?:grah(?:o|on)?\s+ki\s+sthiti|kundli|aapki\s+kundli|"
+    r"sitare|kya\s+kehti\s+hai)|shuru\s+karte\s+hain)\b",
+    re.IGNORECASE,
+)
+_CTA_PHRASE_RE = re.compile(
+    r"\b(?:batayein|bataiye|batao|bata\s+dijiye|likh\s+dijiye|"
+    r"share\s+karein|tap\s+karein|click\s+karein|confirm\s+karein|"
+    r"choose\s+karein|chunein|tell\s+me|please\s+share|let\s+me\s+know|"
+    r"tap|confirm)\b",
+    re.IGNORECASE,
+)
+
 
 @dataclass(frozen=True)
 class GuardrailResult:
@@ -53,6 +74,8 @@ def evaluate_draft(
     allowed_numbers: tuple[str, ...] = (),
     max_words: int = 70,
     max_questions: int = 1,
+    current_goal: str | None = None,
+    require_cta: bool = True,
 ) -> GuardrailResult:
     """Evaluate a draft reply against Pandit ji persona and safety guardrails."""
     text = (draft_text or "").strip()
@@ -120,5 +143,11 @@ def evaluate_draft(
 
     if text.count("?") > max_questions:
         flags.append("too_many_questions")
+
+    if current_goal in INPUT_EXPECTING_GOALS:
+        if not text or (_TEASER_DEAD_END_RE.search(text) and "?" not in text):
+            flags.append("teaser_dead_end")
+        if require_cta and "?" not in text and not _CTA_PHRASE_RE.search(text):
+            flags.append("missing_question_or_cta")
 
     return GuardrailResult(passed=len(flags) == 0, flags=tuple(flags))

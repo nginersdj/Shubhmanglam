@@ -154,6 +154,7 @@ class GoalGuidedResponder:
         reference_date: date,
         underage_cutoff_years: int = 18,
         child_safe_cutoff_years: int = 12,
+        require_cta: bool = True,
     ) -> GoalGuidedOutcome:
         """Run TurnBrief -> LLM -> validation -> age gate -> city resolution."""
         if self._llm_client is None:
@@ -300,35 +301,6 @@ class GoalGuidedResponder:
                 turn_brief=brief,
             )
 
-        known_chart_facts = _extract_chart_facts(state, profile)
-        listed_prices: tuple[str, ...] = ()
-        allowed_numbers = _extract_allowed_numbers(
-            user_text=text,
-            chart_facts=known_chart_facts,
-            listed_prices=listed_prices,
-        )
-        guardrail = evaluate_draft(
-            parsed.reply_text,
-            recent_bot_replies=recent_bot_replies,
-            known_chart_facts=known_chart_facts,
-            listed_prices=listed_prices,
-            allowed_numbers=allowed_numbers,
-        )
-        if not guardrail.passed:
-            logger.warning(
-                "goal_guided_guardrail_rejected",
-                trace_id=item.trace_id,
-                turn_id=item.turn_id,
-                user_id=user.user_id,
-                flags=list(guardrail.flags),
-                **prompt_spec.log_fields(),
-            )
-            return GoalGuidedOutcome(
-                status="fallback",
-                fallback_reason="guardrail_rejected",
-                turn_brief=brief,
-            )
-
         verified_slots = dict(verification.verified_fields)
         is_under_12 = False
         extracted_dob = _parse_iso_date(verified_slots.get("birth_date"))
@@ -410,6 +382,41 @@ class GoalGuidedResponder:
                     fallback_reason="location_unresolved",
                     turn_brief=brief,
                 )
+
+        known_chart_facts = _extract_chart_facts(state, profile)
+        listed_prices: tuple[str, ...] = ()
+        allowed_numbers = _extract_allowed_numbers(
+            user_text=text,
+            chart_facts=known_chart_facts,
+            listed_prices=listed_prices,
+        )
+        effective_require_cta = require_cta and not (
+            parsed.goal_signal == "ready_for_confirm"
+            and brief.current_goal in ("collect_birth_details", "confirm_birth_details")
+        )
+        guardrail = evaluate_draft(
+            parsed.reply_text,
+            recent_bot_replies=recent_bot_replies,
+            known_chart_facts=known_chart_facts,
+            listed_prices=listed_prices,
+            allowed_numbers=allowed_numbers,
+            current_goal=brief.current_goal,
+            require_cta=effective_require_cta,
+        )
+        if not guardrail.passed:
+            logger.warning(
+                "goal_guided_guardrail_rejected",
+                trace_id=item.trace_id,
+                turn_id=item.turn_id,
+                user_id=user.user_id,
+                flags=list(guardrail.flags),
+                **prompt_spec.log_fields(),
+            )
+            return GoalGuidedOutcome(
+                status="fallback",
+                fallback_reason="guardrail_rejected",
+                turn_brief=brief,
+            )
 
         return GoalGuidedOutcome(
             status="handled",

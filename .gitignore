@@ -22,3 +22,7 @@ htmlcov/
 
 # OS artifacts
 .DS_Store
+
+#extrafiles
+mycommands.txt
+docs/build/phases/C3/C3.4/e2e-findings.md

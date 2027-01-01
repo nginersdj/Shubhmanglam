@@ -456,7 +456,7 @@ async def test_c2_3b_fix1_7_current_turn_excluded_from_recent_turns() -> None:
     ]
     llm = _CapturingLlmClient(
         {
-            "reply_text": "Namaste Kabir ji!",
+            "reply_text": "Namaste Kabir ji! Aapki janam tithi kya hai?",
             "extracted_slots": {"display_name": "Kabir"},
             "detour_handled": False,
             "selected_buttons": [],

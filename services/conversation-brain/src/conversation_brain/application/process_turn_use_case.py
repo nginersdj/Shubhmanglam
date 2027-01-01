@@ -1548,6 +1548,7 @@ class ProcessTurnUseCase:
                 reference_date=reference_date,
                 underage_cutoff_years=underage_cutoff_years,
                 child_safe_cutoff_years=child_safe_cutoff_years,
+                require_cta=False,
             )
             ack_line = ""
             if gg_ack.status == "handled":

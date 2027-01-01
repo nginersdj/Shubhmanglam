@@ -14,6 +14,7 @@ from conversation_brain.domain.flows.conv_v2_flow import (
     ConvV2VerificationResult,
     verify_extracted_fields,
 )
+from conversation_brain.domain.probing_rules import detect_topic
 from conversation_brain.domain.state_machine import (
     ConsentStatus,
     FlowStage,
@@ -71,11 +72,17 @@ class TurnBrief:
     compacted_summary: str
     recent_turns: tuple[dict[str, str], ...] = ()
     memory_facts: tuple[str, ...] = ()
+    active_topic: str = "general"
+    current_step: str = ""
+    must_ask_for: str | None = None
 
     def to_payload(self) -> dict[str, Any]:
         """Serialize TurnBrief to a JSON-safe dictionary for LLM inputs."""
         return {
             "current_goal": self.current_goal,
+            "active_topic": self.active_topic,
+            "current_step": self.current_step,
+            "must_ask_for": self.must_ask_for,
             "collected_slots": dict(self.collected_slots),
             "missing_slots": list(self.missing_slots),
             "mood": self.mood,
@@ -156,6 +163,15 @@ def resolve_current_goal(
     return "post_overview_chat"
 
 
+def _clean_non_general_topic(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().lower()
+    if not cleaned or cleaned == "general":
+        return None
+    return cleaned
+
+
 def collect_known_slots(
     *,
     profile: BirthProfile | None,
@@ -174,10 +190,49 @@ def collect_known_slots(
             slots["birth_time"] = profile.birth_time.strftime("%H:%M")
         if profile.raw_birthplace:
             slots["birthplace"] = profile.raw_birthplace
-    probing_worry = (state.probing_state_json or {}).get("worry")
+    probing = state.probing_state_json or {}
+    probing_worry = probing.get("worry")
     if isinstance(probing_worry, str) and probing_worry.strip():
         slots["worry"] = probing_worry.strip()
+    probing_topic = _clean_non_general_topic(probing.get("topic"))
+    if probing_topic is not None:
+        slots["topic"] = probing_topic
     return slots
+
+
+def resolve_active_topic(
+    *,
+    state: ConversationState,
+    text: str,
+) -> str:
+    """Resolve active topic from saved probing state, text keywords, or 'general'."""
+    saved_topic = _clean_non_general_topic(
+        (state.probing_state_json or {}).get("topic")
+    )
+    if saved_topic is not None:
+        return saved_topic
+    detected = detect_topic(text or "")
+    if detected and detected != "general":
+        return detected
+    return "general"
+
+
+def compute_must_ask_for(
+    *,
+    current_goal: str,
+    missing_slots: tuple[str, ...],
+    collected_slots: dict[str, Any],
+) -> str | None:
+    """Return the single next slot/action the responder must ask for."""
+    if current_goal == "collect_birth_details":
+        return missing_slots[0] if missing_slots else None
+    if current_goal == "confirm_birth_details":
+        return "confirm_birth_details"
+    if current_goal == "probe_worry":
+        has_worry = bool(str(collected_slots.get("worry") or "").strip())
+        has_topic = _clean_non_general_topic(collected_slots.get("topic")) is not None
+        return None if (has_worry or has_topic) else "worry"
+    return None
 
 
 def compute_missing_slots(
@@ -236,6 +291,12 @@ def build_turn_brief(
     )
     mood = derive_user_mood(text=text, memory=memory)
     buttons = allowed_buttons_for_goal(current_goal)
+    active_topic = resolve_active_topic(state=state, text=text)
+    must_ask_for = compute_must_ask_for(
+        current_goal=current_goal,
+        missing_slots=missing,
+        collected_slots=collected,
+    )
     facts: tuple[str, ...] = ()
     if memory is not None and isinstance(memory.facts_json, list):
         facts = tuple(str(f) for f in memory.facts_json if f)
@@ -249,6 +310,9 @@ def build_turn_brief(
         compacted_summary=compacted_summary,
         recent_turns=recent_turns,
         memory_facts=facts,
+        active_topic=active_topic,
+        current_step=current_goal,
+        must_ask_for=must_ask_for,
     )
 
 

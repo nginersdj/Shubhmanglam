@@ -1,5 +1,5 @@
 {
- "created": "2026-12-31T21:40:31",
+ "created": "2027-01-01T01:34:37",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -399,10 +399,10 @@
     "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "997ce95148f16213fd6e38fbd5ec90da698f0836"
+    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "dc9ac061bc0d7077ce73c2c1f9269b1d5b7a0115"
    },
    "verified": true,
-   "doc_sha1": "e26d0a48b2e11beecc9cde23878bbe7c2657b083"
+   "doc_sha1": "d55136de501078959502b079641f65807cc75078"
   },
   "modules/conversation-brain-application-3": {
    "title": "Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial, Short UoW Buffer)",
@@ -414,13 +414,13 @@
     "services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py": "db75cdf9282247dc36b76651592f62b621b4ca96",
+    "services/conversation-brain/src/conversation_brain/application/reading_orchestrator.py": "24146c9f5b1680ee5ae2abafbc978a8c8082929e",
     "services/conversation-brain/src/conversation_brain/application/receive_turn_use_case.py": "ae09656868d651a016eeecd4aae65b740bd5a571",
     "services/conversation-brain/src/conversation_brain/application/shadow_trial_runner.py": "16019b301f34bff233acb97975828331f4634a18",
     "services/conversation-brain/src/conversation_brain/application/short_uow_buffer.py": "80e4761c8c03493df4d2cc3b2bfca8f86e720187"
    },
    "verified": true,
-   "doc_sha1": "cdb8cb197011f750cbd1c7b0b7ce6da8efbb660e"
+   "doc_sha1": "e48af03c7478def3f5ccc112a9bec3aacf671623"
   },
   "modules/conversation-brain-domain-1-models-gates": {
    "title": "Conversation Brain Domain \u2014 Models, Errors, Config, Compaction & Safety Gates",
@@ -611,7 +611,7 @@
    ],
    "files": {
     "services/conversation-brain/Dockerfile": "aa89eee66966e591291e8e9ed6e6a704ee472f47",
-    "services/conversation-brain/README.md": "190b020c14129133988b1307152b5f49e441d1ad",
+    "services/conversation-brain/README.md": "b3de83b5f3ba5633edd421a228f1ecd2db34799d",
     "services/conversation-brain/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
     "services/conversation-brain/pyproject.toml": "7d626bb6fd9c65556395c3f7dc1323c608728b2c",
     "services/conversation-brain/src/conversation_brain/__init__.py": "7684d35ac94478710dc89ae62f6e6728355756d4",
@@ -1293,6 +1293,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "2ee8e92d17af47bc8e61014a1c4db2aec5e5d6cf",
+ "repo_commit": "434589af15dd43ac7f20afd8adabeb8c0a1e97ef",
  "repo_dirty_at_index": true
 }
