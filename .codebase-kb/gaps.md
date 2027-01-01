@@ -10,7 +10,7 @@ verified: true
 # Known Gaps, Unknowns, and Cross-Module Open Questions
 
 ## 1. Uncovered files (`stale.py`)
-NOT_IN_CODE: No uncovered source files reported. searched: `python3 .codebase-kb/tools/stale.py` ("KB is current: all PRDs match the code they cover and every source file is covered.").
+NOT_IN_CODE: No uncovered source or test files reported. searched: `python3 .codebase-kb/tools/stale.py` (no `UNCOVERED` line; it did list docs as `STALE`, pending re-verification or re-indexing).
 
 ## 2. Cross-module questions and configuration drift
 UNKNOWN: `.env.example` sets `NAVANA_MODE=fake` and `BOLNA_MODE=fake`, while `VoiceSpeechSettings` and `docker-compose.yml` default both to `"real"`; deployment intent for default voice mode is not settled in code alone.
@@ -26,7 +26,6 @@ UNKNOWN: `astrology-kundli` `RefreshDailyTransitsUseCase.execute` does not check
 UNKNOWN: `astrology-kundli` — runtime contents of bundled gazetteer JSON, Swiss Ephemeris files, and `kundli_assets` binary files are outside the Python shard docs.
 UNKNOWN: `astrology-kundli` — no direct unit tests were found for `seconds_until_next_run`, `run_daily_transit_refresh`, or `daily_transit_worker_loop`.
 UNKNOWN: `astrology-kundli` — external library behaviour of `swisseph` (`calc_ut`, `houses_ex`, `julday`).
-UNKNOWN: `conversation-brain` — in `PaymentConfirmedUseCase.execute`, `self._gateway_client.send_message` executes before recording `processed_events`; a DB commit failure after send relies on outbound `idempotency_key` for deduplication.
 UNKNOWN: `conversation-brain` — individual column definitions and foreign-key constraints inside `0001_initial_brain_schema.py` were not documented line-by-line in the adapter shard.
 UNKNOWN: `conversation-brain` — SQLAlchemy `AsyncSession` / `async_sessionmaker` pooling and isolation-level runtime settings depend on the composition root wiring.
 UNKNOWN: `orders-payments` — runtime discount evaluation logic is absent in v1 (`DiscountEngine` docstring cites `D-021`).

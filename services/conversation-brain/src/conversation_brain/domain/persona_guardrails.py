@@ -41,16 +41,20 @@ INPUT_EXPECTING_GOALS = frozenset(
     }
 )
 _TEASER_DEAD_END_RE = re.compile(
-    r"\b(?:aaiye|aiye|chaliye)\s+(?:charcha\s+shuru\s+karte\s+hain|"
+    r"(?:\b(?:aaiye|aiye|chaliye)\s+(?:charcha\s+shuru\s+karte\s+hain|"
     r"dekhte\s+hain\s+(?:grah(?:o|on)?\s+ki\s+sthiti|kundli|aapki\s+kundli|"
-    r"sitare|kya\s+kehti\s+hai)|shuru\s+karte\s+hain)\b",
+    r"sitare|kya\s+kehti\s+hai)|shuru\s+karte\s+hain)\b"
+    r"|\bab\s+(?:hum\s+)?aapki\s+(?:kundli|samasya)\b.{0,30}\bshuru\s+(?:karte|karenge)\b"
+    r"|\blet['\u2019]?s\s+(?:start|begin)\s+(?:looking|checking|discussing)\b"
+    r"|अब\s+(?:हम\s+)?आपकी\s+(?:कुंडली|समस्या).{0,24}(?:शुरू\s+करते\s+हैं|शुरू\s+करेंगे)"
+    r"|आइए\s+चर्चा\s+शुरू\s+करते\s+हैं)",
     re.IGNORECASE,
 )
 _CTA_PHRASE_RE = re.compile(
     r"\b(?:batayein|bataiye|batao|bata\s+dijiye|likh\s+dijiye|"
     r"share\s+karein|tap\s+karein|click\s+karein|confirm\s+karein|"
     r"choose\s+karein|chunein|tell\s+me|please\s+share|let\s+me\s+know|"
-    r"tap|confirm)\b",
+    r"tap\s+(?:confirm|fix|cancel)|confirm\s+kar\s+(?:dein|dijiye))\b",
     re.IGNORECASE,
 )
 

@@ -72,6 +72,7 @@ class MessageKey(StrEnum):
     BIRTH_GUIDED_CONFIRM_CONFIRMED_WITH_WORRY = (
         "birth.guided_confirm.confirmed_with_worry"
     )
+    BIRTH_GUIDED_COLLECT_ASK_NAME = "birth.guided_collect.ask_name"
     BIRTH_CITY_REPROMPT = "birth.city.reprompt"
     BIRTH_CITY_CANDIDATES_HEADER = "birth.city.candidates_header"
     BIRTH_CITY_LOCATION_ERROR = "birth.city.location_error"

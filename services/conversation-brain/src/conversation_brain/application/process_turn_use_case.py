@@ -260,6 +260,7 @@ def _apply_verified_conv_v2_fields(
         old_norm = (profile.raw_birthplace or "").strip().lower()
         if old_norm != new_place.lower():
             profile.resolved_city = None
+            profile.resolved_state = None
             profile.latitude = None
             profile.longitude = None
             profile.timezone = "Asia/Kolkata"
@@ -1518,6 +1519,20 @@ class ProcessTurnUseCase:
                 )
                 if confirmed:
                     profile_is_confirmed = True
+                    if has_worry:
+                        existing_worry = str(
+                            probing.get("worry") or probing.get("user_worry") or ""
+                        ).strip()
+                        (
+                            triggered,
+                            updated_probe_state,
+                        ) = await _maybe_trigger_goal_guided_reading(
+                            profile,
+                            text_override=existing_worry or text,
+                        )
+                        if triggered is not None:
+                            return triggered
+                        state.probing_state_json = updated_probe_state
                 outcome_box["reply"] = confirm_reply
                 outcome_box["handled_by_goal_guided"] = True
                 return NodeResult(
@@ -1548,7 +1563,7 @@ class ProcessTurnUseCase:
                 reference_date=reference_date,
                 underage_cutoff_years=underage_cutoff_years,
                 child_safe_cutoff_years=child_safe_cutoff_years,
-                require_cta=False,
+                require_cta=True,
             )
             ack_line = ""
             if gg_ack.status == "handled":
@@ -1582,16 +1597,19 @@ class ProcessTurnUseCase:
 
         async def _maybe_trigger_goal_guided_reading(
             profile: BirthProfile,
-        ) -> NodeResult | None:
+            *,
+            text_override: str | None = None,
+        ) -> tuple[NodeResult | None, dict[str, Any]]:
             """Apply C3.3 deterministic probing cap and overview trigger."""
+            eval_text = text if text_override is None else text_override
             gg_probe = evaluate_goal_guided_probing_turn(
                 state.probing_state_json,
-                text=text,
+                text=eval_text,
                 max_free_probes=max_free_probes,
             )
-            state.probing_state_json = gg_probe.updated_state
             if not gg_probe.should_trigger_reading:
-                return None
+                return None, gg_probe.updated_state
+            state.probing_state_json = gg_probe.updated_state
             (
                 probe_reply,
                 probe_req,
@@ -1600,7 +1618,7 @@ class ProcessTurnUseCase:
                 state=state,
                 profile=profile,
                 item=item,
-                text=text,
+                text=eval_text,
                 max_free_probes=max_free_probes,
                 force_reading=True,
                 topic_override=gg_probe.topic,
@@ -1612,9 +1630,12 @@ class ProcessTurnUseCase:
             if probe_req is not None:
                 outcome_box["reading_req"] = probe_req
             outcome_box["handled_by_goal_guided"] = True
-            return NodeResult(
-                outcome=NodeOutcome.HANDLED,
-                detail=f"goal_guided_reading_trigger:{gg_probe.reason}",
+            return (
+                NodeResult(
+                    outcome=NodeOutcome.HANDLED,
+                    detail=f"goal_guided_reading_trigger:{gg_probe.reason}",
+                ),
+                gg_probe.updated_state,
             )
 
         async def _node_goal_guided(ctx: TurnContext) -> NodeResult:
@@ -1635,13 +1656,17 @@ class ProcessTurnUseCase:
                 return await _handle_goal_guided_pending_confirm(active_profile)
 
             # C3.3: Deterministic PROBING cap & free-reading trigger for goal_guided.
+            pending_probing_state: dict[str, Any] | None = None
             is_goal_guided_probing = (
                 state.stage == FlowStage.PROBING
                 and active_profile is not None
                 and profile_is_confirmed
             )
             if is_goal_guided_probing and active_profile is not None:
-                triggered = await _maybe_trigger_goal_guided_reading(active_profile)
+                (
+                    triggered,
+                    pending_probing_state,
+                ) = await _maybe_trigger_goal_guided_reading(active_profile)
                 if triggered is not None:
                     return triggered
 
@@ -1671,7 +1696,27 @@ class ProcessTurnUseCase:
                     stage=state.stage.value,
                     reason=gg_outcome.fallback_reason,
                 )
+                if (
+                    gg_outcome.fallback_reason == "guardrail_rejected"
+                    and state.stage == FlowStage.BIRTH_COLLECTION
+                    and gg_outcome.turn_brief is not None
+                    and gg_outcome.turn_brief.missing_slots == ("display_name",)
+                ):
+                    outcome_box["reply"] = TurnReply(
+                        text=render_reply(
+                            MessageKey.BIRTH_GUIDED_COLLECT_ASK_NAME,
+                            user.language,
+                        ).text
+                    )
+                    outcome_box["handled_by_goal_guided"] = True
+                    return NodeResult(
+                        outcome=NodeOutcome.HANDLED,
+                        detail="goal_guided_guardrail_ask_name_fallback",
+                    )
                 return NodeResult(outcome=NodeOutcome.CONTINUE)
+
+            if pending_probing_state is not None:
+                state.probing_state_json = pending_probing_state
 
             if gg_outcome.status == "age_clarification":
                 outcome_box["reply"] = TurnReply(text=gg_outcome.reply_text or "")

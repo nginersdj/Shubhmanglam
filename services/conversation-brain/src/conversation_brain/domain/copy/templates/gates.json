@@ -55,7 +55,7 @@
     "english": null
   },
   "gates.consent.prompt": {
-    "hinglish": "Aage badhne ke liye kripya hamari Terms & Privacy Policy ko swikar karein (reply 'Yes, I agree' ya 'No, I decline').",
+    "hinglish": "Aage badhne ke liye kripya hamari Terms & Privacy Policy ko swikar karein — neeche diye buttons mein se chunein.",
     "hindi": null,
     "english": null,
     "buttons": [

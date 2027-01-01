@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,13 +15,9 @@ from conversation_brain.domain.copy import (
 
 _MAX_ALLOWED_FREE_PROBES = 3
 
-_HURRIED_MARKERS: tuple[str, ...] = (
+_LEGACY_HURRIED_MARKERS: tuple[str, ...] = (
     "jaldi",
     "jldi",
-    "btayiye",
-    "bataiye",
-    "bata do",
-    "bata bhi do",
     "turant",
     "urgent",
     "abhi batao",
@@ -32,6 +29,18 @@ _HURRIED_MARKERS: tuple[str, ...] = (
     "fast",
     "fatafat",
     "immediately",
+)
+
+_GOAL_GUIDED_EXTRA_HURRIED_MARKERS: tuple[str, ...] = ("bata bhi do",)
+
+_GOAL_GUIDED_HURRIED_RE = re.compile(
+    r"\b(?:"
+    + "|".join(
+        re.escape(marker).replace(r"\ ", r"\s+")
+        for marker in (*_LEGACY_HURRIED_MARKERS, *_GOAL_GUIDED_EXTRA_HURRIED_MARKERS)
+    )
+    + r")\b",
+    re.IGNORECASE,
 )
 
 _SHORT_AFFIRMATIVES: frozenset[str] = frozenset(
@@ -168,8 +177,7 @@ def detect_topic(text: str) -> str:
 
 def is_hurried_or_irritated(text: str) -> bool:
     """Return True when the user expresses hurry, impatience, or irritation."""
-    lowered = text.strip().lower()
-    return any(marker in lowered for marker in _HURRIED_MARKERS)
+    return bool(_GOAL_GUIDED_HURRIED_RE.search(text.strip()))
 
 
 def is_detailed_worry(text: str) -> bool:
@@ -180,8 +188,10 @@ def is_detailed_worry(text: str) -> bool:
 
 
 def is_hurried_or_detailed(text: str) -> bool:
-    """Return True when the user asks urgently or already gave a detailed worry."""
-    return is_hurried_or_irritated(text) or is_detailed_worry(text)
+    """Return True when legacy probing sees urgent markers or a detailed worry."""
+    lowered = text.strip().lower()
+    legacy_hurried = any(marker in lowered for marker in _LEGACY_HURRIED_MARKERS)
+    return legacy_hurried or is_detailed_worry(text)
 
 
 def is_short_affirmative(text: str) -> bool:

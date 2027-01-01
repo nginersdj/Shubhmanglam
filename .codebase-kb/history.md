@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2027-01-01 7c84c84 C3.4 completed
+- files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-2.md, .codebase-kb/modules/conversation-brain-application-3.md, .gitignore, docs/build/phases/C3/C3.4/cases.md, docs/build/phases/C3/C3.4/plan.md, docs/build/phases/C3/C3.4/report.md, docs/build/state.json, docs/build/test-lock.json, mycommands.txt, services/conversation-brain/README.md (+8 more)
+
 ## 2027-01-01 434589a C3.3 completed
 - files in this push: .codebase-kb/glossary.md, .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-application-2.md, docs/build/phases/C3/C3.3/cases.md, docs/build/phases/C3/C3.3/plan.md, docs/build/phases/C3/C3.3/report.md, docs/build/state.json, docs/build/test-lock.json, services/conversation-brain/README.md, services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py (+4 more)
 

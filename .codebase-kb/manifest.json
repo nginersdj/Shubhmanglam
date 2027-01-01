@@ -1,5 +1,5 @@
 {
- "created": "2027-01-01T01:34:37",
+ "created": "2027-01-01T19:01:45",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -178,10 +178,10 @@
     "pyproject.toml"
    ],
    "files": {
-    "pyproject.toml": "53c8ff6dd77c20740ffed71b8a7588d50f9bfa8a"
+    "pyproject.toml": "9c8cf759611dd1750f604f77b52183d90057cc69"
    },
    "verified": true,
-   "doc_sha1": "3516c52d5fc9bccd3ab2ce94218f4a196673d504"
+   "doc_sha1": "ebf78f5f8805bd809a1c9c8e2dd0cc396f1941aa"
   },
   "modules/astrology-kundli-adapters": {
    "title": "Astrology & Kundli Adapters and Migrations",
@@ -317,7 +317,7 @@
     "services/conversation-brain/src/conversation_brain/adapters/clients/__init__.py": "75c7c361c98b1cbccf71e2dd9073680264275b3b",
     "services/conversation-brain/src/conversation_brain/adapters/clients/_json.py": "d56a82ffb92390c8ec77eddd417213b6ba7c84cf",
     "services/conversation-brain/src/conversation_brain/adapters/clients/astrology_client.py": "8754f2dee7e7cb0b94a6334ecc21f4d2f698a44a",
-    "services/conversation-brain/src/conversation_brain/adapters/clients/fakes.py": "40dd1a2a2206c4f293668d8e5f011d678357f9ce",
+    "services/conversation-brain/src/conversation_brain/adapters/clients/fakes.py": "4c1816f6d32aaba55dfea31cafb7773083f584f8",
     "services/conversation-brain/src/conversation_brain/adapters/clients/gateway_client.py": "6bd23a8324b4ed353155d219eddfd7406f07bc18",
     "services/conversation-brain/src/conversation_brain/adapters/clients/llm_client.py": "e63734d1319633267ecce05ea0cf937ccdf6c57c",
     "services/conversation-brain/src/conversation_brain/adapters/clients/media_client.py": "b4c2310e6d5fad6b454dcee620f28ca3d33ca2b1",
@@ -326,7 +326,7 @@
     "services/conversation-brain/src/conversation_brain/adapters/db/__init__.py": "c59b97b8238bf9d6128152f7ca99638a9c53ea21"
    },
    "verified": true,
-   "doc_sha1": "0192b7e4953223f3a2a961b060c0b106753f72d3"
+   "doc_sha1": "2ae2fa631f958e4eec027d21ecdaabb4723efbf1"
   },
   "modules/conversation-brain-adapters-2": {
    "title": "Conversation Brain DB & Scripture Provider Adapters",
@@ -384,13 +384,13 @@
     "services/conversation-brain/src/conversation_brain/application/dto.py": "ea719b3d81879a0ff84e80c6dd572485945dcea6",
     "services/conversation-brain/src/conversation_brain/application/entitlement_service.py": "bfa51bcd9e81370382d36c9b8ff32012d7c8b151",
     "services/conversation-brain/src/conversation_brain/application/followup_service.py": "d585f0b976ecea4bc852eb7d6299b10f0423d0ab",
-    "services/conversation-brain/src/conversation_brain/application/goal_guided_responder.py": "3c42b4ac3a10a3f87ca9acd3d8050c39e837b219",
+    "services/conversation-brain/src/conversation_brain/application/goal_guided_responder.py": "6d99ee7eaa8388e7137a776285d8c98ffae725e6",
     "services/conversation-brain/src/conversation_brain/application/hold_settlement_outbox_use_case.py": "1516085c4bd022d00cd7cae44c77292773f13bac",
     "services/conversation-brain/src/conversation_brain/application/outbound_notification_use_case.py": "83da2082760c699fd0657863a0dcf76f4bce92ec",
     "services/conversation-brain/src/conversation_brain/application/payment_confirmed_use_case.py": "763acb975ee98e2784c58d0910fd18b051f49e67"
    },
    "verified": true,
-   "doc_sha1": "c75ae57a4d0076b1d08f6f08d57b2e9017d9484d"
+   "doc_sha1": "48317e9fcb05d37304a484b0471a209701410261"
   },
   "modules/conversation-brain-application-2": {
    "title": "Conversation Brain \u2014 ProcessTurnUseCase",
@@ -399,10 +399,10 @@
     "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py"
    ],
    "files": {
-    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "dc9ac061bc0d7077ce73c2c1f9269b1d5b7a0115"
+    "services/conversation-brain/src/conversation_brain/application/process_turn_use_case.py": "4221c41a8942751d23b23fd97b7c1b7867353f8c"
    },
    "verified": true,
-   "doc_sha1": "d55136de501078959502b079641f65807cc75078"
+   "doc_sha1": "7719af0761ae2947cb02de360dc0847ddd5dae8b"
   },
   "modules/conversation-brain-application-3": {
    "title": "Conversation Brain Application Orchestrators (Reading, Receive Turn, Shadow Trial, Short UoW Buffer)",
@@ -508,14 +508,14 @@
    ],
    "files": {
     "services/conversation-brain/src/conversation_brain/domain/__init__.py": "0a3c6297db15c578ea39969dbae94a777aaea88b",
-    "services/conversation-brain/src/conversation_brain/domain/birth_rules.py": "cfea3522364e23d256dcd567f72799f7a625bd93",
+    "services/conversation-brain/src/conversation_brain/domain/birth_rules.py": "f8ba1e227d74f7034520f90dff75e51242e8326d",
     "services/conversation-brain/src/conversation_brain/domain/compaction_rules.py": "b4f22432aef370bb5d043707c0d792f45b959147",
     "services/conversation-brain/src/conversation_brain/domain/config_rules.py": "a0277e84c20fbc101c0aa584f124d9312fcc7625",
     "services/conversation-brain/src/conversation_brain/domain/copy/__init__.py": "5f78c3ed2fd5bb162b25b1cbd423cbf40afa7822",
     "services/conversation-brain/src/conversation_brain/domain/copy/buttons.py": "16a9eff9137992a1056c1f12236e50ebf5144798",
-    "services/conversation-brain/src/conversation_brain/domain/copy/catalog.py": "1f49764d08b3265a7e6ce8592696b1d4d610ad55",
-    "services/conversation-brain/src/conversation_brain/domain/copy/templates/birth.json": "5747920cb2405b3fe4c1d6f2c90c02f205ed4e96",
-    "services/conversation-brain/src/conversation_brain/domain/copy/templates/gates.json": "157ae891fcb9fddb9015505cc24a4a6b1934f650",
+    "services/conversation-brain/src/conversation_brain/domain/copy/catalog.py": "bd28f957ac241e54281f99a46c919093ef57fa88",
+    "services/conversation-brain/src/conversation_brain/domain/copy/templates/birth.json": "6b944771b5eb0aa2f45f69dc647705005d782b7c",
+    "services/conversation-brain/src/conversation_brain/domain/copy/templates/gates.json": "79b677cee17c4811d8fce12828092dfb8601e5c7",
     "services/conversation-brain/src/conversation_brain/domain/copy/templates/payments.json": "a1ea9552e34ea2fbc0ccae1e17c067bb21c4fcea",
     "services/conversation-brain/src/conversation_brain/domain/copy/templates/probing.json": "741d48a529efb6aaeb4fe2179567a6778aad90c7",
     "services/conversation-brain/src/conversation_brain/domain/crisis_gate.py": "c88252c5a4910cd63ccc160e3d5e7455605519dc",
@@ -525,7 +525,7 @@
     "services/conversation-brain/src/conversation_brain/domain/flows/agent_trial_flow.py": "8c9a23ee8d29c0479644db347abe1c7a3bad8c4d",
     "services/conversation-brain/src/conversation_brain/domain/flows/conv_v2_flow.py": "ed5fa73a93e85d7749057844fe86f70cde12c4c0",
     "services/conversation-brain/src/conversation_brain/domain/flows/engine.py": "4bccf46a4d3887a702514efc6b2a9493e1f6e671",
-    "services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py": "712fac5693732996b39198d4a8a2a8577fd515f4",
+    "services/conversation-brain/src/conversation_brain/domain/flows/goal_guided_flow.py": "298a3bb8e7ffe98d2b0d6282662b32e66fb0c92c",
     "services/conversation-brain/src/conversation_brain/domain/flows/graph_default.py": "05b0913d2ed4d838092c2df63f4ab11098ee13ef",
     "services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py": "f51fad280dcd68390645e560d8d43bec93fa94a2",
     "services/conversation-brain/src/conversation_brain/domain/flows/nodes/__init__.py": "2c0db39457a7b1126a9ca2903e3fc566e355202d",
@@ -534,12 +534,17 @@
     "services/conversation-brain/src/conversation_brain/domain/flows/nodes/chart_request.py": "cd68f95e033da457122a30c3e6f257508386a3c7"
    },
    "verified": true,
-   "doc_sha1": "9126cffb5816d445c1b5ab7d9370fd6b2dd6f41a"
+   "doc_sha1": "f46787e1b7ea31f8252848a91a4f234177dc769f"
   },
   "modules/conversation-brain-domain-2": {
-   "title": "Conversation Brain Domain (Flow Nodes, Transitions, Rules, Prompts & Ports)",
+   "title": "Conversation Brain Domain (Flow Nodes, Transitions, Rules, Prompts, Client & Provider Ports)",
    "kind": "module",
    "covers": [
+    "services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py",
+    "services/conversation-brain/src/conversation_brain/domain/flows/nodes/__init__.py",
+    "services/conversation-brain/src/conversation_brain/domain/flows/nodes/balance_check.py",
+    "services/conversation-brain/src/conversation_brain/domain/flows/nodes/birth_and_city.py",
+    "services/conversation-brain/src/conversation_brain/domain/flows/nodes/chart_request.py",
     "services/conversation-brain/src/conversation_brain/domain/flows/nodes/compaction.py",
     "services/conversation-brain/src/conversation_brain/domain/flows/nodes/conv_v2.py",
     "services/conversation-brain/src/conversation_brain/domain/flows/nodes/goal_guided.py",
@@ -565,10 +570,14 @@
     "services/conversation-brain/src/conversation_brain/domain/state_machine.py",
     "services/conversation-brain/src/conversation_brain/ports/__init__.py",
     "services/conversation-brain/src/conversation_brain/ports/clients.py",
-    "services/conversation-brain/src/conversation_brain/ports/providers.py",
-    "services/conversation-brain/src/conversation_brain/ports/repositories.py"
+    "services/conversation-brain/src/conversation_brain/ports/providers.py"
    ],
    "files": {
+    "services/conversation-brain/src/conversation_brain/domain/flows/legacy_flow.py": "f51fad280dcd68390645e560d8d43bec93fa94a2",
+    "services/conversation-brain/src/conversation_brain/domain/flows/nodes/__init__.py": "2c0db39457a7b1126a9ca2903e3fc566e355202d",
+    "services/conversation-brain/src/conversation_brain/domain/flows/nodes/balance_check.py": "81243664a0967fa9dccac1b627f514bec0e3ab73",
+    "services/conversation-brain/src/conversation_brain/domain/flows/nodes/birth_and_city.py": "76a0834d9a15c7e5e82a812b90ea58833a5f61d4",
+    "services/conversation-brain/src/conversation_brain/domain/flows/nodes/chart_request.py": "cd68f95e033da457122a30c3e6f257508386a3c7",
     "services/conversation-brain/src/conversation_brain/domain/flows/nodes/compaction.py": "136b76b5aec4742e1b61fe0a5106fe4946b5a162",
     "services/conversation-brain/src/conversation_brain/domain/flows/nodes/conv_v2.py": "4b0e881e72e81bf526a4fdeb6647ad112f8f8c87",
     "services/conversation-brain/src/conversation_brain/domain/flows/nodes/goal_guided.py": "fcd4ed6fed6ee63b7fdc959f47171c1ae47f6f78",
@@ -583,9 +592,9 @@
     "services/conversation-brain/src/conversation_brain/domain/flows/transitions.py": "53a5a87a52d9334cac19e600791e4934142ec337",
     "services/conversation-brain/src/conversation_brain/domain/language_rules.py": "9498e3334ba6793854d51dd279a6c2adf8a13d67",
     "services/conversation-brain/src/conversation_brain/domain/paywall_rules.py": "13e50e4150743103b4f596e282924d66badceee8",
-    "services/conversation-brain/src/conversation_brain/domain/persona_guardrails.py": "ba017ed877b1eeee31dd690718dd77564f5b3958",
-    "services/conversation-brain/src/conversation_brain/domain/priority_gates.py": "476997572cc453486a974c8608ca6639b46f595e",
-    "services/conversation-brain/src/conversation_brain/domain/probing_rules.py": "67011fcd02b67713acca5b3cf09e0c9b6868c4d9",
+    "services/conversation-brain/src/conversation_brain/domain/persona_guardrails.py": "1edff445d44d849facdaf3e31e0c48fe7bb65581",
+    "services/conversation-brain/src/conversation_brain/domain/priority_gates.py": "ea02f7b1d6327e028eb8f91731eba1071c02192d",
+    "services/conversation-brain/src/conversation_brain/domain/probing_rules.py": "d29c869ce71dacee035eaac0f478a385565567aa",
     "services/conversation-brain/src/conversation_brain/domain/prompts/__init__.py": "3b9b0cadce5d90e5dd756cf8e440d91d720251dc",
     "services/conversation-brain/src/conversation_brain/domain/prompts/registry.py": "7f88538779dff9c86be901415a61c375b3c5da87",
     "services/conversation-brain/src/conversation_brain/domain/prompts/schemas.py": "b19d87c4a037e37ad59b82faf39bba0db342afea",
@@ -594,11 +603,22 @@
     "services/conversation-brain/src/conversation_brain/domain/state_machine.py": "a563682fafbb3e4f7de701850632ba0001c7188b",
     "services/conversation-brain/src/conversation_brain/ports/__init__.py": "0ee10f865d6316c557017be53f2b356040caf429",
     "services/conversation-brain/src/conversation_brain/ports/clients.py": "edb75eb6c042d8a39738593f82b6d641db7a9bce",
-    "services/conversation-brain/src/conversation_brain/ports/providers.py": "49cb9f10d79276def4388b78fb839a6ba2d0a3d4",
+    "services/conversation-brain/src/conversation_brain/ports/providers.py": "49cb9f10d79276def4388b78fb839a6ba2d0a3d4"
+   },
+   "verified": true,
+   "doc_sha1": "acdfac0a48a92653289d6a5b9846d1ba8b1b228b"
+  },
+  "modules/conversation-brain-domain-3": {
+   "title": "Conversation Brain Ports \u2014 Repository and UnitOfWork Protocols",
+   "kind": "module",
+   "covers": [
+    "services/conversation-brain/src/conversation_brain/ports/repositories.py"
+   ],
+   "files": {
     "services/conversation-brain/src/conversation_brain/ports/repositories.py": "e3aad7ce4d7dfba750a265f1c9bd8947f19c10d7"
    },
    "verified": true,
-   "doc_sha1": "9564141040e0534d287433e3438557723a2fa407"
+   "doc_sha1": "10c7a6d44172995367f896fbca07dc5e2398003c"
   },
   "modules/conversation-brain-entry": {
    "title": "Conversation Brain Entry, API & Worker Layer",
@@ -611,7 +631,7 @@
    ],
    "files": {
     "services/conversation-brain/Dockerfile": "aa89eee66966e591291e8e9ed6e6a704ee472f47",
-    "services/conversation-brain/README.md": "b3de83b5f3ba5633edd421a228f1ecd2db34799d",
+    "services/conversation-brain/README.md": "0af7c3d6dee058ef3de1fdcccf45937f4400b3b4",
     "services/conversation-brain/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
     "services/conversation-brain/pyproject.toml": "7d626bb6fd9c65556395c3f7dc1323c608728b2c",
     "services/conversation-brain/src/conversation_brain/__init__.py": "7684d35ac94478710dc89ae62f6e6728355756d4",
@@ -1131,6 +1151,8 @@
    "files": {
     ".github/workflows/ci.yml": "07582f49ce8639b779b129bcafce89a70ccf43d2",
     "AGENTS.md": "aaf9584f59dab8242713cc463e4ca35d7251efc7",
+    "BRAIN_RESPONSE_CHANGES.md": "8f2daced7d278515bc1d66b83b70f6acf659d6b9",
+    "CONVERSATION_WALKTHROUGH.md": "3284554633fe2634ba978cf5896a28d8f29a13a3",
     "Makefile": "ae025e6b257b26e24b205d9902dd4ca428c34cd6",
     "docker-compose.yml": "3dc6eece5ccb2248a9136555feddfa9a1dc7db18",
     "infra/postgres/init-dbs.sql": "3765d46734e5da7534b8ecad2624a119113c6436",
@@ -1138,10 +1160,11 @@
     "infra/tests/integration/test_infra_integration.py": "39e7e694e4b8e8233a90b84a829fcf67c6d1645c",
     "infra/tests/unit/test_ci_postgres.py": "aba3991d55c1d20dfd9c696ebcaa46d84ac24368",
     "infra/tests/unit/test_scaffold.py": "44a7302c2fe38d0dd4e5bcd30377d36a02024492",
+    "mycommands.txt": "381c3aeba9492947700e039d1d8d4d80c5032c04",
     "pyproject.toml": "9c8cf759611dd1750f604f77b52183d90057cc69"
    },
    "verified": true,
-   "doc_sha1": "7fa6d9f00a8897a09e55ab3722c8c84a72fb2969"
+   "doc_sha1": "48cc6ca803b3450a5c190ff7cdfdf2cf0f3dec5e"
   },
   "modules/shared": {
    "title": "Shared Utilities (libs/shared)",
@@ -1293,6 +1316,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "434589af15dd43ac7f20afd8adabeb8c0a1e97ef",
+ "repo_commit": "7c84c84249c341e6a1a754cb12049c075df340b9",
  "repo_dirty_at_index": true
 }

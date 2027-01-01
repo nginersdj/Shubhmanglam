@@ -20,9 +20,14 @@
     "english": "I understand your concern. Please confirm your birth details first so we can look into it."
   },
   "birth.guided_confirm.confirmed_with_worry": {
-    "hinglish": "Dhanyawad! Aapki janam kundli taiyaar ho gayi hai. Ab aapki samasya par vichaar shuru karte hain.",
-    "hindi": "धन्यवाद! आपकी जन्म कुंडली तैयार हो गई है। अब आपकी समस्या पर विचार शुरू करते हैं।",
-    "english": "Thank you! Your birth chart is ready. Let's look into your concern now."
+    "hinglish": "Dhanyawad! Aapki janam kundli taiyaar ho gayi hai. Kya aap apni samasya ke baare mein kuch aur batana chahte hain, ya main seedha reading shuru karoon?",
+    "hindi": "धन्यवाद! आपकी जन्म कुंडली तैयार हो गई है। क्या आप अपनी समस्या के बारे में कुछ और बताना चाहते हैं, या मैं सीधा रीडिंग शुरू करूँ?",
+    "english": "Thank you! Your birth chart is ready. Would you like to share anything more about your concern, or should I start your reading?"
+  },
+  "birth.guided_collect.ask_name": {
+    "hinglish": "Kya aap apna poora naam bata sakte hain taaki hum aapki kundli taiyaar kar sakein?",
+    "hindi": "क्या आप अपना पूरा नाम बता सकते हैं ताकि हम आपकी कुंडली तैयार कर सकें?",
+    "english": "Could you please share your full name so we can prepare your birth chart?"
   },
   "birth.city.reprompt": {
     "hinglish": "Kripya apna janam sthan (shehar) dobara batayein.",

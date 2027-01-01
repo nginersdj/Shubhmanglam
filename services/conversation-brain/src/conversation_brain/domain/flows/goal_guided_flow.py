@@ -119,6 +119,47 @@ def has_complete_guided_birth_slots(profile: BirthProfile | None) -> bool:
     )
 
 
+def will_guided_readback_fire(
+    *,
+    profile: BirthProfile | None,
+    verified_slots: dict[str, Any],
+    location_match_type: str | None,
+) -> bool:
+    """Return True when verified slots plus profile satisfy guided read-back."""
+    effective_name = (
+        str(verified_slots.get("display_name") or "").strip()
+        or (profile.display_name or "").strip()
+        if profile is not None
+        else str(verified_slots.get("display_name") or "").strip()
+    )
+    effective_dob = verified_slots.get("birth_date") or (
+        profile.birth_date if profile is not None else None
+    )
+    effective_time = verified_slots.get("birth_time") or (
+        profile.birth_time if profile is not None else None
+    )
+    slot_place = str(
+        verified_slots.get("birthplace") or verified_slots.get("raw_birthplace") or ""
+    ).strip()
+    effective_place = (
+        slot_place or (profile.raw_birthplace or "").strip()
+        if profile is not None
+        else slot_place
+    )
+    has_coords = location_match_type == "exact" or (
+        profile is not None
+        and profile.latitude is not None
+        and profile.longitude is not None
+    )
+    return (
+        bool(effective_name)
+        and effective_dob is not None
+        and effective_time is not None
+        and bool(effective_place)
+        and has_coords
+    )
+
+
 def is_substantive_worry_text(text: str) -> bool:
     """Return True if a non-confirm/non-fix message looks like a real worry."""
     stripped = (text or "").strip()
@@ -230,8 +271,7 @@ def compute_must_ask_for(
         return "confirm_birth_details"
     if current_goal == "probe_worry":
         has_worry = bool(str(collected_slots.get("worry") or "").strip())
-        has_topic = _clean_non_general_topic(collected_slots.get("topic")) is not None
-        return None if (has_worry or has_topic) else "worry"
+        return None if has_worry else "worry"
     return None
 
 

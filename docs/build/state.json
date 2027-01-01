@@ -1,5 +1,5 @@
 {
-  "current_task": "C3.4",
+  "current_task": "C3.4-fix1",
   "phases": {
     "P0": { "status": "verified" },
     "P1": { "status": "verified" },
@@ -77,6 +77,7 @@
     "C3.1": { "status": "done", "round": 3, "base_commit": "6d85005d72773db457ba63eebc59e36102cd43f", "commit": "870e529825023dd152d6409f863c58d77c6198c7" },
     "C3.2": { "status": "done", "round": 3, "base_commit": "870e529825023dd152d6409f863c58d77c6198c7", "commit": "2ee8e92d17af47bc8e61014a1c4db2aec5e5d6cf" },
     "C3.3": { "status": "done", "round": 3, "base_commit": "2ee8e92d17af47bc8e61014a1c4db2aec5e5d6cf", "commit": "434589af15dd43ac7f20afd8adabeb8c0a1e97ef" },
-    "C3.4": { "status": "awaiting_commit", "round": 3, "base_commit": "434589af15dd43ac7f20afd8adabeb8c0a1e97ef" }
+    "C3.4": { "status": "done", "round": 3, "base_commit": "434589af15dd43ac7f20afd8adabeb8c0a1e97ef", "commit": "7c84c84249c341e6a1a754cb12049c075df340b9" },
+    "C3.4-fix1": { "status": "awaiting_commit", "round": 3, "base_commit": "7c84c84249c341e6a1a754cb12049c075df340b9" }
   }
 }

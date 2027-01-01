@@ -79,6 +79,7 @@
   "services/conversation-brain/tests/unit/test_c3_1_json_buttons_and_consent_unit.py": "a8ea0b9c5e029c6f60af525fe4e3fd644886ebdf86bbd88b04f33b78a1a1373e",
   "services/conversation-brain/tests/unit/test_c3_2_goal_guided_readback_unit.py": "40ba2272f4ec1d7a1e99504d546f3e907a08a26f05ea0c18b634509772adbfba",
   "services/conversation-brain/tests/unit/test_c3_3_probing_cap_and_trigger_unit.py": "eb4d1d477a27822ddd9edbd96f2b0380776b7cd65019e901cdfdfe27214e1020",
+  "services/conversation-brain/tests/unit/test_c3_4_fix1_verify_gaps_unit.py": "6df7d4bf294234b2312a8c4a23f606a7c55b04c5b4cc9404104ffa45fe94e26d",
   "services/conversation-brain/tests/unit/test_c3_4_topic_lock_and_dead_end_unit.py": "21df4d8e183f50bba8b49692ee1a89810fec5c6475d7eab6a49167573267db87",
   "services/conversation-brain/tests/unit/test_callbacks_delayed_flow_and_pii_unit.py": "5b6e2c678e272f0512f1dd6acae0b44a1857e6d8e3acf87c1642924aa1c561a9",
   "services/conversation-brain/tests/unit/test_copy_catalog_unit.py": "2eb68143f2bab05382648cd92986b39b73454aa6b4164c6d2fcab18992206de9",

@@ -36,6 +36,12 @@ This shard defines the monorepo Python workspace configuration, linting/typing/a
 - GitHub Actions workflow `CI` runs on `push` and `pull_request` with `contents: read` permission and `timeout-minutes: 15` on `ubuntu-latest`. [.github/workflows/ci.yml:1-13]
 - The `ci` job checks out the repo, installs `uv` and Python `3.13`, runs `uv sync --locked --all-groups`, runs `make lint`, starts only the `postgres` compose service with `--wait --wait-timeout 90`, runs `make test`, and dumps `postgres` logs if any step fails. [.github/workflows/ci.yml:11-37]
 
+### Root-level notes and operator commands
+- `BRAIN_RESPONSE_CHANGES.md` is a running change-notes file for conversation-brain replies in the `goal_guided` flow, not a spec; its header states no code was edited and directs later implementation through `/change`. [BRAIN_RESPONSE_CHANGES.md:1-5]
+- Its topics are JSON-driven interactive buttons, a mandatory birth-details read-back, a stuck `PENDING_CONFIRM` state, a loop that never triggers the free reading, and a recommended fix plan. Its "Current State" and root-cause statements are the notes' own and were not re-checked against code here. [BRAIN_RESPONSE_CHANGES.md:9-27] [BRAIN_RESPONSE_CHANGES.md:69-82] [BRAIN_RESPONSE_CHANGES.md:90-101] [BRAIN_RESPONSE_CHANGES.md:113-124] [BRAIN_RESPONSE_CHANGES.md:132-140]
+- `CONVERSATION_WALKTHROUGH.md` is a turn-by-turn map of a new Hinglish user's `goal_guided` conversation, naming the prompt or JSON template to edit for each reply, plus replies observed in the running app; it contains chat data from a real session. [CONVERSATION_WALKTHROUGH.md:1-4] [CONVERSATION_WALKTHROUGH.md:122-124]
+- `mycommands.txt` is an operator command scratchpad: a `psql` query listing recent `db_brain` users, a `DELETE` call to the `/v1/admin/users/` endpoint on port `8004`, `local-terminal-chat/chat.sh up`, `docker compose` rebuild and log commands, and sourcing `.env`. [mycommands.txt:1-14]
+
 ## 3. Public interface
 
 ### Makefile targets
@@ -63,7 +69,7 @@ This shard defines the monorepo Python workspace configuration, linting/typing/a
 ## 4. Data and state
 - Named Docker volume `pg_data` persists Postgres data at `/var/lib/postgresql`. [docker-compose.yml:11-12] [docker-compose.yml:319-320]
 - Named Docker volume `media_data` persists media storage at `/data/media`. [docker-compose.yml:40-41] [docker-compose.yml:319-321]
-- Docker bridge network `shubhmanglam_net` connects all 9 compose services. [docker-compose.yml:20-21] [docker-compose.yml:323-325]
+- Docker bridge network `shubhmanglam_net` connects all 9 compose services. [docker-compose.yml:20-21] [docker-compose.yml:51-52] [docker-compose.yml:84-85] [docker-compose.yml:118-119] [docker-compose.yml:154-155] [docker-compose.yml:196-197] [docker-compose.yml:241-242] [docker-compose.yml:272-273] [docker-compose.yml:316-317] [docker-compose.yml:323-325]
 - Logical Postgres databases created by `infra/postgres/init-dbs.sql`: `db_gateway`, `db_voice`, `db_llm`, `db_brain`, `db_astrology`, `db_orders`, `db_media`. [infra/postgres/init-dbs.sql:2-8]
 
 ## 5. Key flows
@@ -137,9 +143,9 @@ This shard defines the monorepo Python workspace configuration, linting/typing/a
 - `infra/tests/unit/test_scaffold.py`: `test_infra_1c_docker_compose_postgres_and_volumes`, `test_infra_3_pyproject_toml_workspace_and_tooling`, `test_infra_4_env_example_keys_and_no_live_secrets`, `test_infra_5_makefile_targets`, `test_infra_6_github_actions_ci_workflow`. [infra/tests/unit/test_scaffold.py:83-83] [infra/tests/unit/test_scaffold.py:155-155] [infra/tests/unit/test_scaffold.py:204-204] [infra/tests/unit/test_scaffold.py:230-230] [infra/tests/unit/test_scaffold.py:252-252]
 
 ## 10. Unknowns and gaps
-- NOT_IN_CODE: no deploy, publish, or release job exists in `.github/workflows/ci.yml`. searched: `grep "deploy|publish|release|push:" --path .github/workflows/ci.yml`
+- NOT_IN_CODE: no deploy, publish, or release job exists in `.github/workflows/ci.yml`. searched: `grep "deploy|publish|release" --path .github/workflows/ci.yml`
 - NOT_IN_CODE: CI does not run database migrations (`make migrate` / `alembic`). searched: `grep "migrate|alembic" --path .github/workflows/ci.yml`
-- NOT_IN_CODE: `shared` and `eval_cli` are not listed in `tool.importlinter.root_packages` and have no import-linter contracts in `pyproject.toml`. [pyproject.toml:91-93] searched: `grep "shared|eval_cli" --path pyproject.toml`
+- NOT_IN_CODE: `shared` and `eval_cli` are not listed in `tool.importlinter.root_packages` and have no import-linter contracts in `pyproject.toml`. [pyproject.toml:91-93] searched: `grep "root_packages.*(shared|eval_cli)" --path pyproject.toml`
 - UNKNOWN: runtime environment values supplied via `.env` or CI secrets (not read here) and whether `docker-compose.yml` defaults are overridden in deployment environments. [docker-compose.yml:6-10] [docker-compose.yml:298]
 - UNKNOWN: internal behavior of each service's Dockerfile and `/readyz` endpoint (documented in their respective service shards). [docker-compose.yml:26] [docker-compose.yml:46]
 - UNKNOWN: exact third-party behavior of actions/checkout@v4, astral-sh/setup-uv@v5, `uv`, `ruff`, `mypy`, `import-linter`, and `pytest`. [.github/workflows/ci.yml:16-24] [pyproject.toml:13-26]

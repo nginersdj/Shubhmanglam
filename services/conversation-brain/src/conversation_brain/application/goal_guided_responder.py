@@ -29,6 +29,7 @@ from conversation_brain.domain.flows.goal_guided_flow import (
     parse_goal_guided_output,
     validate_goal_guided_slots,
     validate_selected_buttons,
+    will_guided_readback_fire,
 )
 from conversation_brain.domain.persona_guardrails import evaluate_draft
 from conversation_brain.domain.prompts.registry import PromptKey, render_prompt
@@ -390,9 +391,23 @@ class GoalGuidedResponder:
             chart_facts=known_chart_facts,
             listed_prices=listed_prices,
         )
+        location_match_type = (
+            location_result.match_type if location_result is not None else None
+        )
+        readback_will_fire = will_guided_readback_fire(
+            profile=profile,
+            verified_slots=verified_slots,
+            location_match_type=location_match_type,
+        )
+        ambiguous_city_handoff = location_match_type == "ambiguous"
         effective_require_cta = require_cta and not (
-            parsed.goal_signal == "ready_for_confirm"
-            and brief.current_goal in ("collect_birth_details", "confirm_birth_details")
+            (
+                parsed.goal_signal == "ready_for_confirm"
+                and brief.current_goal
+                in ("collect_birth_details", "confirm_birth_details")
+                and readback_will_fire
+            )
+            or ambiguous_city_handoff
         )
         guardrail = evaluate_draft(
             parsed.reply_text,
