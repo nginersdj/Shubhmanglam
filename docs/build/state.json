@@ -1,5 +1,5 @@
 {
-  "current_task": "C4.15",
+  "current_task": null,
   "phases": {
     "P0": { "status": "verified" },
     "P1": { "status": "verified" },
@@ -15,7 +15,7 @@
     "C1": { "status": "verified" },
     "C2": { "status": "verified" },
     "C3": { "status": "verified" },
-    "C4": { "status": "in_progress" }
+    "C4": { "status": "verified" }
   },
   "tasks": {
     "0.1":  { "status": "done", "round": 2, "base_commit": "2ca66f79db9423f9ec8db0d35c15640d17a5f1be", "commit": "353b4bb4f753c0c45b4ebe35e887087591193971" },
@@ -81,20 +81,20 @@
     "C3.4": { "status": "done", "round": 3, "base_commit": "434589af15dd43ac7f20afd8adabeb8c0a1e97ef", "commit": "7c84c84249c341e6a1a754cb12049c075df340b9" },
     "C3.4-fix1": { "status": "done", "round": 3, "base_commit": "7c84c84249c341e6a1a754cb12049c075df340b9", "commit": "32bfddcb430264b4612568b02b3dfd88124980f6" },
     "C3.4-fix2": { "status": "done", "round": 3, "base_commit": "32bfddcb430264b4612568b02b3dfd88124980f6", "commit": "47b2336d8324ad9bd2cafb78217eb380553d3698" },
-    "C4.1":  { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.2":  { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.3":  { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.4":  { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.5":  { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.6":  { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.7":  { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.8":  { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.9":  { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.10": { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.11": { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.12": { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.13": { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.14": { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" },
-    "C4.15": { "status": "awaiting_commit", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6" }
+    "C4.1":  { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.2":  { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.3":  { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.4":  { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.5":  { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.6":  { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.7":  { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.8":  { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.9":  { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.10": { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.11": { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.12": { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.13": { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.14": { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" },
+    "C4.15": { "status": "done", "round": 1, "base_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6", "commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0" }
   }
 }

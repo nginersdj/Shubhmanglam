@@ -171,8 +171,8 @@
 
 *(Behaviour-preserving refactor; `requirements: []`. Details in `docs/build/changes/CHG-004/change.md` and `docs/build/phases/C4/card.md`.)*
 
-- [ ] **Task C4.1** — Record golden behaviour baseline on untouched code (no source edits).
-- [ ] **Task C4.2** — Delete approved unused code (Groups A & B; unlock 3 unit test fakes).
-- [ ] **Task C4.3–C4.14** — One task per hotspot, smallest risk first (`domain/rules.py`, `bootstrap.py`, `adapters/clients/`, `whatsapp/media.py` & `adapter.py`, `whatsapp/payloads.py`, `whatsapp/webhook.py`, `dispatch_outbox_use_case.py`, `fetch_voice_media_use_case.py`, `flush_burst_use_case.py`, `ingest_webhook_use_case.py`, `send_message_use_case.py`, `adapters/db/repositories.py`).
-- [ ] **Task C4.15** — Final check: `code_health.py --baseline ... --require ...`, golden recordings match, full unit+contract+integration tests (Postgres `:5433`), `make lint`, clean `git diff` on contracts and migrations, and human checks.
+- [x] **Task C4.1** — Record golden behaviour baseline on untouched code (no source edits).
+- [x] **Task C4.2** — Delete approved unused code (Groups A & B; unlock 3 unit test fakes).
+- [x] **Task C4.3–C4.14** — One task per hotspot, smallest risk first (`domain/rules.py`, `bootstrap.py`, `adapters/clients/`, `whatsapp/media.py` & `adapter.py`, `whatsapp/payloads.py`, `whatsapp/webhook.py`, `dispatch_outbox_use_case.py`, `fetch_voice_media_use_case.py`, `flush_burst_use_case.py`, `ingest_webhook_use_case.py`, `send_message_use_case.py`, `adapters/db/repositories.py`).
+- [x] **Task C4.15** — Final check: `code_health.py --baseline ... --require ...`, golden recordings match, full unit+contract+integration tests (Postgres `:5433`), `make lint`, clean `git diff` on contracts and migrations, and human checks.
   - **Acceptance Tests:** `CHG-004#1`, `CHG-004#2`, `CHG-004#3`, `CHG-004#4`.

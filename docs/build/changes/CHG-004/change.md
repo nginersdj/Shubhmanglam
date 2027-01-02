@@ -1,6 +1,6 @@
 # CHG-004: Refactor messaging-gateway service
 
-Status: planned
+Status: verified
 Size: Full
 Date: 2027-01-02
 

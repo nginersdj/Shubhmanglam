@@ -1,5 +1,5 @@
 {
- "created": "2027-01-01T22:47:11",
+ "created": "2027-01-02T11:56:15",
  "docs": {
   "00-overview": {
    "title": "Shubhmanglam v1 System Overview",
@@ -919,19 +919,22 @@
     "services/messaging-gateway/src/messaging_gateway/application/__init__.py": "f8c23d1e6f6373db39288ad62a1cc4eac0c8cb61",
     "services/messaging-gateway/src/messaging_gateway/application/_helpers.py": "540b3932f0abc118fa642d38ebcb26459bb07141",
     "services/messaging-gateway/src/messaging_gateway/application/admin_use_cases.py": "1eca2893af8e6aaf46cc2fbc31f9d492eae4ec88",
+    "services/messaging-gateway/src/messaging_gateway/application/burst_enqueue.py": "9fcc35004b4323dea39362d9d5754200a83a5558",
+    "services/messaging-gateway/src/messaging_gateway/application/burst_notifications.py": "8574aefc0f47806e52d35b30e81eddf63455e95a",
     "services/messaging-gateway/src/messaging_gateway/application/check_reachability_use_case.py": "63e3e5d56b447cfa1c237e892a3bde4e89e018c4",
-    "services/messaging-gateway/src/messaging_gateway/application/dispatch_outbox_use_case.py": "0f54fbd7dd37275893296822889ce63bc5fc640b",
+    "services/messaging-gateway/src/messaging_gateway/application/dispatch_outbox_use_case.py": "b62c29a5b92ca2cced218129ce3eee562819e6cf",
     "services/messaging-gateway/src/messaging_gateway/application/dto.py": "968ca05da22ac25171563249a683932092192362",
-    "services/messaging-gateway/src/messaging_gateway/application/fetch_voice_media_use_case.py": "7548ea2ded10c977b098d61a0086c7044212a1b3",
-    "services/messaging-gateway/src/messaging_gateway/application/flush_burst_use_case.py": "f7bb859e872da65b08627116aa008a696e79c0bd",
-    "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py": "0fedc5427c35e8f5ba58be705d8d3c55b78dc1f6",
+    "services/messaging-gateway/src/messaging_gateway/application/fetch_voice_media_use_case.py": "3208a0523ed88e3b0c7c3a59d392fdeeaf4ac478",
+    "services/messaging-gateway/src/messaging_gateway/application/flush_burst_use_case.py": "50412857ba4133e0bea233c6a9c99c93938056cc",
+    "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py": "7dbc66ce0f5b84b3bcda2f4304248ee6554410aa",
     "services/messaging-gateway/src/messaging_gateway/application/metrics.py": "9780fd63ba3a87a1da4cc5cd4e4127672c1a9365",
+    "services/messaging-gateway/src/messaging_gateway/application/outbound_delivery.py": "17dbc07dd6d805df5f8b7d386a0b8a8a919a80b1",
     "services/messaging-gateway/src/messaging_gateway/application/prune_records_use_case.py": "2b619a99f60908a125109678e5ea32ec8647844d",
-    "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py": "d241ce690d0b19aa72935112c77f1e1f7d1ff6f9",
+    "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py": "dad707d9b4080fcbc8300da9baeb26f6855bedd2",
     "services/messaging-gateway/src/messaging_gateway/application/show_activity_use_case.py": "f286a254386a82af413728bdb2b4eb3b09d5379b"
    },
    "verified": true,
-   "doc_sha1": "e611a46a5ab6240f148ba3db9a398ea3225afdc3"
+   "doc_sha1": "9525bb9abf1499497780ecda12ab09e71c06148c"
   },
   "modules/messaging-gateway-domain": {
    "title": "Messaging Gateway Domain & Ports",
@@ -945,15 +948,15 @@
     "services/messaging-gateway/src/messaging_gateway/domain/entities.py": "e6e0488ac4a2a6e242bc7930213538bed4bd1195",
     "services/messaging-gateway/src/messaging_gateway/domain/errors.py": "f3cd5a46a78c499a058db45e4c9ada3601f17548",
     "services/messaging-gateway/src/messaging_gateway/domain/messages.py": "5558d6338651378fbabb0d820b8334a3655b113d",
-    "services/messaging-gateway/src/messaging_gateway/domain/rules.py": "47c7a8d29526906466c369484e276a4387bea224",
-    "services/messaging-gateway/src/messaging_gateway/domain/state_machine.py": "f1c801f61e5898ba0b8625f3cc610e38732c8c8b",
+    "services/messaging-gateway/src/messaging_gateway/domain/rules.py": "0d92c3cad766e27ebf645f11b19eb8f385567404",
+    "services/messaging-gateway/src/messaging_gateway/domain/state_machine.py": "d4df2034791dda42a83fd92b22aa3ccc1d91eebc",
     "services/messaging-gateway/src/messaging_gateway/ports/__init__.py": "944524b09fae3205e2f34b6ef70dc3f55c8b2ca8",
     "services/messaging-gateway/src/messaging_gateway/ports/clients.py": "f37dda9fd959150eba8b53028907fc127dd15efd",
     "services/messaging-gateway/src/messaging_gateway/ports/providers.py": "adaa6ea97903d15af54184891144992c6e355562",
-    "services/messaging-gateway/src/messaging_gateway/ports/repositories.py": "e815f24121ebb38187d0767c7e857aa94106cf7c"
+    "services/messaging-gateway/src/messaging_gateway/ports/repositories.py": "ef0a728773e3d24d3751862cfaff9a7928361415"
    },
    "verified": true,
-   "doc_sha1": "91698348348df57b6e621ceeac4104744cafbfaf"
+   "doc_sha1": "3e6e532d856213200bcc50432bf864e754609ec8"
   },
   "modules/messaging-gateway-entry": {
    "title": "Messaging Gateway \u2014 Entry, API & Worker",
@@ -966,7 +969,7 @@
    ],
    "files": {
     "services/messaging-gateway/Dockerfile": "512fd62b826162c8f74aebae6e0939d740265ab9",
-    "services/messaging-gateway/README.md": "20babe46a03715603288dfc6e9e42e67ed081980",
+    "services/messaging-gateway/README.md": "1161fd4a57f17629f9c9349a6e9125bf3c8aea16",
     "services/messaging-gateway/alembic.ini": "ecf5051e2f6e2afd2ef11483418c263cffdbf62a",
     "services/messaging-gateway/pyproject.toml": "db4f3532e1403039db9080011b7ce17cddb78f93",
     "services/messaging-gateway/src/messaging_gateway/__init__.py": "e7e40a5d94b2a39c53df8785ad228cdedf95f9a7",
@@ -976,7 +979,7 @@
     "services/messaging-gateway/src/messaging_gateway/api/health_router.py": "b9ce34a4a35f555704143e9a15cd7bd8572fa93f",
     "services/messaging-gateway/src/messaging_gateway/api/router.py": "aba983c3c02e9655efbb7bae79a14361b44383dc",
     "services/messaging-gateway/src/messaging_gateway/api/schemas.py": "e69219adb624941cb592abf06d4e79ec0b79252d",
-    "services/messaging-gateway/src/messaging_gateway/bootstrap.py": "9fcd79774cb263fd0ab7d287a69c002fe06d6efb",
+    "services/messaging-gateway/src/messaging_gateway/bootstrap.py": "b2ea5799e1da83f9462164344424dbc1550066d0",
     "services/messaging-gateway/src/messaging_gateway/main.py": "885c8227a76971e46a859924176835b300420d24",
     "services/messaging-gateway/src/messaging_gateway/settings.py": "6128fa06c84a094a3a116781315c61dfe769db53",
     "services/messaging-gateway/src/messaging_gateway/worker/__init__.py": "0d0950441ffee850faaab31228f13411e74eac82",
@@ -984,7 +987,7 @@
     "services/messaging-gateway/src/messaging_gateway/worker/tasks.py": "4135acee9215cd3638377acba82ce5737d4d838e"
    },
    "verified": true,
-   "doc_sha1": "2d1dcb0d9eac47419a956b8fd2ec56d772d7224b"
+   "doc_sha1": "184829688838233ccf74b56411841f1af839c645"
   },
   "modules/orders-payments-adapters-1": {
    "title": "Orders-Payments Adapters (Schema, Defaults, Callbacks, Fake UoW)",
@@ -1320,6 +1323,6 @@
    "doc_sha1": "c02504e1323971ab4a164ac223aa8c54a93b2a68"
   }
  },
- "repo_commit": "662fc188dcfb933a6a8cbd524a541b1ad91c0ca6",
+ "repo_commit": "046e47a2c561db4ce384e38fee21a903a21fb9a0",
  "repo_dirty_at_index": true
 }

@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2027-01-02 046e47a C4 completed
+- files in this push: .agents/agents/refactor-analyst.md, .agents/skills/change/SKILL.md, .agents/skills/change/evals/behaviour-change-split/case.yaml, .agents/skills/change/evals/behaviour-change-split/graders/01-check.md, .agents/skills/change/evals/behaviour-change-split/prompt.md, .agents/skills/change/evals/refactor-picks-type/case.yaml, .agents/skills/change/evals/refactor-picks-type/graders/01-check.md, .agents/skills/change/evals/refactor-picks-type/prompt.md, .agents/skills/change/evals/stub-classes-not-done/case.yaml, .agents/skills/change/evals/stub-classes-not-done/graders/01-check.md, .agents/skills/change/evals/stub-classes-not-done/prompt.md, .agents/skills/change/references/lld-rules.md (+123 more)
+
 ## 2027-01-01 662fc18 C3 verified
 - files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-application-2.md, docs/build/changes/CHG-003/change.md, docs/build/phases/C3/verify.md, docs/build/state.json, docs/tech/DECISIONS.md
 
