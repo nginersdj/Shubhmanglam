@@ -19,6 +19,9 @@ For `docs/build/changes/CHG-NNN/change.md` with `Status: specs_updated`, this se
 - Finished tasks are not reopened or marked `stale`; the new tasks carry the change.
 - Add the phase to `state.json` as `todo`, with its tasks. Leave existing statuses alone.
 
+## A refactor change
+Follow the task order in step 5 of the change skill's `references/refactor.md`. The recording task comes first and every other task depends on it. Each hotspot task states its target (the `--require` argument) in the phase card, and carries it in `acceptance_tests` as a `CHG-NNN#n` id. `requirements` is `[]`.
+
 ## Read
 `BUILD.md`, the requirements inventory if there is one, `contracts/`, and for each task only the service doc sections needed to list its requirements and acceptance tests.
 

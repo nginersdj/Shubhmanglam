@@ -69,6 +69,11 @@
       "id": "C3",
       "title": "CHG-003: Goal-Guided Orchestrator Control, Reading Trigger & JSON-Driven Buttons",
       "depends_on": ["C2"]
+    },
+    {
+      "id": "C4",
+      "title": "CHG-004: Refactor messaging-gateway service",
+      "depends_on": ["P9", "C1"]
     }
   ],
   "tasks": [
@@ -1827,6 +1832,262 @@
         "CHG-003#4",
         "CHG-003#6"
       ]
+    },
+    {
+      "id": "C4.1",
+      "phase": "C4",
+      "title": "Record golden behaviour baseline for messaging-gateway (no source edits)",
+      "depends_on": ["C1.2-fix2"],
+      "folders": ["services/messaging-gateway/tests/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1"]
+    },
+    {
+      "id": "C4.2",
+      "phase": "C4",
+      "title": "Delete approved unused code in messaging-gateway (Groups A & B)",
+      "depends_on": ["C4.1"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.3",
+      "phase": "C4",
+      "title": "Decompose domain/rules.py::validate_config_patch",
+      "depends_on": ["C4.2"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.4",
+      "phase": "C4",
+      "title": "Decompose bootstrap.py::build_container",
+      "depends_on": ["C4.3"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.5",
+      "phase": "C4",
+      "title": "Consolidate HTTP helpers and decompose adapters/clients/",
+      "depends_on": ["C4.4"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.6",
+      "phase": "C4",
+      "title": "Decompose whatsapp/media.py and whatsapp/adapter.py",
+      "depends_on": ["C4.5"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.7",
+      "phase": "C4",
+      "title": "Decompose whatsapp/payloads.py",
+      "depends_on": ["C4.6"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.8",
+      "phase": "C4",
+      "title": "Decompose whatsapp/webhook.py",
+      "depends_on": ["C4.7"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.9",
+      "phase": "C4",
+      "title": "Decompose application/dispatch_outbox_use_case.py",
+      "depends_on": ["C4.8"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.10",
+      "phase": "C4",
+      "title": "Decompose application/fetch_voice_media_use_case.py",
+      "depends_on": ["C4.9"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.11",
+      "phase": "C4",
+      "title": "Decompose application/flush_burst_use_case.py (+ burst_notifications.py)",
+      "depends_on": ["C4.10"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.12",
+      "phase": "C4",
+      "title": "Decompose application/ingest_webhook_use_case.py (+ burst_enqueue.py)",
+      "depends_on": ["C4.11"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.13",
+      "phase": "C4",
+      "title": "Split application/send_message_use_case.py (+ outbound_delivery.py)",
+      "depends_on": ["C4.12"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.14",
+      "phase": "C4",
+      "title": "Split adapters/db/repositories.py (+ burst_repository.py, outbound_repositories.py)",
+      "depends_on": ["C4.13"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#4"]
+    },
+    {
+      "id": "C4.15",
+      "phase": "C4",
+      "title": "Final check of messaging-gateway refactor (code_health, recordings, full suite, lint, diff, human checks)",
+      "depends_on": ["C4.14"],
+      "folders": ["services/messaging-gateway/"],
+      "read": [
+        "docs/tech/00-baseline.md",
+        "docs/tech/01-code-architecture.md",
+        "docs/tech/02-orchestration.md",
+        "docs/tech/DECISIONS.md",
+        "docs/tech/services/messaging-gateway.md",
+        "docs/build/changes/CHG-004/change.md",
+        "docs/build/phases/C4/card.md"
+      ],
+      "requirements": [],
+      "acceptance_tests": ["CHG-004#1", "CHG-004#2", "CHG-004#3", "CHG-004#4"]
     }
   ],
   "deferred_requirements": {}

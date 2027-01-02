@@ -166,3 +166,13 @@
   - **Read:** `docs/build/changes/CHG-002/change.md`, `docs/tech/brain-refactor-blueprint.md`, `docs/tech/services/conversation-brain.md`, `docs/tech/contracts/api/conversation-brain.yaml`
   - **Deliverables:** Register `"ntf_"` in `libs/shared/src/shared/ids.py` (+ `test_ids.py`); add `outbound_notifications` directly into fresh `0001_initial_brain_schema.py` and `BrainUnitOfWork`; make `PaymentConfirmedUseCase` and `CreditsReleasedUseCase` (preserving `D-056`/`D-057` bidirectional `notified_released_holds` dedup) atomically enqueue `outbound_notifications` before external sends; add `OutboundNotificationUseCase` (`2s` poll, `60s` lease, `5s`→`300s` backoff, `Uncertain` → `delivered` + Ops alert); standardize `/v1/turns` and `/v1/callbacks/*` onto transport-agnostic `InboundEvent`; add dedicated `conversation_brain.worker_main` with bounded turn pool (`TURN_WORKER_CONCURRENCY=20`), reading bulkhead (`READING_CONCURRENCY=5`), adaptive `0.1s`–`1.0s` polling, DB pool `20+10` (`pool_pre_ping=True`), and `30s` `SIGTERM` drain + safe lease release; update `docker-compose.yml`, `tests/e2e/docker-compose.e2e.yml` (`conversation-brain` `ENABLE_WORKERS=false` + `conversation-brain-worker` with `stop_grace_period: 40s` and `depends_on: service_healthy`), `.env.example`, and all affected unit/contract/integration/E2E tests.
   - **Acceptance Tests:** `CHG-002#7`, `CHG-002#8`, `CHG-002#9`, `CHG-002#10`, `conversation-brain#30`, `conversation-brain#31`.
+
+### CHG-004 — Refactor `messaging-gateway` Service (`C4`, `D-095`)
+
+*(Behaviour-preserving refactor; `requirements: []`. Details in `docs/build/changes/CHG-004/change.md` and `docs/build/phases/C4/card.md`.)*
+
+- [ ] **Task C4.1** — Record golden behaviour baseline on untouched code (no source edits).
+- [ ] **Task C4.2** — Delete approved unused code (Groups A & B; unlock 3 unit test fakes).
+- [ ] **Task C4.3–C4.14** — One task per hotspot, smallest risk first (`domain/rules.py`, `bootstrap.py`, `adapters/clients/`, `whatsapp/media.py` & `adapter.py`, `whatsapp/payloads.py`, `whatsapp/webhook.py`, `dispatch_outbox_use_case.py`, `fetch_voice_media_use_case.py`, `flush_burst_use_case.py`, `ingest_webhook_use_case.py`, `send_message_use_case.py`, `adapters/db/repositories.py`).
+- [ ] **Task C4.15** — Final check: `code_health.py --baseline ... --require ...`, golden recordings match, full unit+contract+integration tests (Postgres `:5433`), `make lint`, clean `git diff` on contracts and migrations, and human checks.
+  - **Acceptance Tests:** `CHG-004#1`, `CHG-004#2`, `CHG-004#3`, `CHG-004#4`.

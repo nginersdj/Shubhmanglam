@@ -5,14 +5,54 @@ from __future__ import annotations
 import httpx
 
 from messaging_gateway.adapters.clients._http import (
-    post_json,
-    unpack_api_envelope,
+    build_internal_headers,
+    post_api_envelope,
 )
 from messaging_gateway.ports.clients import (
     MediaDownloadResult,
     MediaStoreResult,
     MediaTempLinkResult,
 )
+
+
+async def _download_attempt(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+) -> tuple[MediaDownloadResult, bool]:
+    """Execute one ephemeral media GET attempt, returning (result, retryable)."""
+    try:
+        resp = await client.get(url, headers=headers)
+    except (httpx.TimeoutException, httpx.NetworkError) as exc:
+        return (
+            MediaDownloadResult(
+                ok=False,
+                error_code="Storage Unavailable",
+                error_message=f"transport_error:{type(exc).__name__}",
+            ),
+            True,
+        )
+    if 200 <= resp.status_code < 300:
+        content_type = resp.headers.get("Content-Type")
+        return (
+            MediaDownloadResult(
+                ok=True,
+                data=resp.content,
+                content_type=(
+                    content_type.split(";")[0].strip() if content_type else None
+                ),
+            ),
+            False,
+        )
+    retryable = resp.status_code >= 500
+    return (
+        MediaDownloadResult(
+            ok=False,
+            error_code=("Storage Unavailable" if retryable else "Download Failed"),
+            error_message=f"http_{resp.status_code}",
+        ),
+        retryable,
+    )
 
 
 class HttpMediaStorageClient:
@@ -44,36 +84,25 @@ class HttpMediaStorageClient:
         trace_id: str,
     ) -> MediaStoreResult:
         url = f"{self._base_url}/v1/media"
-        headers = {
-            "X-Internal-Api-Key": self._internal_api_key,
-            "X-Caller-Service": self._caller_service,
-            "X-Idempotency-Key": idempotency_key,
-            "X-Trace-Id": trace_id,
-            "Content-Type": "application/json",
-        }
+        headers = build_internal_headers(
+            internal_api_key=self._internal_api_key,
+            caller_service=self._caller_service,
+            trace_id=trace_id,
+            idempotency_key=idempotency_key,
+        )
         payload: dict[str, str | None] = {
             "category": category,
             "source_url": source_url,
             "source_auth_header": source_auth_header,
             "file_type": file_type,
         }
-        try:
-            resp = await post_json(
-                http_client=self._http_client,
-                url=url,
-                json_body=payload,
-                headers=headers,
-                timeout_sec=self._timeout_sec,
-            )
-        except (httpx.TimeoutException, httpx.NetworkError) as exc:
-            return MediaStoreResult(
-                status="Storage Unavailable",
-                error_code="Storage Unavailable",
-                error_message=f"transport_error:{type(exc).__name__}",
-            )
-
-        status, data, error_code, error_message = unpack_api_envelope(
-            resp, fallback_status="Storage Unavailable"
+        status, data, error_code, error_message = await post_api_envelope(
+            http_client=self._http_client,
+            url=url,
+            json_body=payload,
+            headers=headers,
+            timeout_sec=self._timeout_sec,
+            fallback_status="Storage Unavailable",
         )
         if status == "Success":
             media_id = data.get("media_id")
@@ -94,29 +123,18 @@ class HttpMediaStorageClient:
         trace_id: str,
     ) -> MediaTempLinkResult:
         url = f"{self._base_url}/v1/media/{media_id}/temp-link"
-        headers = {
-            "X-Internal-Api-Key": self._internal_api_key,
-            "X-Caller-Service": self._caller_service,
-            "X-Trace-Id": trace_id,
-            "Content-Type": "application/json",
-        }
-        try:
-            resp = await post_json(
-                http_client=self._http_client,
-                url=url,
-                json_body={},
-                headers=headers,
-                timeout_sec=3.0,
-            )
-        except (httpx.TimeoutException, httpx.NetworkError) as exc:
-            return MediaTempLinkResult(
-                status="Storage Unavailable",
-                error_code="Storage Unavailable",
-                error_message=f"transport_error:{type(exc).__name__}",
-            )
-
-        status, data, error_code, error_message = unpack_api_envelope(
-            resp, fallback_status="Storage Unavailable"
+        headers = build_internal_headers(
+            internal_api_key=self._internal_api_key,
+            caller_service=self._caller_service,
+            trace_id=trace_id,
+        )
+        status, data, error_code, error_message = await post_api_envelope(
+            http_client=self._http_client,
+            url=url,
+            json_body={},
+            headers=headers,
+            timeout_sec=3.0,
+            fallback_status="Storage Unavailable",
         )
         if status == "Success":
             download_url = data.get("download_url")
@@ -138,54 +156,22 @@ class HttpMediaStorageClient:
         download_url: str,
         trace_id: str,
     ) -> MediaDownloadResult:
-        headers = {
-            "X-Internal-Api-Key": self._internal_api_key,
-            "X-Caller-Service": self._caller_service,
-            "X-Trace-Id": trace_id,
-        }
+        headers = build_internal_headers(
+            internal_api_key=self._internal_api_key,
+            caller_service=self._caller_service,
+            trace_id=trace_id,
+            json_content=False,
+        )
         owns_client = self._http_client is None
         client = self._http_client or httpx.AsyncClient(timeout=3.0)
-        last_error = "download_failed"
         try:
             for attempt in range(2):
-                try:
-                    resp = await client.get(download_url, headers=headers)
-                except (httpx.TimeoutException, httpx.NetworkError) as exc:
-                    last_error = f"transport_error:{type(exc).__name__}"
-                    if attempt == 0:
-                        continue
-                    return MediaDownloadResult(
-                        ok=False,
-                        error_code="Storage Unavailable",
-                        error_message=last_error,
-                    )
-                if 200 <= resp.status_code < 300:
-                    content_type = resp.headers.get("Content-Type")
-                    return MediaDownloadResult(
-                        ok=True,
-                        data=resp.content,
-                        content_type=(
-                            content_type.split(";")[0].strip() if content_type else None
-                        ),
-                    )
-                last_error = f"http_{resp.status_code}"
-                if resp.status_code >= 500 and attempt == 0:
-                    continue
-                return MediaDownloadResult(
-                    ok=False,
-                    error_code=(
-                        "Storage Unavailable"
-                        if resp.status_code >= 500
-                        else "Download Failed"
-                    ),
-                    error_message=last_error,
+                result, retryable = await _download_attempt(
+                    client, download_url, headers
                 )
+                if not retryable or attempt == 1:
+                    return result
+            raise RuntimeError("download retry loop exited unexpectedly")
         finally:
             if owns_client:
                 await client.aclose()
-
-        return MediaDownloadResult(
-            ok=False,
-            error_code="Storage Unavailable",
-            error_message=last_error,
-        )

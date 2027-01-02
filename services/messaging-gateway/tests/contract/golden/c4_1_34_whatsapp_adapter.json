@@ -1,0 +1,510 @@
+{
+  "img_nocap": {
+    "failure_reason": null,
+    "provider_message_id": "wamid.i2",
+    "status": "Accepted"
+  },
+  "img_ok": {
+    "failure_reason": null,
+    "provider_message_id": "wamid.i1",
+    "status": "Accepted"
+  },
+  "interactives": [
+    {
+      "failure_reason": null,
+      "provider_message_id": "wamid.ib",
+      "status": "Accepted"
+    },
+    {
+      "failure_reason": null,
+      "provider_message_id": "wamid.il",
+      "status": "Accepted"
+    },
+    {
+      "failure_reason": null,
+      "provider_message_id": "wamid.ic",
+      "status": "Accepted"
+    },
+    {
+      "failure_reason": null,
+      "provider_message_id": "wamid.if",
+      "status": "Accepted"
+    },
+    {
+      "failure_reason": null,
+      "provider_message_id": "wamid.if2",
+      "status": "Accepted"
+    }
+  ],
+  "requests": [
+    {
+      "auth": "Bearer tok_secret",
+      "method": "GET",
+      "url": "https://graph.test/v21.0/m_0"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "method": "GET",
+      "url": "https://graph.test/v21.0/m_1"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "method": "GET",
+      "url": "https://graph.test/v21.0/m_2"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "method": "GET",
+      "url": "https://graph.test/v21.0/m_3"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "method": "GET",
+      "url": "https://graph.test/v21.0/m_4"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "method": "GET",
+      "url": "https://graph.test/v21.0/m_5"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "method": "GET",
+      "url": "https://graph.test/v21.0/m_6"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "method": "GET",
+      "url": "https://graph.test/v21.0/m_7"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "messaging_product": "whatsapp",
+        "text": {
+          "body": "hi"
+        },
+        "to": "9198",
+        "type": "text"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "messaging_product": "whatsapp",
+        "text": {
+          "body": "bad_2xx"
+        },
+        "to": "9198",
+        "type": "text"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "messaging_product": "whatsapp",
+        "text": {
+          "body": "no_id_2xx"
+        },
+        "to": "9198",
+        "type": "text"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "messaging_product": "whatsapp",
+        "text": {
+          "body": "http_400"
+        },
+        "to": "9198",
+        "type": "text"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "messaging_product": "whatsapp",
+        "text": {
+          "body": "timeout"
+        },
+        "to": "9198",
+        "type": "text"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "content_type_prefix": "multipart/form-data",
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/media"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "audio": {
+          "id": "wa_up_1"
+        },
+        "messaging_product": "whatsapp",
+        "to": "9198",
+        "type": "audio"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "content_type_prefix": "multipart/form-data",
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/media"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "image": {
+          "caption": "cap",
+          "id": "wa_up_2"
+        },
+        "messaging_product": "whatsapp",
+        "to": "9198",
+        "type": "image"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "content_type_prefix": "multipart/form-data",
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/media"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "image": {
+          "id": "wa_up_3"
+        },
+        "messaging_product": "whatsapp",
+        "to": "9198",
+        "type": "image"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "content_type_prefix": "multipart/form-data",
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/media"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "content_type_prefix": "multipart/form-data",
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/media"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "content_type_prefix": "multipart/form-data",
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/media"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "content_type_prefix": "multipart/form-data",
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/media"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "interactive": {
+          "action": {
+            "buttons": [
+              {
+                "reply": {
+                  "id": "b1",
+                  "title": "Yes"
+                },
+                "type": "reply"
+              }
+            ]
+          },
+          "body": {
+            "text": "B"
+          },
+          "type": "button"
+        },
+        "messaging_product": "whatsapp",
+        "to": "9198",
+        "type": "interactive"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "interactive": {
+          "action": {
+            "button": "Open",
+            "sections": [
+              {
+                "rows": [
+                  {
+                    "description": "D",
+                    "id": "r1",
+                    "title": "Row"
+                  }
+                ]
+              }
+            ]
+          },
+          "body": {
+            "text": "L"
+          },
+          "type": "list"
+        },
+        "messaging_product": "whatsapp",
+        "to": "9198",
+        "type": "interactive"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "interactive": {
+          "action": {
+            "name": "cta_url",
+            "parameters": {
+              "display_text": "Go",
+              "url": "https://example.com"
+            }
+          },
+          "body": {
+            "text": "C"
+          },
+          "type": "cta_url"
+        },
+        "messaging_product": "whatsapp",
+        "to": "9198",
+        "type": "interactive"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "interactive": {
+          "action": {
+            "name": "flow",
+            "parameters": {
+              "flow_action_payload": {
+                "data": {
+                  "k": "v"
+                },
+                "screen": "S1"
+              },
+              "flow_cta": "Start",
+              "flow_id": "f1",
+              "flow_message_version": "3",
+              "flow_token": "ft"
+            }
+          },
+          "body": {
+            "text": "F"
+          },
+          "type": "flow"
+        },
+        "messaging_product": "whatsapp",
+        "to": "9198",
+        "type": "interactive"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "interactive": {
+          "action": {
+            "name": "flow",
+            "parameters": {
+              "flow_cta": "Go",
+              "flow_id": "f2",
+              "flow_message_version": "3"
+            }
+          },
+          "body": {
+            "text": "Fmin"
+          },
+          "type": "flow"
+        },
+        "messaging_product": "whatsapp",
+        "to": "9198",
+        "type": "interactive"
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "message_id": "wamid.1",
+        "messaging_product": "whatsapp",
+        "status": "read",
+        "typing_indicator": {
+          "type": "text"
+        }
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "message_id": "wamid.2",
+        "messaging_product": "whatsapp",
+        "status": "read",
+        "typing_indicator": {
+          "type": "text"
+        }
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    },
+    {
+      "auth": "Bearer tok_secret",
+      "json": {
+        "message_id": "wamid.3",
+        "messaging_product": "whatsapp",
+        "status": "read",
+        "typing_indicator": {
+          "type": "text"
+        }
+      },
+      "method": "POST",
+      "url": "https://graph.test/v21.0/12345/messages"
+    }
+  ],
+  "resolves": [
+    {
+      "error_code": null,
+      "ok": true,
+      "retryable": false,
+      "source": {
+        "auth": "Bearer tok_secret",
+        "mime": "audio/ogg",
+        "url": "https://cdn.wa/audio/1"
+      }
+    },
+    {
+      "error_code": "http_404",
+      "ok": false,
+      "retryable": false,
+      "source": null
+    },
+    {
+      "error_code": "http_429",
+      "ok": false,
+      "retryable": false,
+      "source": null
+    },
+    {
+      "error_code": "http_500",
+      "ok": false,
+      "retryable": true,
+      "source": null
+    },
+    {
+      "error_code": "ReadTimeout",
+      "ok": false,
+      "retryable": true,
+      "source": null
+    },
+    {
+      "error_code": "InvalidURL",
+      "ok": false,
+      "retryable": false,
+      "source": null
+    },
+    {
+      "error_code": "invalid_json",
+      "ok": false,
+      "retryable": false,
+      "source": null
+    },
+    {
+      "error_code": "missing_media_url",
+      "ok": false,
+      "retryable": false,
+      "source": null
+    }
+  ],
+  "send_texts": [
+    {
+      "failure_reason": null,
+      "provider_message_id": "wamid.t1",
+      "status": "Accepted"
+    },
+    {
+      "failure_reason": null,
+      "provider_message_id": null,
+      "status": "Accepted"
+    },
+    {
+      "failure_reason": null,
+      "provider_message_id": null,
+      "status": "Accepted"
+    },
+    {
+      "failure_reason": "http_400",
+      "provider_message_id": null,
+      "status": "Failed"
+    },
+    {
+      "failure_reason": "transport_error:ReadTimeout",
+      "provider_message_id": null,
+      "status": "Uncertain"
+    }
+  ],
+  "upload_fails": [
+    {
+      "failure_reason": "media_upload_failed",
+      "provider_message_id": null,
+      "status": "Failed"
+    },
+    {
+      "failure_reason": "media_upload_failed",
+      "provider_message_id": null,
+      "status": "Failed"
+    },
+    {
+      "failure_reason": "media_upload_failed",
+      "provider_message_id": null,
+      "status": "Failed"
+    },
+    {
+      "failure_reason": "media_upload_failed",
+      "provider_message_id": null,
+      "status": "Failed"
+    }
+  ],
+  "voice_ok": {
+    "failure_reason": null,
+    "provider_message_id": "wamid.v1",
+    "status": "Accepted"
+  }
+}

@@ -29,10 +29,10 @@ The repository uses a `uv` workspace targeting Python `>=3.13,<3.14` with Makefi
 ## 3. Quality gates and architecture contracts
 | Tool | Key configuration | Source |
 | :--- | :--- | :--- |
-| `ruff` | `target-version = "py313"`, `line-length = 88`, `select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]` | [pyproject.toml:48-62] |
-| `mypy` | `python_version = "3.13"`, `strict = true`, `explicit_package_bases = true`, `namespace_packages = true` | [pyproject.toml:67-72] |
-| `importlinter` | Two `forbidden` contracts per service across all 7 packages (`domain` pure; `application` isolated from adapters and frameworks), plus WhatsApp provider isolation in `messaging_gateway` | [pyproject.toml:91-309] |
-| `pytest` | `addopts = ["--import-mode=importlib"]`, `asyncio_mode = "auto"`, `asyncio_default_fixture_loop_scope = "function"`, `norecursedirs` excludes `.agents`, `docs`, `prds`, caches | [pyproject.toml:311-324] |
+| `ruff` | `target-version = "py313"`, `line-length = 88`, `select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]` | [pyproject.toml:48-63] |
+| `mypy` | `python_version = "3.13"`, `strict = true`, `explicit_package_bases = true`, `namespace_packages = true` | [pyproject.toml:68-73] |
+| `importlinter` | Two `forbidden` contracts per service across all 7 packages (`domain` pure; `application` isolated from adapters and frameworks), plus WhatsApp provider isolation in `messaging_gateway` | [pyproject.toml:93-311] |
+| `pytest` | `addopts = ["--import-mode=importlib"]`, `asyncio_mode = "auto"`, `asyncio_default_fixture_loop_scope = "function"`, `norecursedirs` excludes `.agents`, `docs`, `prds`, caches | [pyproject.toml:313-326] |
 
 ## 4. Docker Compose topology
 | Service | Host port | Container port | Healthcheck | Dependencies | Source |

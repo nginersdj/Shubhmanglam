@@ -1,0 +1,424 @@
+{
+  "alerts": [
+    {
+      "category": "media_storage_inbound_error",
+      "context": {
+        "channel_user_id": "***0002",
+        "error_code": "Storage Unavailable",
+        "retryable": null,
+        "trace_id": "trc_brs_nomed",
+        "turn_id": "trn_brs_nomed"
+      },
+      "message": "missing_provider_media_id",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_inbound_error",
+      "context": {
+        "channel_user_id": "****",
+        "error_code": "UNKNOWN_CHANNEL",
+        "retryable": false,
+        "trace_id": "trc_brs_unkch",
+        "turn_id": "trn_brs_unkch"
+      },
+      "message": "unregistered_channel:telegram",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_inbound_error",
+      "context": {
+        "channel_user_id": "***0003",
+        "error_code": "http_503",
+        "retryable": true,
+        "trace_id": "trc_brs_r1",
+        "turn_id": "trn_brs_r1"
+      },
+      "message": "resolve_failed:http_503",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_inbound_error",
+      "context": {
+        "channel_user_id": "***0004",
+        "error_code": "http_404",
+        "retryable": false,
+        "trace_id": "trc_brs_r2",
+        "turn_id": "trn_brs_r2"
+      },
+      "message": "resolve_failed:http_404",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_inbound_error",
+      "context": {
+        "channel_user_id": "***0005",
+        "error_code": "Storage Unavailable",
+        "retryable": null,
+        "trace_id": "trc_brs_stfail",
+        "turn_id": "trn_brs_stfail"
+      },
+      "message": "disk_full",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_inbound_error",
+      "context": {
+        "channel_user_id": "***0006",
+        "error_code": "Storage Unavailable",
+        "retryable": null,
+        "trace_id": "trc_brs_stexc",
+        "turn_id": "trn_brs_stexc"
+      },
+      "message": "fetch_error:RuntimeError",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_inbound_error",
+      "context": {
+        "channel_user_id": "***0005",
+        "error_code": "Storage Unavailable",
+        "retryable": null,
+        "trace_id": "trc_brs_repeat",
+        "turn_id": "trn_brs_repeat"
+      },
+      "message": "disk_full_repeat",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_inbound_error",
+      "context": {
+        "channel_user_id": "****",
+        "error_code": "Storage Unavailable",
+        "retryable": null,
+        "trace_id": "trc_unknown",
+        "turn_id": null
+      },
+      "message": "missing_burst_buffer",
+      "service": "messaging-gateway",
+      "severity": "error"
+    }
+  ],
+  "buffers": [
+    {
+      "burst_id": "brs_ok",
+      "channel": "whatsapp",
+      "channel_user_id": "919300000001",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 18.0,
+      "status": "collecting",
+      "trace_id": "trc_brs_ok",
+      "turn_id": "trn_brs_ok",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_nomed",
+      "channel": "whatsapp",
+      "channel_user_id": "919300000002",
+      "failure_reason": "voice_store_error",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 18.0,
+      "status": "failed",
+      "trace_id": "trc_brs_nomed",
+      "turn_id": "trn_brs_nomed",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_unkch",
+      "channel": "telegram",
+      "channel_user_id": "tg_1",
+      "failure_reason": "voice_store_error",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 18.0,
+      "status": "failed",
+      "trace_id": "trc_brs_unkch",
+      "turn_id": "trn_brs_unkch",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_r1",
+      "channel": "whatsapp",
+      "channel_user_id": "919300000003",
+      "failure_reason": "voice_store_error",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 18.0,
+      "status": "failed",
+      "trace_id": "trc_brs_r1",
+      "turn_id": "trn_brs_r1",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_r2",
+      "channel": "whatsapp",
+      "channel_user_id": "919300000004",
+      "failure_reason": "voice_store_error",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 18.0,
+      "status": "failed",
+      "trace_id": "trc_brs_r2",
+      "turn_id": "trn_brs_r2",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_stfail",
+      "channel": "whatsapp",
+      "channel_user_id": "919300000005",
+      "failure_reason": "voice_store_error",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 18.0,
+      "status": "failed",
+      "trace_id": "trc_brs_stfail",
+      "turn_id": "trn_brs_stfail",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_stexc",
+      "channel": "whatsapp",
+      "channel_user_id": "919300000006",
+      "failure_reason": "voice_store_error",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 18.0,
+      "status": "failed",
+      "trace_id": "trc_brs_stexc",
+      "turn_id": "trn_brs_stexc",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_repeat",
+      "channel": "whatsapp",
+      "channel_user_id": "919300000005",
+      "failure_reason": "voice_store_error",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 18.0,
+      "status": "failed",
+      "trace_id": "trc_brs_repeat",
+      "turn_id": "trn_brs_repeat",
+      "voice_count": 1
+    }
+  ],
+  "claimed_batches": [
+    5,
+    4
+  ],
+  "claimed_count": 9,
+  "items": [
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": "med_ok_1",
+      "burst_id": "brs_ok",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_ok",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "voice",
+      "provider_media_id": "wa_med_1",
+      "provider_message_id": "wamid.v.ok",
+      "text": null
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_nomed",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_nomed",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "failed",
+      "original_modality": "voice",
+      "provider_media_id": null,
+      "provider_message_id": "wamid.v.nomed",
+      "text": null
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_unkch",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_unkch",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "failed",
+      "original_modality": "voice",
+      "provider_media_id": "tg_med_1",
+      "provider_message_id": "tg.v.1",
+      "text": null
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_r1",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_r1",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "failed",
+      "original_modality": "voice",
+      "provider_media_id": "res_retryable",
+      "provider_message_id": "wamid.v.r1",
+      "text": null
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_r2",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_r2",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "failed",
+      "original_modality": "voice",
+      "provider_media_id": "res_nonretry",
+      "provider_message_id": "wamid.v.r2",
+      "text": null
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_stfail",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_stfail",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "failed",
+      "original_modality": "voice",
+      "provider_media_id": "wa_med_fail",
+      "provider_message_id": "wamid.v.stfail",
+      "text": null
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_stexc",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_stexc",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "failed",
+      "original_modality": "voice",
+      "provider_media_id": "wa_med_exc",
+      "provider_message_id": "wamid.v.stexc",
+      "text": null
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_repeat",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_repeat",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "failed",
+      "original_modality": "voice",
+      "provider_media_id": "wa_med_repeat",
+      "provider_message_id": "wamid.v.repeat",
+      "text": null
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_missing",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_missing",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "failed",
+      "original_modality": "voice",
+      "provider_media_id": "wa_med_missing",
+      "provider_message_id": "wamid.v.missing",
+      "text": null
+    }
+  ],
+  "media_calls": [
+    {
+      "category": "user_voice_notes",
+      "file_type": "audio/ogg",
+      "idempotency_key": "whatsapp-voice:wamid.v.ok",
+      "op": "store_media_from_url",
+      "source_auth_header": "Bearer fake-token",
+      "source_url": "https://fake.whatsapp.test/media/wa_med_1",
+      "trace_id": "trc_brs_ok"
+    },
+    {
+      "category": "user_voice_notes",
+      "file_type": "audio/ogg",
+      "idempotency_key": "whatsapp-voice:wamid.v.stfail",
+      "op": "store_media_from_url",
+      "source_auth_header": "Bearer fake-token",
+      "source_url": "https://fake.whatsapp.test/media/wa_med_fail",
+      "trace_id": "trc_brs_stfail"
+    },
+    {
+      "category": "user_voice_notes",
+      "file_type": "audio/ogg",
+      "idempotency_key": "whatsapp-voice:wamid.v.stexc",
+      "op": "store_media_from_url",
+      "source_auth_header": "Bearer fake-token",
+      "source_url": "https://fake.whatsapp.test/media/wa_med_exc",
+      "trace_id": "trc_brs_stexc"
+    },
+    {
+      "category": "user_voice_notes",
+      "file_type": "audio/ogg",
+      "idempotency_key": "whatsapp-voice:wamid.v.repeat",
+      "op": "store_media_from_url",
+      "source_auth_header": "Bearer fake-token",
+      "source_url": "https://fake.whatsapp.test/media/wa_med_repeat",
+      "trace_id": "trc_brs_repeat"
+    }
+  ],
+  "resolve_calls": [
+    "wa_med_1",
+    "res_retryable",
+    "res_nonretry",
+    "wa_med_fail",
+    "wa_med_exc",
+    "wa_med_repeat"
+  ],
+  "sent_texts": [
+    [
+      "919300000002",
+      "I had trouble receiving your voice note. Please try sending it again or type your message."
+    ],
+    [
+      "919300000003",
+      "I had trouble receiving your voice note. Please try sending it again or type your message."
+    ],
+    [
+      "919300000004",
+      "I had trouble receiving your voice note. Please try sending it again or type your message."
+    ],
+    [
+      "919300000005",
+      "I had trouble receiving your voice note. Please try sending it again or type your message."
+    ],
+    [
+      "919300000006",
+      "I had trouble receiving your voice note. Please try sending it again or type your message."
+    ]
+  ]
+}

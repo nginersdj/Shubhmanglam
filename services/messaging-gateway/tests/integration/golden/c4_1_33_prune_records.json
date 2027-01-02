@@ -1,0 +1,55 @@
+{
+  "first_counts": {
+    "burst_buffers": 1,
+    "callback_outbox": 2,
+    "inbound_dedup_records": 1,
+    "outbound_messages": 1
+  },
+  "second_counts": {
+    "burst_buffers": 0,
+    "callback_outbox": 0,
+    "inbound_dedup_records": 0,
+    "outbound_messages": 0
+  },
+  "surviving": {
+    "burst_buffers": [
+      {
+        "burst_id": "brs_new_done",
+        "status": "completed"
+      },
+      {
+        "burst_id": "brs_old_collect",
+        "status": "collecting"
+      }
+    ],
+    "burst_items": [
+      {
+        "burst_id": "brs_new_done",
+        "id": "bit_new_done"
+      },
+      {
+        "burst_id": "brs_old_collect",
+        "id": "bit_old_collect"
+      }
+    ],
+    "callback_outbox": [
+      {
+        "event_id": "evt_new_del",
+        "status": "delivered"
+      },
+      {
+        "event_id": "evt_old_pen",
+        "status": "pending"
+      }
+    ],
+    "inbound_dedup_records": [
+      "wamid.new6"
+    ],
+    "outbound_messages": [
+      {
+        "message_id": "msg_new89",
+        "status": "Accepted"
+      }
+    ]
+  }
+}

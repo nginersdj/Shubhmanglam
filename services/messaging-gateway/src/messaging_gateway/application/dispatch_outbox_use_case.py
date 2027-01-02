@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from shared.alerts import AlertPayload, AlertSink
 from shared.logging import bind_log_context, get_logger
 
 from messaging_gateway.domain.rules import compute_outbox_backoff_sec
-from messaging_gateway.ports.clients import ConversationBrainClient
-from messaging_gateway.ports.repositories import WorkerGatewayUnitOfWork
+from messaging_gateway.ports.clients import (
+    BrainDeliveryResult,
+    ConversationBrainClient,
+)
+from messaging_gateway.ports.repositories import (
+    OutboxEventLike,
+    WorkerGatewayUnitOfWork,
+)
 
 logger = get_logger("messaging_gateway.dispatch_outbox")
 
@@ -60,80 +67,83 @@ class DispatchOutboxUseCase:
                 turn_id=event.turn_id,
             )
 
-            dead_lettered = False
-            error_msg = result.error_message or f"http_{result.status_code}"
-            next_attempts = event.attempts + 1
-            after_now = self._clock()
-
-            async with self._uow_factory() as uow:
-                if result.ok:
-                    await uow.outbox.mark_delivered(event.event_id)
-                elif result.permanent_error or next_attempts >= self._max_attempts:
-                    await uow.outbox.mark_dead_letter(
-                        event.event_id,
-                        attempts=next_attempts,
-                        last_error=error_msg,
-                    )
-                    dead_lettered = True
-                else:
-                    backoff = compute_outbox_backoff_sec(next_attempts)
-                    await uow.outbox.mark_retry(
-                        event.event_id,
-                        attempts=next_attempts,
-                        run_at=after_now + timedelta(seconds=backoff),
-                        last_error=error_msg,
-                    )
-                await uow.commit()
-
-            if result.ok:
-                logger.info(
-                    "outbox_delivered",
-                    trace_id=event.trace_id,
-                    turn_id=event.turn_id,
-                    event_id=event.event_id,
-                    event_type=event.event_type,
-                    status="delivered",
-                )
-            elif dead_lettered:
-                logger.error(
-                    "outbox_dead_letter",
-                    trace_id=event.trace_id,
-                    turn_id=event.turn_id,
-                    event_id=event.event_id,
-                    event_type=event.event_type,
-                    attempts=next_attempts,
-                    error=error_msg,
-                    status="dead_letter",
-                )
-                if self._alert_sink is not None:
-                    await self._alert_sink.emit(
-                        AlertPayload(
-                            service="messaging-gateway",
-                            severity="critical",
-                            category="brain_callback_dead_letter",
-                            message=(
-                                f"Callback outbox dead-lettered for "
-                                f"{event.event_type}: {error_msg}"
-                            ),
-                            context={
-                                "event_id": event.event_id,
-                                "event_type": event.event_type,
-                                "trace_id": event.trace_id,
-                                "turn_id": event.turn_id,
-                                "attempts": next_attempts,
-                            },
-                        )
-                    )
-            else:
-                logger.warning(
-                    "outbox_retry_scheduled",
-                    trace_id=event.trace_id,
-                    turn_id=event.turn_id,
-                    event_id=event.event_id,
-                    event_type=event.event_type,
-                    attempts=next_attempts,
-                    error=error_msg,
-                    status="pending",
-                )
+            await self._settle_event(event, result)
 
         return len(claimed)
+
+    async def _record_delivery_outcome(
+        self, event: OutboxEventLike, result: BrainDeliveryResult
+    ) -> tuple[bool, int, str]:
+        """Persist delivery success, retry backoff, or dead-letter transition."""
+        dead_lettered = False
+        error_msg = result.error_message or f"http_{result.status_code}"
+        next_attempts = event.attempts + 1
+        after_now = self._clock()
+
+        async with self._uow_factory() as uow:
+            if result.ok:
+                await uow.outbox.mark_delivered(event.event_id)
+            elif result.permanent_error or next_attempts >= self._max_attempts:
+                await uow.outbox.mark_dead_letter(
+                    event.event_id,
+                    attempts=next_attempts,
+                    last_error=error_msg,
+                )
+                dead_lettered = True
+            else:
+                backoff = compute_outbox_backoff_sec(next_attempts)
+                await uow.outbox.mark_retry(
+                    event.event_id,
+                    attempts=next_attempts,
+                    run_at=after_now + timedelta(seconds=backoff),
+                    last_error=error_msg,
+                )
+            await uow.commit()
+
+        return dead_lettered, next_attempts, error_msg
+
+    async def _settle_event(
+        self, event: OutboxEventLike, result: BrainDeliveryResult
+    ) -> None:
+        """Record delivery outcome, emit structured logs, and alert on dead-letter."""
+        dead_lettered, next_attempts, error_msg = await self._record_delivery_outcome(
+            event, result
+        )
+        log_fields: dict[str, Any] = {
+            "trace_id": event.trace_id,
+            "turn_id": event.turn_id,
+            "event_id": event.event_id,
+            "event_type": event.event_type,
+        }
+
+        if result.ok:
+            logger.info("outbox_delivered", **log_fields, status="delivered")
+        elif dead_lettered:
+            logger.error(
+                "outbox_dead_letter",
+                **log_fields,
+                attempts=next_attempts,
+                error=error_msg,
+                status="dead_letter",
+            )
+            if self._alert_sink is not None:
+                await self._alert_sink.emit(
+                    AlertPayload(
+                        service="messaging-gateway",
+                        severity="critical",
+                        category="brain_callback_dead_letter",
+                        message=(
+                            f"Callback outbox dead-lettered for "
+                            f"{event.event_type}: {error_msg}"
+                        ),
+                        context={**log_fields, "attempts": next_attempts},
+                    )
+                )
+        else:
+            logger.warning(
+                "outbox_retry_scheduled",
+                **log_fields,
+                attempts=next_attempts,
+                error=error_msg,
+                status="pending",
+            )

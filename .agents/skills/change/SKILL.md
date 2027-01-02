@@ -1,6 +1,6 @@
 ---
 name: change
-description: Front door for any change to the built project. Understands a request or bug report in plain words, asks non-technical questions, writes a change PRD, updates the specs and hands over to planning and /next. Use when the user says /change, "I want to change", "add a feature", "make it do X", "this is not working", "fix this bug", or wants to continue an unfinished change.
+description: Front door for any change to the built project. Understands a request or bug report in plain words, asks non-technical questions, writes a change PRD, updates the specs and hands over to planning and /next. Use when the user says /change, "I want to change", "add a feature", "make it do X", "this is not working", "fix this bug", "refactor", "remove redundant or unused code", "clean up or simplify this service", "make it follow SOLID / LLD", or wants to continue an unfinished change.
 ---
 
 # Change request
@@ -21,6 +21,9 @@ Look for `docs/build/changes/CHG-*/change.md`. If one has a `Status:` other than
 
 If `state.json` shows a task in the middle of work (any status except `todo` and `done`), ask: finish it first (recommended), or park it and do the change now. Parking keeps its status. Ask the user to commit its files first, so two pieces of work do not mix.
 
+## Refactor requests
+If the request is to remove redundant code or improve design while behaviour stays the same, follow `references/refactor.md`: it replaces steps 1-5. If it also asks for different behaviour (a feature or flow removed, a new default), say so and make that its own change with the steps below, done before the refactor.
+
 ## 1. Understand
 Restate the request in one or two plain sentences. Then invoke the `change-analyst` subagent with the request in the user's own words and any answers so far. Do not read the code yourself; the analyst's short report keeps this chat clear.
 
@@ -38,7 +41,7 @@ Propose one and let the user confirm.
 - **Small:** one service, one task, easy to undo. Examples: a reply's wording, one bug where the code disagrees with the spec.
 - **Full:** everything else.
 
-Always **Full** if it touches money or credits, safety, personal data, a contract, the database shape, a new dependency or external service, or more than one service. If a Small change later turns out to need any of these, stop and size it again.
+Always **Full** for a refactor, and if it touches money or credits, safety, personal data, a contract, the database shape, a new dependency or external service, or more than one service. If a Small change later turns out to need any of these, stop and size it again.
 
 ## 4. Change PRD
 Create `docs/build/changes/CHG-NNN/change.md` (next free number) from `references/change-template.md`, with `Status: draft`. Small changes keep each section to a few lines. Explain it to the user in plain words, including which approved tests will have to change. On approval set `Status: approved`.

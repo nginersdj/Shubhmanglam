@@ -382,12 +382,6 @@ class _FakeBurstRepo:
         )
         return buf, items
 
-    async def has_pending_voice_items(self, burst_id: str) -> bool:
-        return any(
-            it.burst_id == burst_id and it.media_fetch_status == "pending"
-            for it in self._state.items
-        )
-
     async def claim_due_bursts(
         self,
         *,
@@ -638,13 +632,6 @@ class _FakeConfigRepo:
         self._state = state
 
     async def get_all(self) -> dict[str, Any]:
-        return dict(self._state.config)
-
-    async def set_many(
-        self, updates: dict[str, Any], updated_by: str
-    ) -> dict[str, Any]:
-        _ = updated_by
-        self._state.config.update(updates)
         return dict(self._state.config)
 
 

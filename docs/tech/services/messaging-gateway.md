@@ -81,9 +81,12 @@ services/messaging-gateway/
 │   │   └── schemas.py                   # Pydantic DTOs (ConfigDict(extra="ignore"))
 │   ├── application/                     # CALLER / USE CASE LAYER
 │   │   ├── ingest_webhook_use_case.py   # Dedup, gating, voice Store Media, burst enqueue, status callbacks
+│   │   ├── burst_enqueue.py             # Burst buffer creation and item enqueue helpers
 │   │   ├── flush_burst_use_case.py      # Settled burst -> parallel STT -> enqueue turn to Brain
+│   │   ├── burst_notifications.py       # Burst notice/alert and stuck-voice notification helpers
 │   │   ├── dispatch_outbox_use_case.py  # Deliver user.turn.received & message.delivery.updated to Brain
 │   │   ├── send_message_use_case.py     # Window check, ephemeral media relay, WhatsApp send, fallback
+│   │   ├── outbound_delivery.py         # Envelope, media download, provider dispatch, fallback helpers
 │   │   ├── show_activity_use_case.py    # Mark read + typing indicator
 │   │   ├── check_reachability_use_case.py
 │   │   ├── admin_use_cases.py           # Config, blocklist, allowlist, metrics
@@ -101,6 +104,8 @@ services/messaging-gateway/
 │   │   ├── db/
 │   │   │   ├── models.py                # SQLAlchemy 2.1 ORM models for db_gateway
 │   │   │   ├── repositories.py
+│   │   │   ├── burst_repository.py
+│   │   │   ├── outbound_repositories.py
 │   │   │   └── uow.py
 │   │   ├── clients/
 │   │   │   ├── media_storage_client.py  # httpx client -> http://media-storage:8007

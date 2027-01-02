@@ -1,0 +1,269 @@
+{
+  "buffers": [
+    {
+      "burst_id": "<BRS_1>",
+      "channel": "whatsapp",
+      "channel_user_id": "919111111111",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 12.0,
+      "status": "collecting",
+      "trace_id": "<TRC_1>",
+      "turn_id": "<TRN_1>",
+      "voice_count": 0
+    },
+    {
+      "burst_id": "<BRS_2>",
+      "channel": "whatsapp",
+      "channel_user_id": "919222222222",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 6.0,
+      "status": "collecting",
+      "trace_id": "<TRC_2>",
+      "turn_id": "<TRN_2>",
+      "voice_count": 0
+    },
+    {
+      "burst_id": "<BRS_3>",
+      "channel": "whatsapp",
+      "channel_user_id": "919555555555",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 6.0,
+      "status": "collecting",
+      "trace_id": "<TRC_3>",
+      "turn_id": "<TRN_3>",
+      "voice_count": 0
+    },
+    {
+      "burst_id": "<BRS_4>",
+      "channel": "whatsapp",
+      "channel_user_id": "919666666666",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 6.0,
+      "status": "collecting",
+      "trace_id": "<TRC_4>",
+      "turn_id": "<TRN_4>",
+      "voice_count": 0
+    }
+  ],
+  "dedup_keys": [
+    [
+      "whatsapp",
+      "wamid.act1"
+    ],
+    [
+      "whatsapp",
+      "wamid.alw1"
+    ],
+    [
+      "whatsapp",
+      "wamid.blk1"
+    ],
+    [
+      "whatsapp",
+      "wamid.dup1"
+    ],
+    [
+      "whatsapp",
+      "wamid.p1"
+    ],
+    [
+      "whatsapp",
+      "wamid.p2"
+    ],
+    [
+      "whatsapp",
+      "wamid.tst1"
+    ],
+    [
+      "whatsapp",
+      "wamid.unl1"
+    ]
+  ],
+  "items": [
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "<BRS_1>",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "<BIT_1>",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "text",
+      "provider_media_id": null,
+      "provider_message_id": "wamid.dup1",
+      "text": "hello duplicate check"
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "<BRS_2>",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "<BIT_2>",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "text",
+      "provider_media_id": null,
+      "provider_message_id": "wamid.alw1",
+      "text": "allowed user message here"
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "<BRS_3>",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "<BIT_3>",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "text",
+      "provider_media_id": null,
+      "provider_message_id": "wamid.act1",
+      "text": "active session continues normally"
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "<BRS_4>",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "<BIT_4>",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "text",
+      "provider_media_id": null,
+      "provider_message_id": "wamid.tst1",
+      "text": "tester bypasses global pause"
+    }
+  ],
+  "metrics": {
+    "bursts_flushed": 0,
+    "inbound_blocked": 1,
+    "inbound_deduped": 1,
+    "inbound_paused": 2,
+    "inbound_received": 6,
+    "outbound_accepted": 0,
+    "outbound_failed": 0,
+    "outbound_uncertain": 0,
+    "outbound_window_closed": 0,
+    "stt_failed": 0,
+    "stt_succeeded": 0
+  },
+  "responses": {
+    "active": [
+      200,
+      {
+        "status": "Success"
+      }
+    ],
+    "blocked": [
+      200,
+      {
+        "status": "Success"
+      }
+    ],
+    "dup_1": [
+      200,
+      {
+        "status": "Success"
+      }
+    ],
+    "dup_2": [
+      200,
+      {
+        "status": "Success"
+      }
+    ],
+    "listed": [
+      200,
+      {
+        "status": "Success"
+      }
+    ],
+    "pause_1": [
+      200,
+      {
+        "status": "Success"
+      }
+    ],
+    "pause_2": [
+      200,
+      {
+        "status": "Success"
+      }
+    ],
+    "tester": [
+      200,
+      {
+        "status": "Success"
+      }
+    ],
+    "unlisted": [
+      200,
+      {
+        "status": "Success"
+      }
+    ]
+  },
+  "sent_texts": [
+    [
+      "919444444444",
+      "We are briefly paused for maintenance. Please message again shortly."
+    ]
+  ],
+  "sessions": {
+    "whatsapp:919111111111": {
+      "channel": "whatsapp",
+      "channel_user_id": "919111111111",
+      "last_activity_at": "2027-01-02T10:00:00Z",
+      "last_inbound_at": "2027-01-02T10:00:00Z",
+      "last_inbound_provider_msg_id": "wamid.dup1",
+      "updated_at_delta_sec": 0.0
+    },
+    "whatsapp:919222222222": {
+      "channel": "whatsapp",
+      "channel_user_id": "919222222222",
+      "last_activity_at": "2027-01-02T10:00:00Z",
+      "last_inbound_at": "2027-01-02T10:00:00Z",
+      "last_inbound_provider_msg_id": "wamid.alw1",
+      "updated_at_delta_sec": 0.0
+    },
+    "whatsapp:919444444444": {
+      "channel": "whatsapp",
+      "channel_user_id": "919444444444",
+      "last_activity_at": null,
+      "last_inbound_at": "2027-01-02T10:01:00Z",
+      "last_inbound_provider_msg_id": "wamid.p2",
+      "updated_at_delta_sec": 60.0
+    },
+    "whatsapp:919555555555": {
+      "channel": "whatsapp",
+      "channel_user_id": "919555555555",
+      "last_activity_at": "2027-01-02T10:00:00Z",
+      "last_inbound_at": "2027-01-02T10:00:00Z",
+      "last_inbound_provider_msg_id": "wamid.act1",
+      "updated_at_delta_sec": 0.0
+    },
+    "whatsapp:919666666666": {
+      "channel": "whatsapp",
+      "channel_user_id": "919666666666",
+      "last_activity_at": "2027-01-02T10:00:00Z",
+      "last_inbound_at": "2027-01-02T10:00:00Z",
+      "last_inbound_provider_msg_id": "wamid.tst1",
+      "updated_at_delta_sec": 0.0
+    }
+  }
+}

@@ -1,0 +1,106 @@
+{
+  "bad_mode_err": "Unsupported GATEWAY_WHATSAPP__MODE: 'bogus' (expected 'real' or 'fake')",
+  "brain": [
+    {
+      "error_message": null,
+      "ok": true,
+      "permanent_error": false,
+      "status_code": 200
+    },
+    {
+      "error_message": "http_429",
+      "ok": false,
+      "permanent_error": false,
+      "status_code": 429
+    },
+    {
+      "error_message": "http_400",
+      "ok": false,
+      "permanent_error": true,
+      "status_code": 400
+    },
+    {
+      "error_message": "transport_error:ConnectError",
+      "ok": false,
+      "permanent_error": false,
+      "status_code": 0
+    }
+  ],
+  "empty_reg_channels": [],
+  "media": {
+    "dl_404": [
+      false,
+      "Download Failed",
+      "http_404"
+    ],
+    "dl_ok": [
+      true,
+      {
+        "__bytes_utf8__": "abc"
+      },
+      "audio/ogg"
+    ],
+    "dl_timeout": [
+      false,
+      "Storage Unavailable",
+      "transport_error:ReadTimeout"
+    ],
+    "store_err": [
+      "Storage Unavailable",
+      "transport_error:ConnectError"
+    ],
+    "store_ok": [
+      "Success",
+      "med_1"
+    ],
+    "temp_err": [
+      "Not Found",
+      "NOT_FOUND",
+      "gone"
+    ],
+    "temp_ok": [
+      "Success",
+      "http://ms/d",
+      "audio/ogg"
+    ]
+  },
+  "unknown_metric_snapshot": {
+    "bursts_flushed": 0,
+    "inbound_blocked": 0,
+    "inbound_deduped": 0,
+    "inbound_paused": 0,
+    "inbound_received": 0,
+    "outbound_accepted": 0,
+    "outbound_failed": 0,
+    "outbound_uncertain": 0,
+    "outbound_window_closed": 0,
+    "stt_failed": 0,
+    "stt_succeeded": 0
+  },
+  "voice": [
+    {
+      "audio_duration_sec": 1.5,
+      "detected_language": "en",
+      "error_code": null,
+      "error_message": null,
+      "status": "Success",
+      "transcript": "hi"
+    },
+    {
+      "audio_duration_sec": null,
+      "detected_language": null,
+      "error_code": "Provider Failed / Retry Exhausted",
+      "error_message": "invalid_json_http_502",
+      "status": "Provider Failed / Retry Exhausted",
+      "transcript": null
+    },
+    {
+      "audio_duration_sec": null,
+      "detected_language": null,
+      "error_code": "Provider Failed / Retry Exhausted",
+      "error_message": "transport_error:ConnectError",
+      "status": "Provider Failed / Retry Exhausted",
+      "transcript": null
+    }
+  ]
+}

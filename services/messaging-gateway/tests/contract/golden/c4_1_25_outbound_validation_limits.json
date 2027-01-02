@@ -1,0 +1,313 @@
+{
+  "provider_send_count": 0,
+  "results": {
+    "button_bad_id": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "buttons[0].id must be 1..256 chars"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "button_long_title": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "buttons[0].title must be 1..20 chars"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "buttons_4": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "buttons must contain between 1 and 3 items"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "cta_long_display": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "cta_display_text must be 1..20 chars"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "cta_non_https": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "cta_url must be a valid https:// URL"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "empty_text": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "text must not be empty"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "flow_empty_cta": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "flow_form requires non-empty flow_cta"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "flow_empty_id": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "flow_form requires non-empty flow_id"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "image_caption_1025": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "caption must not exceed 1024 characters"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "image_no_media": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "image message requires media_id"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "interactive_empty_body": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "interactive body_text must not be empty"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "interactive_missing": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "interactive message requires interactive object"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "list_11_items": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "list_items must contain between 1 and 10 items"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "list_bad_button_text": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "list_button_text must be 1..20 chars"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "list_bad_item_id": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "list_items[0].id must be 1..200 chars"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "list_long_item_title": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "list_items[0].title must be 1..24 chars"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "malformed_dto_422": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {
+            "errors": [
+              {
+                "ctx": {
+                  "expected": "'text', 'voice', 'image' or 'interactive'"
+                },
+                "loc": [
+                  "body",
+                  "message_type"
+                ],
+                "msg": "Input should be 'text', 'voice', 'image' or 'interactive'",
+                "type": "literal_error"
+              }
+            ]
+          },
+          "message": "Request validation failed"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 422
+    },
+    "text_4097": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "text must not exceed 4096 characters"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "unknown_channel": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "UNKNOWN_CHANNEL",
+          "details": null,
+          "message": "Unknown channel: unknown"
+        },
+        "schema_version": "1.0",
+        "status": "Not Found",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 404
+    },
+    "voice_fallback_4097": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "fallback_text must not exceed 4096 characters"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    },
+    "voice_no_media": {
+      "body": {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "voice message requires media_id"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 400
+    }
+  }
+}

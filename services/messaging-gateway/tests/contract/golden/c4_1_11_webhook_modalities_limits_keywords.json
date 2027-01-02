@@ -1,0 +1,137 @@
+{
+  "buffers": [
+    {
+      "burst_id": "<BRS_1>",
+      "channel": "whatsapp",
+      "channel_user_id": "919100000004",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 12.0,
+      "status": "collecting",
+      "trace_id": "<TRC_1>",
+      "turn_id": "<TRN_1>",
+      "voice_count": 0
+    },
+    {
+      "burst_id": "<BRS_2>",
+      "channel": "whatsapp",
+      "channel_user_id": "919100000005",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 12.0,
+      "status": "collecting",
+      "trace_id": "<TRC_1>",
+      "turn_id": "<TRN_2>",
+      "voice_count": 0
+    },
+    {
+      "burst_id": "<BRS_3>",
+      "channel": "whatsapp",
+      "channel_user_id": "919100000006",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 12.0,
+      "status": "collecting",
+      "trace_id": "<TRC_1>",
+      "turn_id": "<TRN_3>",
+      "voice_count": 0
+    }
+  ],
+  "items": [
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "<BRS_1>",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "<BIT_1>",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "text",
+      "provider_media_id": null,
+      "provider_message_id": "w.3000",
+      "text": "<LEN:3000>"
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "<BRS_2>",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "<BIT_2>",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "text",
+      "provider_media_id": null,
+      "provider_message_id": "w.stop",
+      "text": "STOP"
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "<BRS_3>",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "<BIT_3>",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "text",
+      "provider_media_id": null,
+      "provider_message_id": "w.human",
+      "text": "human"
+    }
+  ],
+  "metrics": {
+    "bursts_flushed": 0,
+    "inbound_blocked": 0,
+    "inbound_deduped": 0,
+    "inbound_paused": 0,
+    "inbound_received": 11,
+    "outbound_accepted": 0,
+    "outbound_failed": 0,
+    "outbound_uncertain": 0,
+    "outbound_window_closed": 0,
+    "stt_failed": 0,
+    "stt_succeeded": 0
+  },
+  "notice_error_paths": [
+    {
+      "buffers": 0,
+      "mode": "failed",
+      "result": {
+        "processed": 1,
+        "status": "Success"
+      }
+    },
+    {
+      "buffers": 0,
+      "mode": "raise",
+      "result": {
+        "processed": 1,
+        "status": "Success"
+      }
+    }
+  ],
+  "response": [
+    200,
+    {
+      "status": "Success"
+    }
+  ],
+  "sent_texts": [
+    [
+      "919100000002",
+      "I can only read text and voice messages right now. Please type or send a voice note."
+    ],
+    [
+      "919100000003",
+      "Your message is a bit too long. Please shorten it to under 3,000 characters and send again."
+    ]
+  ]
+}

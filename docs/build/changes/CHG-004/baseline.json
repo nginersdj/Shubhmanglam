@@ -1,0 +1,174 @@
+{
+ "files": 55,
+ "findings": {
+  "big_file": {
+   "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py",
+    "value": 904
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py",
+    "value": 549
+   }
+  },
+  "complex": {
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py::_validate_interactive": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py:72",
+    "value": 19
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py::build_interactive_payload": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py:166",
+    "value": 11
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py::validate_whatsapp_outbound": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py:24",
+    "value": 12
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/webhook.py::_parse_interactive_payload": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/webhook.py:70",
+    "value": 12
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/webhook.py::parse_whatsapp_webhook": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/webhook.py:255",
+    "value": 16
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/fetch_voice_media_use_case.py::FetchVoiceMediaUseCase.execute_once": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/fetch_voice_media_use_case.py:63",
+    "value": 14
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/flush_burst_use_case.py::FlushBurstUseCase._process_burst": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/flush_burst_use_case.py:140",
+    "value": 12
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py::IngestWebhookUseCase._handle_inbound": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py:216",
+    "value": 13
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py::SendMessageUseCase.execute": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py:109",
+    "value": 11
+   },
+   "services/messaging-gateway/src/messaging_gateway/domain/rules.py::validate_config_patch": {
+    "at": "services/messaging-gateway/src/messaging_gateway/domain/rules.py:169",
+    "value": 14
+   }
+  },
+  "duplicate": {},
+  "long_function": {
+   "services/messaging-gateway/src/messaging_gateway/adapters/clients/media_storage_client.py::HttpMediaStorageClient.download_temp_bytes": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/clients/media_storage_client.py:135",
+    "value": 57
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/clients/media_storage_client.py::HttpMediaStorageClient.store_media_from_url": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/clients/media_storage_client.py:36",
+    "value": 53
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/clients/voice_speech_client.py::HttpVoiceSpeechClient.transcribe": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/clients/voice_speech_client.py:32",
+    "value": 58
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py::SqlAlchemyBurstRepository.claim_due_bursts": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py:398",
+    "value": 77
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/adapter.py::WhatsAppAdapter._post_message_payload": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/adapter.py:117",
+    "value": 53
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/media.py::resolve_whatsapp_media_download": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/media.py:30",
+    "value": 73
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py::_validate_interactive": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py:72",
+    "value": 60
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py::build_interactive_payload": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/payloads.py:166",
+    "value": 93
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/webhook.py::_parse_inbound_message": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/webhook.py:142",
+    "value": 74
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/webhook.py::_parse_interactive_payload": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/providers/whatsapp/webhook.py:70",
+    "value": 70
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/dispatch_outbox_use_case.py::DispatchOutboxUseCase.execute_once": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/dispatch_outbox_use_case.py:42",
+    "value": 98
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/fetch_voice_media_use_case.py::FetchVoiceMediaUseCase.execute_once": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/fetch_voice_media_use_case.py:63",
+    "value": 168
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/flush_burst_use_case.py::FlushBurstUseCase._process_burst": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/flush_burst_use_case.py:140",
+    "value": 156
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/flush_burst_use_case.py::FlushBurstUseCase.sweep_stuck_voice": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/flush_burst_use_case.py:318",
+    "value": 59
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py::IngestWebhookUseCase._enqueue_burst_item": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py:145",
+    "value": 70
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py::IngestWebhookUseCase._handle_delivery_status": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py:87",
+    "value": 57
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py::IngestWebhookUseCase._handle_inbound": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/ingest_webhook_use_case.py:216",
+    "value": 170
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py::SendMessageUseCase._fetch_and_send_media": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py:380",
+    "value": 78
+   },
+   "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py::SendMessageUseCase.execute": {
+    "at": "services/messaging-gateway/src/messaging_gateway/application/send_message_use_case.py:109",
+    "value": 167
+   },
+   "services/messaging-gateway/src/messaging_gateway/bootstrap.py::build_container": {
+    "at": "services/messaging-gateway/src/messaging_gateway/bootstrap.py:111",
+    "value": 126
+   }
+  },
+  "noop": {},
+  "stub_class": {},
+  "test_only": {
+   "services/messaging-gateway/src/messaging_gateway/domain/errors.py::WebhookChallengeUnsupportedError": {
+    "at": "services/messaging-gateway/src/messaging_gateway/domain/errors.py:59",
+    "value": 1
+   }
+  },
+  "unused": {
+   "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py::SqlAlchemyBurstRepository.has_pending_voice_items": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py:387",
+    "value": 1
+   },
+   "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py::SqlAlchemyConfigRepository.set_many": {
+    "at": "services/messaging-gateway/src/messaging_gateway/adapters/db/repositories.py:797",
+    "value": 1
+   },
+   "services/messaging-gateway/src/messaging_gateway/domain/state_machine.py::can_transition_burst": {
+    "at": "services/messaging-gateway/src/messaging_gateway/domain/state_machine.py:52",
+    "value": 1
+   },
+   "services/messaging-gateway/src/messaging_gateway/ports/repositories.py::ConfigRepository.set_many": {
+    "at": "services/messaging-gateway/src/messaging_gateway/ports/repositories.py:192",
+    "value": 1
+   },
+   "services/messaging-gateway/src/messaging_gateway/ports/repositories.py::WorkerBurstRepository.has_pending_voice_items": {
+    "at": "services/messaging-gateway/src/messaging_gateway/ports/repositories.py:81",
+    "value": 1
+   }
+  }
+ },
+ "paths": [
+  "services/messaging-gateway/src"
+ ],
+ "total_lines": 7091
+}

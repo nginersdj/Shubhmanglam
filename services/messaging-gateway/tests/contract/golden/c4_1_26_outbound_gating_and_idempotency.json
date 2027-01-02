@@ -1,0 +1,131 @@
+{
+  "blocked": [
+    200,
+    {
+      "data": {
+        "message_id": "<MSG_1>",
+        "provider_message_id": null,
+        "used_text_fallback": false
+      },
+      "error": {
+        "code": "Blocked",
+        "message": "Recipient is blocked"
+      },
+      "schema_version": "1.0",
+      "status": "Failed",
+      "trace_id": "trc_golden_fixed"
+    }
+  ],
+  "closed_abs": [
+    200,
+    {
+      "data": {
+        "message_id": "<MSG_3>",
+        "provider_message_id": null,
+        "used_text_fallback": false
+      },
+      "error": {
+        "code": "Window Closed",
+        "message": "24-hour customer service window is closed"
+      },
+      "schema_version": "1.0",
+      "status": "Window Closed",
+      "trace_id": "trc_golden_fixed"
+    }
+  ],
+  "closed_exp": [
+    200,
+    {
+      "data": {
+        "message_id": "<MSG_2>",
+        "provider_message_id": null,
+        "used_text_fallback": false
+      },
+      "error": {
+        "code": "Window Closed",
+        "message": "24-hour customer service window is closed"
+      },
+      "schema_version": "1.0",
+      "status": "Window Closed",
+      "trace_id": "trc_golden_fixed"
+    }
+  ],
+  "metrics": {
+    "bursts_flushed": 0,
+    "inbound_blocked": 0,
+    "inbound_deduped": 0,
+    "inbound_paused": 0,
+    "inbound_received": 0,
+    "outbound_accepted": 1,
+    "outbound_failed": 1,
+    "outbound_uncertain": 0,
+    "outbound_window_closed": 2,
+    "stt_failed": 0,
+    "stt_succeeded": 0
+  },
+  "paused_ok": [
+    200,
+    {
+      "data": {
+        "message_id": "<MSG_4>",
+        "provider_message_id": "wamid.fake.1",
+        "used_text_fallback": false
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Accepted",
+      "trace_id": "trc_golden_fixed"
+    }
+  ],
+  "pending": [
+    409,
+    {
+      "data": null,
+      "error": {
+        "code": "IDEMPOTENCY_CONFLICT",
+        "details": null,
+        "message": "A request with this idempotency key is already in flight"
+      },
+      "schema_version": "1.0",
+      "status": "Conflict",
+      "trace_id": "trc_golden_fixed"
+    }
+  ],
+  "replay_json": [
+    200,
+    {
+      "data": {
+        "message_id": "msg_prev_1",
+        "provider_message_id": "wamid.prev.1",
+        "used_text_fallback": false
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Accepted",
+      "trace_id": "trc_prev_1"
+    }
+  ],
+  "replay_nojson": [
+    200,
+    {
+      "data": {
+        "message_id": "msg_prev_2",
+        "provider_message_id": null,
+        "used_text_fallback": false
+      },
+      "error": {
+        "code": "http_400",
+        "message": "http_400"
+      },
+      "schema_version": "1.0",
+      "status": "Failed",
+      "trace_id": "trc_prev_2"
+    }
+  ],
+  "sent_texts": [
+    [
+      "919800000004",
+      "hi"
+    ]
+  ]
+}

@@ -28,6 +28,9 @@ UNKNOWN: `astrology-kundli` — no direct unit tests were found for `seconds_unt
 UNKNOWN: `astrology-kundli` — external library behaviour of `swisseph` (`calc_ut`, `houses_ex`, `julday`).
 UNKNOWN: `conversation-brain` — individual column definitions and foreign-key constraints inside `0001_initial_brain_schema.py` were not documented line-by-line in the adapter shard.
 UNKNOWN: `conversation-brain` — SQLAlchemy `AsyncSession` / `async_sessionmaker` pooling and isolation-level runtime settings depend on the composition root wiring.
+UNKNOWN: `conversation-brain` — `GOAL_GUIDED` and `GOAL_GUIDED_OUTPUT_SCHEMA` are defined in `schemas.py` and mapped in `registry.py`, but omitted from `prompts/__init__.py` `__all__`.
+UNKNOWN: `conversation-brain` — no `hindi` or `english` translations are populated in `gates.json`, `payments.json`, `probing.json`, or 33 of 38 keys of `birth.json` (runtime falls back to `hinglish`).
+UNKNOWN: `conversation-brain` — client, provider, and repository `Protocol` ports do not specify HTTP paths, timeouts, retry policies, locking, or lease semantics (defined in adapter implementations).
 UNKNOWN: `orders-payments` — runtime discount evaluation logic is absent in v1 (`DiscountEngine` docstring cites `D-021`).
 UNKNOWN: `orders-payments` — default expiry duration and secret source for approval tokens are passed in by callers rather than enforced inside `approval_token.py`.
 UNKNOWN: `orders-payments` — absolute hold ceiling value is passed in by callers rather than defined inside `ledger_rules.py`.
@@ -35,4 +38,6 @@ UNKNOWN: `voice-speech` — exact vendor request/response schemas and SLA semant
 UNKNOWN: `voice-speech` — runtime `ffmpeg`/`ffprobe` binary version and codec availability in the deployment image (invoked via subprocess without version checks).
 UNKNOWN: `libs/shared` — no retry, backoff, circuit-breaker, or rate-limiting logic exists in `libs/shared/src` (each service implements its own resilience policies).
 UNKNOWN: `platform` — runtime environment values supplied via `.env` or CI secrets outside `docker-compose.yml` defaults.
+UNKNOWN: `platform` — `shared` and `eval_cli` are not listed in `tool.importlinter.root_packages` and have no `import-linter` contracts in `pyproject.toml`.
+UNKNOWN: `platform` — CI does not run database migrations (`make migrate` / `alembic`) and defines no deploy, publish, or release job.
 UNKNOWN: Third-party library internals (`fastapi`, `pydantic`, `sqlalchemy`, `httpx`, `structlog`, `uv`, `ruff`, `mypy`, `import-linter`, `pytest`) beyond the arguments passed at call sites.

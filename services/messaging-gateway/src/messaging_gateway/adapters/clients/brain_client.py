@@ -6,7 +6,10 @@ from typing import Any
 
 import httpx
 
-from messaging_gateway.adapters.clients._http import post_json
+from messaging_gateway.adapters.clients._http import (
+    build_internal_headers,
+    post_json,
+)
 from messaging_gateway.ports.clients import BrainDeliveryResult
 
 
@@ -39,15 +42,13 @@ class HttpConversationBrainClient:
     ) -> BrainDeliveryResult:
         path = target_path if target_path.startswith("/") else f"/{target_path}"
         url = f"{self._base_url}{path}"
-        headers = {
-            "X-Internal-Api-Key": self._internal_api_key,
-            "X-Caller-Service": self._caller_service,
-            "X-Trace-Id": trace_id,
-            "X-Idempotency-Key": event_id,
-            "Content-Type": "application/json",
-        }
-        if turn_id is not None:
-            headers["X-Turn-Id"] = turn_id
+        headers = build_internal_headers(
+            internal_api_key=self._internal_api_key,
+            caller_service=self._caller_service,
+            trace_id=trace_id,
+            idempotency_key=event_id,
+            turn_id=turn_id,
+        )
 
         try:
             resp = await post_json(

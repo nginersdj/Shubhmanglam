@@ -258,13 +258,6 @@ class _FakeConfigRepo:
     async def get_all(self) -> dict[str, Any]:
         return dict(self._state.config)
 
-    async def set_many(
-        self, updates: dict[str, Any], updated_by: str
-    ) -> dict[str, Any]:
-        _ = updated_by
-        self._state.config.update(updates)
-        return dict(self._state.config)
-
 
 class _FakeOutboundRepoStub:
     async def try_reserve_pending(self, record: Any) -> bool:

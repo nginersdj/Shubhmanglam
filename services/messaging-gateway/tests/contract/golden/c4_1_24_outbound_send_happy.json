@@ -1,0 +1,194 @@
+{
+  "alerts": [],
+  "media_calls": [
+    {
+      "media_id": "med_v1",
+      "op": "get_temp_link",
+      "trace_id": "trc_golden_fixed"
+    },
+    {
+      "download_url": "http://media-storage.internal/dl/med_v1",
+      "op": "download_temp_bytes",
+      "trace_id": "trc_golden_fixed"
+    },
+    {
+      "media_id": "med_i1",
+      "op": "get_temp_link",
+      "trace_id": "trc_golden_fixed"
+    },
+    {
+      "download_url": "http://media-storage.internal/dl/med_i1",
+      "op": "download_temp_bytes",
+      "trace_id": "trc_golden_fixed"
+    }
+  ],
+  "metrics": {
+    "bursts_flushed": 0,
+    "inbound_blocked": 0,
+    "inbound_deduped": 0,
+    "inbound_paused": 0,
+    "inbound_received": 0,
+    "outbound_accepted": 7,
+    "outbound_failed": 0,
+    "outbound_uncertain": 0,
+    "outbound_window_closed": 0,
+    "stt_failed": 0,
+    "stt_succeeded": 0
+  },
+  "outbound_statuses": {
+    "k_buttons": "Accepted",
+    "k_cta": "Accepted",
+    "k_flow": "Accepted",
+    "k_image": "Accepted",
+    "k_list": "Accepted",
+    "k_text": "Accepted",
+    "k_voice": "Accepted"
+  },
+  "responses": {
+    "k_buttons": {
+      "body": {
+        "data": {
+          "message_id": "<MSG_4>",
+          "provider_message_id": "wamid.fake.4",
+          "used_text_fallback": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 200
+    },
+    "k_cta": {
+      "body": {
+        "data": {
+          "message_id": "<MSG_6>",
+          "provider_message_id": "wamid.fake.6",
+          "used_text_fallback": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 200
+    },
+    "k_flow": {
+      "body": {
+        "data": {
+          "message_id": "<MSG_7>",
+          "provider_message_id": "wamid.fake.7",
+          "used_text_fallback": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 200
+    },
+    "k_image": {
+      "body": {
+        "data": {
+          "message_id": "<MSG_3>",
+          "provider_message_id": "wamid.fake.3",
+          "used_text_fallback": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 200
+    },
+    "k_list": {
+      "body": {
+        "data": {
+          "message_id": "<MSG_5>",
+          "provider_message_id": "wamid.fake.5",
+          "used_text_fallback": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 200
+    },
+    "k_text": {
+      "body": {
+        "data": {
+          "message_id": "<MSG_1>",
+          "provider_message_id": "wamid.fake.1",
+          "used_text_fallback": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 200
+    },
+    "k_voice": {
+      "body": {
+        "data": {
+          "message_id": "<MSG_2>",
+          "provider_message_id": "wamid.fake.2",
+          "used_text_fallback": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      },
+      "status": 200
+    }
+  },
+  "sent_images": [
+    [
+      "919700000001",
+      12,
+      "audio/ogg",
+      1024
+    ]
+  ],
+  "sent_interactive_subtypes": [
+    [
+      "919700000001",
+      "buttons"
+    ],
+    [
+      "919700000001",
+      "list"
+    ],
+    [
+      "919700000001",
+      "cta_url"
+    ],
+    [
+      "919700000001",
+      "flow_form"
+    ]
+  ],
+  "sent_texts_lengths": [
+    [
+      "919700000001",
+      4096
+    ]
+  ],
+  "sent_voices": [
+    [
+      "919700000001",
+      12,
+      "audio/ogg"
+    ]
+  ],
+  "session": {
+    "channel": "whatsapp",
+    "channel_user_id": "919700000001",
+    "last_activity_at": "2027-01-02T10:00:00Z",
+    "last_inbound_at": "2027-01-02T09:55:00Z",
+    "last_inbound_provider_msg_id": "wamid.seed.1",
+    "updated_at_delta_sec": 0.0
+  }
+}

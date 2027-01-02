@@ -114,9 +114,8 @@ class WhatsAppAdapter:
                 provider_media_id=provider_media_id,
             )
 
-    async def _post_message_payload(
-        self, body: dict[str, Any], *, action_name: str
-    ) -> ProviderSendResult:
+    def _messages_request_target(self) -> tuple[str, dict[str, str]]:
+        """Build Graph API messages endpoint URL and auth/JSON headers."""
         url = (
             f"{self._api_base_url}/{self._api_version}/{self._phone_number_id}/messages"
         )
@@ -124,6 +123,36 @@ class WhatsAppAdapter:
             "Authorization": f"Bearer {self._access_token}",
             "Content-Type": "application/json",
         }
+        return url, headers
+
+    def _parse_send_success_response(
+        self, resp: httpx.Response, *, action_name: str
+    ) -> ProviderSendResult:
+        """Parse a 2xx Graph API messages response without raising."""
+        try:
+            data = resp.json() if resp.content else {}
+        except ValueError:
+            logger.warning(
+                f"whatsapp_{action_name}_malformed_2xx_body",
+                channel=self.channel_name,
+                status_code=resp.status_code,
+            )
+            return ProviderSendResult(status="Accepted", provider_message_id=None)
+        messages = data.get("messages") if isinstance(data, dict) else None
+        provider_msg_id = None
+        if isinstance(messages, list) and messages and isinstance(messages[0], dict):
+            raw_id = messages[0].get("id")
+            if raw_id is not None:
+                provider_msg_id = str(raw_id)
+        return ProviderSendResult(
+            status="Accepted",
+            provider_message_id=provider_msg_id,
+        )
+
+    async def _post_message_payload(
+        self, body: dict[str, Any], *, action_name: str
+    ) -> ProviderSendResult:
+        url, headers = self._messages_request_target()
         try:
             async with self._acquire_client() as client:
                 resp = await client.post(url, json=body, headers=headers)
@@ -139,29 +168,7 @@ class WhatsAppAdapter:
             )
 
         if 200 <= resp.status_code < 300:
-            try:
-                data = resp.json() if resp.content else {}
-            except ValueError:
-                logger.warning(
-                    f"whatsapp_{action_name}_malformed_2xx_body",
-                    channel=self.channel_name,
-                    status_code=resp.status_code,
-                )
-                return ProviderSendResult(status="Accepted", provider_message_id=None)
-            messages = data.get("messages") if isinstance(data, dict) else None
-            provider_msg_id = None
-            if (
-                isinstance(messages, list)
-                and messages
-                and isinstance(messages[0], dict)
-            ):
-                raw_id = messages[0].get("id")
-                if raw_id is not None:
-                    provider_msg_id = str(raw_id)
-            return ProviderSendResult(
-                status="Accepted",
-                provider_message_id=provider_msg_id,
-            )
+            return self._parse_send_success_response(resp, action_name=action_name)
 
         return ProviderSendResult(
             status="Failed",
@@ -244,18 +251,12 @@ class WhatsAppAdapter:
         self, channel_user_id: str, provider_message_id: str
     ) -> None:
         _ = channel_user_id
-        url = (
-            f"{self._api_base_url}/{self._api_version}/{self._phone_number_id}/messages"
-        )
+        url, headers = self._messages_request_target()
         body: dict[str, Any] = {
             "messaging_product": "whatsapp",
             "status": "read",
             "message_id": provider_message_id,
             "typing_indicator": {"type": "text"},
-        }
-        headers = {
-            "Authorization": f"Bearer {self._access_token}",
-            "Content-Type": "application/json",
         }
         try:
             async with self._acquire_client(3.0) as client:

@@ -1,0 +1,80 @@
+{
+  "log_events": [
+    "inbound_received",
+    "outbound_message_processed"
+  ],
+  "openapi": {
+    "paths": {
+      "/healthz": {
+        "get": [
+          "200"
+        ]
+      },
+      "/readyz": {
+        "get": [
+          "200"
+        ]
+      },
+      "/v1/activity/typing": {
+        "post": [
+          "200",
+          "422"
+        ]
+      },
+      "/v1/admin/allowlist": {
+        "post": [
+          "200",
+          "422"
+        ]
+      },
+      "/v1/admin/blocklist": {
+        "post": [
+          "200",
+          "422"
+        ]
+      },
+      "/v1/admin/config": {
+        "get": [
+          "200",
+          "422"
+        ],
+        "patch": [
+          "200",
+          "422"
+        ]
+      },
+      "/v1/admin/metrics": {
+        "get": [
+          "200",
+          "422"
+        ]
+      },
+      "/v1/messages": {
+        "post": [
+          "200",
+          "422"
+        ]
+      },
+      "/v1/users/{channel}/{channel_user_id}/reachability": {
+        "get": [
+          "200",
+          "422"
+        ]
+      },
+      "/v1/webhooks/{channel}": {
+        "get": [
+          "200",
+          "422"
+        ],
+        "post": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "title": "Messaging Gateway Service"
+  },
+  "pii_absent_from_logs": true,
+  "real_empty_err": "Missing required WhatsApp real-mode settings: GATEWAY_WHATSAPP__PHONE_NUMBER_ID, GATEWAY_WHATSAPP__ACCESS_TOKEN, GATEWAY_WHATSAPP__APP_SECRET, GATEWAY_WHATSAPP__VERIFY_TOKEN",
+  "unknown_default_err": "DEFAULT_CHANNEL 'nonexistent' is not registered; registered channels: ['whatsapp']"
+}

@@ -21,3 +21,6 @@
 - outbound notification, notification outbox, inbound event => outbound_notifications, OutboundNotificationUseCase, OutboundNotification, InboundEvent
 - short uow buffer, detached session buffer, flush pending writes => ShortUoWBuffer, _ShortUoWProfilesFacade, _ShortUoWMemoriesFacade, _ShortUoWSummariesFacade, _ShortUoWChatMessagesFacade, flush
 - guided readback, pending confirm interception => _handle_goal_guided_pending_confirm, has_complete_guided_birth_slots, format_guided_readback_summary, is_birth_confirm_intent, is_birth_fix_intent
+- teaser dead end, dead end, missing cta => teaser_dead_end, missing_question_or_cta, _TEASER_DEAD_END_RE, _CTA_PHRASE_RE
+- hurried, irritated, jaldi batao, bata bhi do => is_hurried_or_irritated, _GOAL_GUIDED_HURRIED_RE, evaluate_goal_guided_probing_turn
+- turn brief, must ask for, active topic => TurnBrief, compute_must_ask_for, resolve_active_topic, build_turn_brief

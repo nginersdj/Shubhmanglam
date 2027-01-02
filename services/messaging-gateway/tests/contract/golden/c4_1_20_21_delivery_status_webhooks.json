@@ -1,0 +1,159 @@
+{
+  "outbound": {
+    "k1": {
+      "failure_reason": null,
+      "message_id": "msg_adv",
+      "status": "Read"
+    },
+    "k2": {
+      "failure_reason": "131047:Re-engagement",
+      "message_id": "msg_fail_err",
+      "status": "Failed"
+    },
+    "k3": {
+      "failure_reason": "provider_failed",
+      "message_id": "msg_fail_del",
+      "status": "Failed"
+    },
+    "k4": {
+      "failure_reason": null,
+      "message_id": "msg_dup",
+      "status": "Delivered"
+    },
+    "k5": {
+      "failure_reason": null,
+      "message_id": "msg_read",
+      "status": "Read"
+    },
+    "k6": {
+      "failure_reason": null,
+      "message_id": "msg_bad",
+      "status": "InvalidLegacy"
+    },
+    "k7": {
+      "failure_reason": null,
+      "message_id": "msg_unc",
+      "status": "Uncertain"
+    }
+  },
+  "outbox": [
+    {
+      "attempts": 0,
+      "event_id": "<EVT_1>",
+      "event_type": "message.delivery.updated",
+      "last_error": null,
+      "payload_json": {
+        "event_id": "<EVT_1>",
+        "event_type": "message.delivery.updated",
+        "occurred_at": "2027-01-02T10:00:01Z",
+        "payload": {
+          "channel": "whatsapp",
+          "channel_user_id": "919600000001",
+          "failure_reason": null,
+          "message_id": "msg_adv",
+          "status": "Delivered",
+          "turn_id": "trn_msg_adv",
+          "updated_at": "2027-01-02T10:00:01Z"
+        },
+        "schema_version": "1.0",
+        "trace_id": "trc_msg_adv",
+        "turn_id": "trn_msg_adv"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "pending",
+      "target_path": "/v1/callbacks/delivery-status",
+      "trace_id": "trc_msg_adv",
+      "turn_id": "trn_msg_adv"
+    },
+    {
+      "attempts": 0,
+      "event_id": "<EVT_2>",
+      "event_type": "message.delivery.updated",
+      "last_error": null,
+      "payload_json": {
+        "event_id": "<EVT_2>",
+        "event_type": "message.delivery.updated",
+        "occurred_at": "2027-01-02T10:00:02Z",
+        "payload": {
+          "channel": "whatsapp",
+          "channel_user_id": "919600000001",
+          "failure_reason": null,
+          "message_id": "msg_adv",
+          "status": "Read",
+          "turn_id": "trn_msg_adv",
+          "updated_at": "2027-01-02T10:00:02Z"
+        },
+        "schema_version": "1.0",
+        "trace_id": "trc_msg_adv",
+        "turn_id": "trn_msg_adv"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "pending",
+      "target_path": "/v1/callbacks/delivery-status",
+      "trace_id": "trc_msg_adv",
+      "turn_id": "trn_msg_adv"
+    },
+    {
+      "attempts": 0,
+      "event_id": "<EVT_3>",
+      "event_type": "message.delivery.updated",
+      "last_error": null,
+      "payload_json": {
+        "event_id": "<EVT_3>",
+        "event_type": "message.delivery.updated",
+        "occurred_at": "2027-01-02T10:00:03Z",
+        "payload": {
+          "channel": "whatsapp",
+          "channel_user_id": "919600000001",
+          "failure_reason": "131047:Re-engagement",
+          "message_id": "msg_fail_err",
+          "status": "Failed",
+          "turn_id": "trn_msg_fail_err",
+          "updated_at": "2027-01-02T10:00:03Z"
+        },
+        "schema_version": "1.0",
+        "trace_id": "trc_msg_fail_err",
+        "turn_id": "trn_msg_fail_err"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "pending",
+      "target_path": "/v1/callbacks/delivery-status",
+      "trace_id": "trc_msg_fail_err",
+      "turn_id": "trn_msg_fail_err"
+    },
+    {
+      "attempts": 0,
+      "event_id": "<EVT_4>",
+      "event_type": "message.delivery.updated",
+      "last_error": null,
+      "payload_json": {
+        "event_id": "<EVT_4>",
+        "event_type": "message.delivery.updated",
+        "occurred_at": "2027-01-02T10:00:04Z",
+        "payload": {
+          "channel": "whatsapp",
+          "channel_user_id": "919600000001",
+          "failure_reason": "provider_failed",
+          "message_id": "msg_fail_del",
+          "status": "Failed",
+          "turn_id": "trn_msg_fail_del",
+          "updated_at": "2027-01-02T10:00:04Z"
+        },
+        "schema_version": "1.0",
+        "trace_id": "trc_msg_fail_del",
+        "turn_id": "trn_msg_fail_del"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "pending",
+      "target_path": "/v1/callbacks/delivery-status",
+      "trace_id": "trc_msg_fail_del",
+      "turn_id": "trn_msg_fail_del"
+    }
+  ],
+  "response": [
+    200,
+    {
+      "status": "Success"
+    }
+  ]
+}

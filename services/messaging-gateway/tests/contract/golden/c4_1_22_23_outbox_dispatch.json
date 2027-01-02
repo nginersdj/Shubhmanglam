@@ -1,0 +1,253 @@
+{
+  "alerts": [
+    {
+      "category": "brain_callback_dead_letter",
+      "context": {
+        "attempts": 1,
+        "event_id": "evt_400",
+        "event_type": "user.turn.received",
+        "trace_id": "trc_evt_400",
+        "turn_id": "trn_evt_400"
+      },
+      "message": "Callback outbox dead-lettered for user.turn.received: http_400",
+      "service": "messaging-gateway",
+      "severity": "critical"
+    },
+    {
+      "category": "brain_callback_dead_letter",
+      "context": {
+        "attempts": 1,
+        "event_id": "evt_404",
+        "event_type": "message.delivery.updated",
+        "trace_id": "trc_evt_404",
+        "turn_id": "trn_evt_404"
+      },
+      "message": "Callback outbox dead-lettered for message.delivery.updated: http_404",
+      "service": "messaging-gateway",
+      "severity": "critical"
+    },
+    {
+      "category": "brain_callback_dead_letter",
+      "context": {
+        "attempts": 10,
+        "event_id": "evt_max",
+        "event_type": "user.turn.received",
+        "trace_id": "trc_evt_max",
+        "turn_id": "trn_evt_max"
+      },
+      "message": "Callback outbox dead-lettered for user.turn.received: http_500",
+      "service": "messaging-gateway",
+      "severity": "critical"
+    }
+  ],
+  "alias_calls": [
+    {
+      "event_id": "evt_alias",
+      "payload_json": {
+        "event_id": "evt_alias",
+        "event_type": "user.turn.received"
+      },
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_alias",
+      "turn_id": "trn_evt_alias"
+    }
+  ],
+  "alias_count": 1,
+  "alias_outbox": [
+    {
+      "attempts": 0,
+      "event_id": "evt_alias",
+      "event_type": "user.turn.received",
+      "last_error": null,
+      "payload_json": {
+        "event_id": "evt_alias",
+        "event_type": "user.turn.received"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "delivered",
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_alias",
+      "turn_id": "trn_evt_alias"
+    }
+  ],
+  "brain_calls": [
+    {
+      "event_id": "evt_200",
+      "payload_json": {
+        "event_id": "evt_200",
+        "event_type": "user.turn.received"
+      },
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_200",
+      "turn_id": "trn_evt_200"
+    },
+    {
+      "event_id": "evt_500",
+      "payload_json": {
+        "event_id": "evt_500",
+        "event_type": "message.delivery.updated"
+      },
+      "target_path": "/v1/callbacks/delivery-status",
+      "trace_id": "trc_evt_500",
+      "turn_id": "trn_evt_500"
+    },
+    {
+      "event_id": "evt_429",
+      "payload_json": {
+        "event_id": "evt_429",
+        "event_type": "user.turn.received"
+      },
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_429",
+      "turn_id": "trn_evt_429"
+    },
+    {
+      "event_id": "evt_exc",
+      "payload_json": {
+        "event_id": "evt_exc",
+        "event_type": "user.turn.received"
+      },
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_exc",
+      "turn_id": "trn_evt_exc"
+    },
+    {
+      "event_id": "evt_400",
+      "payload_json": {
+        "event_id": "evt_400",
+        "event_type": "user.turn.received"
+      },
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_400",
+      "turn_id": "trn_evt_400"
+    },
+    {
+      "event_id": "evt_404",
+      "payload_json": {
+        "event_id": "evt_404",
+        "event_type": "message.delivery.updated"
+      },
+      "target_path": "/v1/callbacks/delivery-status",
+      "trace_id": "trc_evt_404",
+      "turn_id": "trn_evt_404"
+    },
+    {
+      "event_id": "evt_max",
+      "payload_json": {
+        "event_id": "evt_max",
+        "event_type": "user.turn.received"
+      },
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_max",
+      "turn_id": "trn_evt_max"
+    }
+  ],
+  "first_count": 7,
+  "outbox": [
+    {
+      "attempts": 0,
+      "event_id": "evt_200",
+      "event_type": "user.turn.received",
+      "last_error": null,
+      "payload_json": {
+        "event_id": "evt_200",
+        "event_type": "user.turn.received"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "delivered",
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_200",
+      "turn_id": "trn_evt_200"
+    },
+    {
+      "attempts": 1,
+      "event_id": "evt_500",
+      "event_type": "message.delivery.updated",
+      "last_error": "http_500",
+      "payload_json": {
+        "event_id": "evt_500",
+        "event_type": "message.delivery.updated"
+      },
+      "run_at_delta_sec": 2.0,
+      "status": "pending",
+      "target_path": "/v1/callbacks/delivery-status",
+      "trace_id": "trc_evt_500",
+      "turn_id": "trn_evt_500"
+    },
+    {
+      "attempts": 1,
+      "event_id": "evt_429",
+      "event_type": "user.turn.received",
+      "last_error": "http_429",
+      "payload_json": {
+        "event_id": "evt_429",
+        "event_type": "user.turn.received"
+      },
+      "run_at_delta_sec": 2.0,
+      "status": "pending",
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_429",
+      "turn_id": "trn_evt_429"
+    },
+    {
+      "attempts": 1,
+      "event_id": "evt_exc",
+      "event_type": "user.turn.received",
+      "last_error": "transport_error:ConnectError",
+      "payload_json": {
+        "event_id": "evt_exc",
+        "event_type": "user.turn.received"
+      },
+      "run_at_delta_sec": 2.0,
+      "status": "pending",
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_exc",
+      "turn_id": "trn_evt_exc"
+    },
+    {
+      "attempts": 1,
+      "event_id": "evt_400",
+      "event_type": "user.turn.received",
+      "last_error": "http_400",
+      "payload_json": {
+        "event_id": "evt_400",
+        "event_type": "user.turn.received"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "dead_letter",
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_400",
+      "turn_id": "trn_evt_400"
+    },
+    {
+      "attempts": 1,
+      "event_id": "evt_404",
+      "event_type": "message.delivery.updated",
+      "last_error": "http_404",
+      "payload_json": {
+        "event_id": "evt_404",
+        "event_type": "message.delivery.updated"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "dead_letter",
+      "target_path": "/v1/callbacks/delivery-status",
+      "trace_id": "trc_evt_404",
+      "turn_id": "trn_evt_404"
+    },
+    {
+      "attempts": 10,
+      "event_id": "evt_max",
+      "event_type": "user.turn.received",
+      "last_error": "http_500",
+      "payload_json": {
+        "event_id": "evt_max",
+        "event_type": "user.turn.received"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "dead_letter",
+      "target_path": "/v1/turns",
+      "trace_id": "trc_evt_max",
+      "turn_id": "trn_evt_max"
+    }
+  ]
+}

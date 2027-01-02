@@ -1,5 +1,8 @@
 # Push history (from git, newest first)
 
+## 2027-01-01 662fc18 C3 verified
+- files in this push: .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-application-2.md, docs/build/changes/CHG-003/change.md, docs/build/phases/C3/verify.md, docs/build/state.json, docs/tech/DECISIONS.md
+
 ## 2027-01-01 47b2336 C3.4-fix2 done
 - files in this push: .agents/hooks.json, .claude/settings.json, .codebase-kb/history.md, .codebase-kb/manifest.json, .codebase-kb/modules/conversation-brain-application-1.md, .codebase-kb/modules/conversation-brain-application-2.md, docs/build/dag.json, docs/build/human-approvals.json, docs/build/phases/C3/C3.4-fix2/cases.md, docs/build/phases/C3/C3.4-fix2/plan.md, docs/build/phases/C3/C3.4-fix2/report.md, docs/build/phases/C3/verify.md (+14 more)
 

@@ -1,0 +1,320 @@
+{
+  "db": {
+    "burst_buffers": [
+      {
+        "burst_id": "<BRS_1>",
+        "channel": "whatsapp",
+        "channel_user_id": "919876543210",
+        "failure_reason": null,
+        "item_count": 2,
+        "run_at": "<TS+18s>",
+        "status": "completed",
+        "trace_id": "trc_c4_1_33b_in",
+        "turn_id": "<TRN_1>",
+        "voice_count": 1
+      }
+    ],
+    "burst_items": [
+      {
+        "audio_duration_sec": null,
+        "audio_media_id": null,
+        "burst_id": "<BRS_1>",
+        "detected_language": null,
+        "id": "<BIT_1>",
+        "item_index": 0,
+        "media_fetch_status": "stored",
+        "original_modality": "text",
+        "provider_media_id": null,
+        "provider_message_id": "wamid.int.txt",
+        "text": "Namaste ji suniye"
+      },
+      {
+        "audio_duration_sec": 2.5,
+        "audio_media_id": "med_int_v1",
+        "burst_id": "<BRS_1>",
+        "detected_language": "hi",
+        "id": "<BIT_2>",
+        "item_index": 1,
+        "media_fetch_status": "stored",
+        "original_modality": "voice",
+        "provider_media_id": "wa_int_med_1",
+        "provider_message_id": "wamid.int.voc",
+        "text": "kundli dikhaiye"
+      }
+    ],
+    "callback_outbox": [
+      {
+        "attempts": 0,
+        "event_id": "<EVT_2>",
+        "event_type": "message.delivery.updated",
+        "last_error": null,
+        "payload_json": {
+          "event_id": "<EVT_2>",
+          "event_type": "message.delivery.updated",
+          "occurred_at": "2027-01-02T10:00:21Z",
+          "payload": {
+            "channel": "whatsapp",
+            "channel_user_id": "919876543210",
+            "failure_reason": null,
+            "message_id": "<MSG_1>",
+            "status": "Delivered",
+            "turn_id": "trn_golden_fixed",
+            "updated_at": "2027-01-02T10:00:21Z"
+          },
+          "schema_version": "1.0",
+          "trace_id": "trc_golden_fixed",
+          "turn_id": "trn_golden_fixed"
+        },
+        "status": "pending",
+        "target_path": "/v1/callbacks/delivery-status",
+        "trace_id": "trc_golden_fixed",
+        "turn_id": "trn_golden_fixed"
+      },
+      {
+        "attempts": 0,
+        "event_id": "<EVT_3>",
+        "event_type": "message.delivery.updated",
+        "last_error": null,
+        "payload_json": {
+          "event_id": "<EVT_3>",
+          "event_type": "message.delivery.updated",
+          "occurred_at": "2027-01-02T10:00:22Z",
+          "payload": {
+            "channel": "whatsapp",
+            "channel_user_id": "919876543210",
+            "failure_reason": null,
+            "message_id": "<MSG_1>",
+            "status": "Read",
+            "turn_id": "trn_golden_fixed",
+            "updated_at": "2027-01-02T10:00:22Z"
+          },
+          "schema_version": "1.0",
+          "trace_id": "trc_golden_fixed",
+          "turn_id": "trn_golden_fixed"
+        },
+        "status": "pending",
+        "target_path": "/v1/callbacks/delivery-status",
+        "trace_id": "trc_golden_fixed",
+        "turn_id": "trn_golden_fixed"
+      },
+      {
+        "attempts": 0,
+        "event_id": "<EVT_1>",
+        "event_type": "user.turn.received",
+        "last_error": null,
+        "payload_json": {
+          "event_id": "<EVT_1>",
+          "event_type": "user.turn.received",
+          "occurred_at": "2027-01-02T10:00:20Z",
+          "payload": {
+            "channel": "whatsapp",
+            "channel_user_id": "919876543210",
+            "is_burst_combined": true,
+            "items": [
+              {
+                "arrived_at": "2027-01-02T10:00:00Z",
+                "audio_duration_sec": null,
+                "audio_media_id": null,
+                "detected_language": null,
+                "interactive_reply": null,
+                "item_index": 0,
+                "original_modality": "text",
+                "text": "Namaste ji suniye"
+              },
+              {
+                "arrived_at": "2027-01-02T10:00:01Z",
+                "audio_duration_sec": 2.5,
+                "audio_media_id": "med_int_v1",
+                "detected_language": "hi",
+                "interactive_reply": null,
+                "item_index": 1,
+                "original_modality": "voice",
+                "text": "kundli dikhaiye"
+              }
+            ],
+            "received_at": "2027-01-02T10:00:20Z",
+            "turn_id": "<TRN_1>"
+          },
+          "schema_version": "1.0",
+          "trace_id": "trc_c4_1_33b_in",
+          "turn_id": "<TRN_1>"
+        },
+        "status": "delivered",
+        "target_path": "/v1/turns",
+        "trace_id": "trc_c4_1_33b_in",
+        "turn_id": "<TRN_1>"
+      }
+    ],
+    "channel_session_states": [
+      {
+        "channel": "whatsapp",
+        "channel_user_id": "919876543210",
+        "last_activity_at": "<TS+20s>",
+        "last_inbound_at": "<TS+0s>",
+        "last_inbound_provider_msg_id": "wamid.int.voc"
+      }
+    ],
+    "inbound_dedup_records": [
+      {
+        "channel": "whatsapp",
+        "provider_message_id": "wamid.int.txt",
+        "received_at": "<TS+0s>"
+      },
+      {
+        "channel": "whatsapp",
+        "provider_message_id": "wamid.int.voc",
+        "received_at": "<TS+0s>"
+      }
+    ],
+    "outbound_messages": [
+      {
+        "channel": "whatsapp",
+        "channel_user_id": "919876543210",
+        "failure_reason": null,
+        "idempotency_key": "idem_c4_1_33b",
+        "message_id": "<MSG_1>",
+        "message_type": "text",
+        "provider_message_id": "wamid.fake.1",
+        "status": "Read",
+        "trace_id": "trc_golden_fixed",
+        "turn_id": "trn_golden_fixed",
+        "used_text_fallback": false
+      }
+    ]
+  },
+  "fake_calls": {
+    "alerts": [],
+    "brain": [
+      {
+        "event_id": "<EVT_1>",
+        "payload_json": {
+          "event_id": "<EVT_1>",
+          "event_type": "user.turn.received",
+          "occurred_at": "2027-01-02T10:00:20Z",
+          "payload": {
+            "channel": "whatsapp",
+            "channel_user_id": "919876543210",
+            "is_burst_combined": true,
+            "items": [
+              {
+                "arrived_at": "2027-01-02T10:00:00Z",
+                "audio_duration_sec": null,
+                "audio_media_id": null,
+                "detected_language": null,
+                "interactive_reply": null,
+                "item_index": 0,
+                "original_modality": "text",
+                "text": "Namaste ji suniye"
+              },
+              {
+                "arrived_at": "2027-01-02T10:00:01Z",
+                "audio_duration_sec": 2.5,
+                "audio_media_id": "med_int_v1",
+                "detected_language": "hi",
+                "interactive_reply": null,
+                "item_index": 1,
+                "original_modality": "voice",
+                "text": "kundli dikhaiye"
+              }
+            ],
+            "received_at": "2027-01-02T10:00:20Z",
+            "turn_id": "<TRN_1>"
+          },
+          "schema_version": "1.0",
+          "trace_id": "trc_c4_1_33b_in",
+          "turn_id": "<TRN_1>"
+        },
+        "target_path": "/v1/turns",
+        "trace_id": "trc_c4_1_33b_in",
+        "turn_id": "<TRN_1>"
+      }
+    ],
+    "media": [
+      {
+        "category": "user_voice_notes",
+        "file_type": "audio/ogg",
+        "idempotency_key": "whatsapp-voice:wamid.int.voc",
+        "op": "store_media_from_url",
+        "source_auth_header": "Bearer fake-token",
+        "source_url": "https://fake.whatsapp.test/media/wa_int_med_1",
+        "trace_id": "trc_c4_1_33b_in"
+      }
+    ],
+    "sent_texts": [
+      [
+        "919876543210",
+        "Ji batayein apni details"
+      ]
+    ],
+    "voice": [
+      {
+        "audio_media_id": "med_int_v1",
+        "language_hint": null,
+        "part_index": 1,
+        "trace_id": "trc_c4_1_33b_in",
+        "turn_id": "<TRN_1>"
+      }
+    ]
+  },
+  "inbound_resp": [
+    200,
+    {
+      "status": "Success"
+    }
+  ],
+  "metrics_resp": [
+    200,
+    {
+      "data": {
+        "bursts_flushed": 1,
+        "inbound_blocked": 0,
+        "inbound_deduped": 0,
+        "inbound_paused": 0,
+        "inbound_received": 2,
+        "outbound_accepted": 1,
+        "outbound_failed": 0,
+        "outbound_uncertain": 0,
+        "outbound_window_closed": 0,
+        "outbox_dead_letter": 0,
+        "outbox_pending": 2,
+        "stt_failed": 0,
+        "stt_succeeded": 1
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Success",
+      "trace_id": "trc_golden_admin"
+    }
+  ],
+  "readyz": [
+    200,
+    {
+      "status": "ready"
+    }
+  ],
+  "send_resp": [
+    200,
+    {
+      "data": {
+        "message_id": "<MSG_1>",
+        "provider_message_id": "wamid.fake.1",
+        "used_text_fallback": false
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Accepted",
+      "trace_id": "trc_golden_fixed"
+    }
+  ],
+  "status_resp": [
+    200,
+    {
+      "status": "Success"
+    }
+  ],
+  "worker_counts": {
+    "dispatched_via_execute_alias": 1,
+    "fetched": 1,
+    "flushed": 1
+  }
+}

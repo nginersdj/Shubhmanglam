@@ -7,18 +7,21 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from shared.alerts import AlertPayload, AlertSink
+from shared.alerts import AlertSink
 from shared.ids import generate_id
 from shared.logging import bind_log_context, get_logger
 
 from messaging_gateway.application._helpers import (
     load_merged_config,
     prepare_cooldown_notice,
-    send_notice_best_effort,
+)
+from messaging_gateway.application.burst_notifications import (
+    emit_burst_alert,
+    notify_stuck_burst,
+    send_burst_notice_if_registered,
 )
 from messaging_gateway.application.metrics import GatewayMetrics
 from messaging_gateway.domain.entities import BurstBuffer, BurstItem, OutboxEvent
-from messaging_gateway.domain.errors import UnknownChannelError
 from messaging_gateway.domain.rules import (
     build_user_turn_received_envelope,
     mask_channel_user_id,
@@ -54,36 +57,6 @@ class FlushBurstUseCase:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._config_provider = config_provider
         self._metrics = metrics
-
-    async def _send_notice_if_registered(
-        self,
-        *,
-        buf: BurstBuffer,
-        masked_uid: str,
-        notice_category: str,
-        text: str,
-    ) -> None:
-        try:
-            adapter = self._adapter_registry.get(buf.channel)
-        except UnknownChannelError:
-            logger.warning(
-                "burst_notice_unknown_channel",
-                trace_id=buf.trace_id,
-                turn_id=buf.turn_id,
-                channel=buf.channel,
-                notice_category=notice_category,
-            )
-            return
-        await send_notice_best_effort(
-            adapter,
-            channel=buf.channel,
-            user_id=buf.channel_user_id,
-            masked_user_id=masked_uid,
-            notice_category=notice_category,
-            text=text,
-            trace_id=buf.trace_id,
-            turn_id=buf.turn_id,
-        )
 
     async def _fail_burst(
         self,
@@ -137,108 +110,105 @@ class FlushBurstUseCase:
                 error_message=f"stt_exception:{type(exc).__name__}",
             )
 
-    async def _process_burst(
+    async def _handle_media_store_failure(
+        self,
+        buf: BurstBuffer,
+        *,
+        masked_uid: str,
+        config: dict[str, Any],
+    ) -> None:
+        notice = await self._fail_burst(
+            buf,
+            reason="voice_store_error",
+            notice_category="voice_store_error",
+            notice_config_key="notice_voice_store_error",
+            config=config,
+        )
+        if notice is not None:
+            await send_burst_notice_if_registered(
+                self._adapter_registry,
+                buf=buf,
+                masked_uid=masked_uid,
+                notice_category="voice_store_error",
+                text=notice,
+            )
+        logger.warning(
+            "burst_failed_voice_store",
+            trace_id=buf.trace_id,
+            turn_id=buf.turn_id,
+            channel=buf.channel,
+            channel_user_id=masked_uid,
+            status="failed",
+        )
+
+    async def _run_burst_stt(
+        self, buf: BurstBuffer, pending_stt_items: list[BurstItem]
+    ) -> list[tuple[BurstItem, SttResult]]:
+        stt_updates = list(
+            await asyncio.gather(
+                *(self._transcribe_item(it, buf) for it in pending_stt_items)
+            )
+        )
+        if self._metrics is not None:
+            for _, res in stt_updates:
+                self._metrics.inc(
+                    "stt_succeeded" if res.status == "Success" else "stt_failed"
+                )
+        return stt_updates
+
+    async def _handle_stt_failure(
+        self,
+        buf: BurstBuffer,
+        first_err: SttResult,
+        *,
+        masked_uid: str,
+        config: dict[str, Any],
+    ) -> None:
+        reason = first_err.error_code or first_err.status
+        notice = await self._fail_burst(
+            buf,
+            reason=reason,
+            notice_category="voice_stt_error",
+            notice_config_key="notice_voice_stt_error",
+            config=config,
+        )
+        if first_err.status != "Needs Clarification":
+            await emit_burst_alert(
+                self._alert_sink,
+                severity="error",
+                category="stt_failed",
+                message=first_err.error_message or f"STT failed: {first_err.status}",
+                context={
+                    "trace_id": buf.trace_id,
+                    "turn_id": buf.turn_id,
+                    "stt_status": first_err.status,
+                    "channel_user_id": masked_uid,
+                },
+            )
+        if notice is not None:
+            await send_burst_notice_if_registered(
+                self._adapter_registry,
+                buf=buf,
+                masked_uid=masked_uid,
+                notice_category="voice_stt_error",
+                text=notice,
+            )
+        logger.warning(
+            "burst_failed_stt",
+            trace_id=buf.trace_id,
+            turn_id=buf.turn_id,
+            channel=buf.channel,
+            channel_user_id=masked_uid,
+            stt_status=first_err.status,
+            status="failed",
+        )
+
+    async def _complete_burst(
         self,
         buf: BurstBuffer,
         items: list[BurstItem],
-        *,
-        now: datetime,
-        config: dict[str, Any],
+        stt_updates: list[tuple[BurstItem, SttResult]],
     ) -> None:
-        masked_uid = mask_channel_user_id(buf.channel_user_id)
-        bind_log_context(trace_id=buf.trace_id, turn_id=buf.turn_id)
-
-        if any(it.media_fetch_status == "failed" for it in items):
-            notice = await self._fail_burst(
-                buf,
-                reason="voice_store_error",
-                notice_category="voice_store_error",
-                notice_config_key="notice_voice_store_error",
-                config=config,
-            )
-            if notice is not None:
-                await self._send_notice_if_registered(
-                    buf=buf,
-                    masked_uid=masked_uid,
-                    notice_category="voice_store_error",
-                    text=notice,
-                )
-            logger.warning(
-                "burst_failed_voice_store",
-                trace_id=buf.trace_id,
-                turn_id=buf.turn_id,
-                channel=buf.channel,
-                channel_user_id=masked_uid,
-                status="failed",
-            )
-            return
-
-        pending_stt_items = [
-            it for it in items if it.original_modality == "voice" and it.text is None
-        ]
-        stt_updates: list[tuple[BurstItem, SttResult]] = []
-        if pending_stt_items:
-            stt_updates = list(
-                await asyncio.gather(
-                    *(self._transcribe_item(it, buf) for it in pending_stt_items)
-                )
-            )
-            if self._metrics is not None:
-                for _, res in stt_updates:
-                    if res.status == "Success":
-                        self._metrics.inc("stt_succeeded")
-                    else:
-                        self._metrics.inc("stt_failed")
-            failed_results = [res for _, res in stt_updates if res.status != "Success"]
-            if failed_results:
-                first_err = failed_results[0]
-                reason = first_err.error_code or first_err.status
-                notice = await self._fail_burst(
-                    buf,
-                    reason=reason,
-                    notice_category="voice_stt_error",
-                    notice_config_key="notice_voice_stt_error",
-                    config=config,
-                )
-                if (
-                    self._alert_sink is not None
-                    and first_err.status != "Needs Clarification"
-                ):
-                    await self._alert_sink.emit(
-                        AlertPayload(
-                            service="messaging-gateway",
-                            severity="error",
-                            category="stt_failed",
-                            message=(
-                                first_err.error_message
-                                or f"STT failed: {first_err.status}"
-                            ),
-                            context={
-                                "trace_id": buf.trace_id,
-                                "turn_id": buf.turn_id,
-                                "stt_status": first_err.status,
-                                "channel_user_id": masked_uid,
-                            },
-                        )
-                    )
-                if notice is not None:
-                    await self._send_notice_if_registered(
-                        buf=buf,
-                        masked_uid=masked_uid,
-                        notice_category="voice_stt_error",
-                        text=notice,
-                    )
-                logger.warning(
-                    "burst_failed_stt",
-                    trace_id=buf.trace_id,
-                    turn_id=buf.turn_id,
-                    channel=buf.channel,
-                    channel_user_id=masked_uid,
-                    stt_status=first_err.status,
-                    status="failed",
-                )
-                return
-
         tx_now = self._clock()
         async with self._uow_factory() as uow:
             for item, res in stt_updates:
@@ -283,6 +253,37 @@ class FlushBurstUseCase:
         if self._metrics is not None:
             self._metrics.inc("bursts_flushed")
 
+    async def _process_burst(
+        self,
+        buf: BurstBuffer,
+        items: list[BurstItem],
+        *,
+        now: datetime,
+        config: dict[str, Any],
+    ) -> None:
+        masked_uid = mask_channel_user_id(buf.channel_user_id)
+        bind_log_context(trace_id=buf.trace_id, turn_id=buf.turn_id)
+
+        if any(it.media_fetch_status == "failed" for it in items):
+            await self._handle_media_store_failure(
+                buf, masked_uid=masked_uid, config=config
+            )
+            return
+
+        pending_stt_items = [
+            it for it in items if it.original_modality == "voice" and it.text is None
+        ]
+        stt_updates: list[tuple[BurstItem, SttResult]] = []
+        if pending_stt_items:
+            stt_updates = await self._run_burst_stt(buf, pending_stt_items)
+            failed_results = [res for _, res in stt_updates if res.status != "Success"]
+            if failed_results:
+                await self._handle_stt_failure(
+                    buf, failed_results[0], masked_uid=masked_uid, config=config
+                )
+                return
+
+        await self._complete_burst(buf, items, stt_updates)
         logger.info(
             "burst_flushed",
             trace_id=buf.trace_id,
@@ -342,35 +343,11 @@ class FlushBurstUseCase:
             await uow.commit()
 
         for buf, notice in notifications:
-            masked_uid = mask_channel_user_id(buf.channel_user_id)
-            if self._alert_sink is not None:
-                await self._alert_sink.emit(
-                    AlertPayload(
-                        service="messaging-gateway",
-                        severity="warning",
-                        category="stuck_voice_timeout",
-                        message="Voice burst exceeded stuck_voice_timeout_sec",
-                        context={
-                            "trace_id": buf.trace_id,
-                            "turn_id": buf.turn_id,
-                            "channel_user_id": masked_uid,
-                        },
-                    )
-                )
-            if notice is not None:
-                await self._send_notice_if_registered(
-                    buf=buf,
-                    masked_uid=masked_uid,
-                    notice_category="voice_stt_error",
-                    text=notice,
-                )
-            logger.warning(
-                "burst_stuck_voice_timeout",
-                trace_id=buf.trace_id,
-                turn_id=buf.turn_id,
-                channel=buf.channel,
-                channel_user_id=masked_uid,
-                status="failed",
+            await notify_stuck_burst(
+                buf=buf,
+                notice=notice,
+                adapter_registry=self._adapter_registry,
+                alert_sink=self._alert_sink,
             )
 
         return len(notifications)

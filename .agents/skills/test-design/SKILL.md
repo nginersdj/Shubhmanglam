@@ -23,6 +23,16 @@ Level is `unit`, `contract`, `integration` (real local database and services) or
 - Add "still works as before" cases for the `Stays the same` section.
 - List each locked test that the new behaviour breaks, with its old and new assertion. The user's approval of the cases covers exactly that list.
 
+## Refactor changes: record behaviour
+When the `change.md` is a refactor (the change skill's `references/refactor.md`), the first task records what the code does **now**, so these tests must **pass on the untouched code**. That is the reverse of the rule below: a scenario that fails means the recording is wrong or you found a bug to report.
+- Go through public entry points (HTTP routes, worker tasks), never private functions, so moving code cannot break the recording.
+- Capture responses, stored rows, files and calls to fakes, including failure and duplicate cases. Replace ids, times and tokens with placeholders so runs compare exactly.
+- Put them in the service's `tests/contract` or `tests/integration`, then run twice: output that differs between runs is not yet a recording.
+- Run the coverage command from `refactor.md`. Add a scenario for each unexecuted line or branch you can reach; list the rest as unproven in `cases.md`.
+- Lock the tests and their recorded files.
+
+Later tasks in the phase add no new behaviour tests. Their cases are: the recordings match, existing tests pass, the task's `--require` target passes. List each locked test to unlock as old check → new check → requirement, exactly as `change.md` approved.
+
 ## Step 2: write tests (`approved` → `tests_written`)
 Only the approved cases, in the service's `tests/unit`, `tests/contract`, `tests/integration`. Put the case ID in each test name or docstring.
 

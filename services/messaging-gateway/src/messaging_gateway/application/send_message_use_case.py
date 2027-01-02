@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
@@ -14,14 +14,18 @@ from shared.ids import generate_id
 from shared.logging import get_logger
 
 from messaging_gateway.application.metrics import GatewayMetrics
+from messaging_gateway.application.outbound_delivery import (
+    build_outbound_envelope,
+    dispatch_to_provider,
+    metric_key_for_outbound_status,
+    safe_emit_alert,
+)
 from messaging_gateway.domain.entities import (
     ChannelSessionState,
     OutboundMessage,
     ProviderSendResult,
 )
-from messaging_gateway.domain.messages import (
-    InteractivePayload,
-)
+from messaging_gateway.domain.messages import InteractivePayload
 from messaging_gateway.domain.messages import (
     SendMessageCommand as DomainSendMessageCommand,
 )
@@ -31,8 +35,6 @@ from messaging_gateway.ports.providers import ChannelAdapter, ChannelAdapterRegi
 from messaging_gateway.ports.repositories import GatewayUnitOfWork
 
 logger = get_logger("messaging_gateway.outbound")
-
-_ALERTING_MEDIA_STATUSES = frozenset({"Service Disabled", "Storage Unavailable"})
 
 
 @dataclass(slots=True)
@@ -50,40 +52,13 @@ class SendMessageCommand:
     interactive: InteractivePayload | None = None
 
 
-def _build_envelope(
-    *,
-    status: str,
-    trace_id: str,
-    message_id: str,
-    used_text_fallback: bool,
-    provider_message_id: str | None = None,
-    error_code: str | None = None,
-    error_message: str | None = None,
-) -> dict[str, Any]:
-    error: dict[str, Any] | None = None
-    if error_code is not None:
-        error = {"code": error_code, "message": error_message or error_code}
-    return {
-        "schema_version": "1.0",
-        "status": status,
-        "data": {
-            "message_id": message_id,
-            "provider_message_id": provider_message_id,
-            "used_text_fallback": used_text_fallback,
-        },
-        "error": error,
-        "trace_id": trace_id,
-    }
-
-
-def _metric_key_for_status(status: str) -> str:
-    if status == "Accepted":
-        return "outbound_accepted"
-    if status == "Window Closed":
-        return "outbound_window_closed"
-    if status == "Uncertain":
-        return "outbound_uncertain"
-    return "outbound_failed"
+@dataclass(slots=True)
+class _PreparedSend:
+    adapter: ChannelAdapter
+    channel: str
+    normalized_user_id: str
+    masked_user_id: str
+    domain_cmd: DomainSendMessageCommand
 
 
 class SendMessageUseCase:
@@ -108,12 +83,54 @@ class SendMessageUseCase:
 
     async def execute(self, cmd: SendMessageCommand) -> dict[str, Any]:
         started = time.monotonic()
+        prep = self._prepare_command(cmd)
+        now = self._clock()
+        message_id = generate_id("msg_")
+        window_hours = prep.adapter.session_window_hours
+
+        replay, is_blocked, window_open = await self._reserve_and_check_window(
+            cmd, prep, message_id, now, window_hours
+        )
+        if replay is not None:
+            return replay
+        if is_blocked or not window_open:
+            return await self._finish_blocked_or_closed(
+                cmd, prep, message_id, is_blocked, window_hours, started
+            )
+
+        # External media relay & provider send happen outside any DB transaction.
+        send_result, used_fallback = await dispatch_to_provider(
+            adapter=prep.adapter,
+            media_storage_client=self._media_storage_client,
+            alert_sink=self._alert_sink,
+            domain_cmd=prep.domain_cmd,
+            trace_id=cmd.trace_id,
+            normalized_user_id=prep.normalized_user_id,
+        )
+        error_code, error_message = self._error_for_send_status(send_result)
+        envelope = await self._finish(
+            cmd=cmd,
+            prep=prep,
+            message_id=message_id,
+            status=send_result.status,
+            provider_message_id=send_result.provider_message_id,
+            used_text_fallback=used_fallback,
+            failure_reason=send_result.failure_reason,
+            error_code=error_code,
+            error_message=error_message,
+            started=started,
+        )
+        if send_result.status == "Uncertain":
+            await self._emit_uncertain_alert(cmd, prep, message_id, send_result)
+        return envelope
+
+    def _prepare_command(self, cmd: SendMessageCommand) -> _PreparedSend:
         adapter = self._adapter_registry.get(cmd.channel)
-        canonical_channel = adapter.channel_name
+        channel = adapter.channel_name
         normalized_user_id = adapter.normalize_user_id(cmd.channel_user_id)
         masked_user_id = mask_channel_user_id(normalized_user_id)
         domain_cmd = DomainSendMessageCommand(
-            channel=canonical_channel,
+            channel=channel,
             channel_user_id=normalized_user_id,
             message_type=cast(
                 Literal["text", "voice", "image", "interactive"],
@@ -127,13 +144,20 @@ class SendMessageUseCase:
             interactive=cmd.interactive,
         )
         adapter.validate_outbound(domain_cmd)
+        return _PreparedSend(
+            adapter, channel, normalized_user_id, masked_user_id, domain_cmd
+        )
 
-        now = self._clock()
-        message_id = generate_id("msg_")
+    async def _reserve_and_check_window(
+        self,
+        cmd: SendMessageCommand,
+        prep: _PreparedSend,
+        message_id: str,
+        now: datetime,
+        window_hours: int | None,
+    ) -> tuple[dict[str, Any] | None, bool, bool]:
         is_blocked = False
-        window_hours = adapter.session_window_hours
         window_open = window_hours is None
-
         # Short transaction 1: reserve-first idempotency + blocklist + window check.
         async with self._uow_factory() as uow:
             reserved = await uow.outbound.try_reserve_pending(
@@ -141,8 +165,8 @@ class SendMessageUseCase:
                     message_id=message_id,
                     idempotency_key=cmd.idempotency_key,
                     turn_id=cmd.turn_id,
-                    channel=canonical_channel,
-                    channel_user_id=normalized_user_id,
+                    channel=prep.channel,
+                    channel_user_id=prep.normalized_user_id,
                     message_type=cmd.message_type,
                     media_id=cmd.media_id,
                     status="Pending",
@@ -152,136 +176,117 @@ class SendMessageUseCase:
                 )
             )
             if not reserved:
-                existing = await uow.outbound.get_by_idempotency_key(
-                    cmd.idempotency_key
-                )
-                await uow.commit()
-                if existing is None or existing.status == "Pending":
-                    raise DomainError(
-                        http_status=409,
-                        domain_status="Conflict",
-                        message=(
-                            "A request with this idempotency key is already in flight"
-                        ),
-                        code="IDEMPOTENCY_CONFLICT",
-                    )
-                if existing.response_json is not None:
-                    return existing.response_json
-                return _build_envelope(
-                    status=existing.status,
-                    trace_id=existing.trace_id,
-                    message_id=existing.message_id,
-                    used_text_fallback=existing.used_text_fallback,
-                    provider_message_id=existing.provider_message_id,
-                    error_code=existing.failure_reason,
-                    error_message=existing.failure_reason,
-                )
+                return await self._replay_or_conflict(uow, cmd.idempotency_key)
 
-            is_blocked = await uow.blocklist.exists(normalized_user_id)
+            is_blocked = await uow.blocklist.exists(prep.normalized_user_id)
             if not is_blocked and window_hours is not None:
-                session = await uow.sessions.get(canonical_channel, normalized_user_id)
+                session = await uow.sessions.get(prep.channel, prep.normalized_user_id)
                 if session is not None and session.last_inbound_at is not None:
                     window_expires_at = session.last_inbound_at + timedelta(
                         hours=window_hours
                     )
                     window_open = now < window_expires_at
             await uow.commit()
+        return None, is_blocked, window_open
 
-        if is_blocked:
-            return await self._finish(
-                cmd=cmd,
-                channel=canonical_channel,
-                message_id=message_id,
-                normalized_user_id=normalized_user_id,
-                masked_user_id=masked_user_id,
-                status="Failed",
-                provider_message_id=None,
-                used_text_fallback=False,
-                failure_reason="Blocked",
-                error_code="Blocked",
-                error_message="Recipient is blocked",
-                started=started,
+    @staticmethod
+    async def _replay_or_conflict(
+        uow: GatewayUnitOfWork, idempotency_key: str
+    ) -> tuple[dict[str, Any], bool, bool]:
+        existing = await uow.outbound.get_by_idempotency_key(idempotency_key)
+        await uow.commit()
+        if existing is None or existing.status == "Pending":
+            raise DomainError(
+                http_status=409,
+                domain_status="Conflict",
+                message="A request with this idempotency key is already in flight",
+                code="IDEMPOTENCY_CONFLICT",
             )
-
-        if not window_open:
-            return await self._finish(
-                cmd=cmd,
-                channel=canonical_channel,
-                message_id=message_id,
-                normalized_user_id=normalized_user_id,
-                masked_user_id=masked_user_id,
-                status="Window Closed",
-                provider_message_id=None,
-                used_text_fallback=False,
-                failure_reason="Window Closed",
-                error_code="Window Closed",
-                error_message=f"{window_hours}-hour customer service window is closed",
-                started=started,
-            )
-
-        # External media relay & provider send happen outside any DB transaction.
-        send_result, used_fallback = await self._dispatch_to_provider(
-            adapter=adapter,
-            cmd=cmd,
-            domain_cmd=domain_cmd,
-            normalized_user_id=normalized_user_id,
+        if existing.response_json is not None:
+            return existing.response_json, False, False
+        envelope = build_outbound_envelope(
+            status=existing.status,
+            trace_id=existing.trace_id,
+            message_id=existing.message_id,
+            used_text_fallback=existing.used_text_fallback,
+            provider_message_id=existing.provider_message_id,
+            error_code=existing.failure_reason,
+            error_message=existing.failure_reason,
         )
+        return envelope, False, False
 
-        final_status = send_result.status
-        error_code: str | None = None
-        error_message: str | None = None
-        if final_status == "Failed":
-            error_code = send_result.failure_reason or "Send Failed"
-            error_message = send_result.failure_reason or "Provider rejected message"
-        elif final_status == "Uncertain":
-            error_code = "Uncertain"
-            error_message = send_result.failure_reason or "Send outcome unknown"
-
-        envelope = await self._finish(
+    async def _finish_blocked_or_closed(
+        self,
+        cmd: SendMessageCommand,
+        prep: _PreparedSend,
+        message_id: str,
+        is_blocked: bool,
+        window_hours: int | None,
+        started: float,
+    ) -> dict[str, Any]:
+        if is_blocked:
+            status, reason, message = "Failed", "Blocked", "Recipient is blocked"
+        else:
+            status = reason = "Window Closed"
+            message = f"{window_hours}-hour customer service window is closed"
+        return await self._finish(
             cmd=cmd,
-            channel=canonical_channel,
+            prep=prep,
             message_id=message_id,
-            normalized_user_id=normalized_user_id,
-            masked_user_id=masked_user_id,
-            status=final_status,
-            provider_message_id=send_result.provider_message_id,
-            used_text_fallback=used_fallback,
-            failure_reason=send_result.failure_reason,
-            error_code=error_code,
-            error_message=error_message,
+            status=status,
+            provider_message_id=None,
+            used_text_fallback=False,
+            failure_reason=reason,
+            error_code=reason,
+            error_message=message,
             started=started,
         )
 
-        if final_status == "Uncertain":
-            await self._safe_emit_alert(
-                AlertPayload(
-                    service="messaging-gateway",
-                    severity="critical",
-                    category="outbound_send_uncertain",
-                    message=(
-                        "Outbound message send outcome uncertain; "
-                        "no automatic retry performed"
-                    ),
-                    context={
-                        "trace_id": cmd.trace_id,
-                        "turn_id": cmd.turn_id,
-                        "message_id": message_id,
-                        "channel": canonical_channel,
-                        "channel_user_id": masked_user_id,
-                        "failure_reason": send_result.failure_reason,
-                    },
-                )
-            )
-        return envelope
+    @staticmethod
+    def _error_for_send_status(
+        send_result: ProviderSendResult,
+    ) -> tuple[str | None, str | None]:
+        if send_result.status == "Failed":
+            reason = send_result.failure_reason
+            return reason or "Send Failed", reason or "Provider rejected message"
+        if send_result.status == "Uncertain":
+            return "Uncertain", send_result.failure_reason or "Send outcome unknown"
+        return None, None
+
+    async def _emit_uncertain_alert(
+        self,
+        cmd: SendMessageCommand,
+        prep: _PreparedSend,
+        message_id: str,
+        send_result: ProviderSendResult,
+    ) -> None:
+        await safe_emit_alert(
+            self._alert_sink,
+            AlertPayload(
+                service="messaging-gateway",
+                severity="critical",
+                category="outbound_send_uncertain",
+                message=(
+                    "Outbound message send outcome uncertain; "
+                    "no automatic retry performed"
+                ),
+                context={
+                    "trace_id": cmd.trace_id,
+                    "turn_id": cmd.turn_id,
+                    "message_id": message_id,
+                    "channel": prep.channel,
+                    "channel_user_id": prep.masked_user_id,
+                    "failure_reason": send_result.failure_reason,
+                },
+            ),
+        )
 
     async def _finish(
         self,
         *,
         cmd: SendMessageCommand,
-        channel: str,
+        prep: _PreparedSend,
         message_id: str,
-        normalized_user_id: str,
-        masked_user_id: str,
         status: str,
         provider_message_id: str | None,
         used_text_fallback: bool,
@@ -290,7 +295,7 @@ class SendMessageUseCase:
         error_message: str | None,
         started: float,
     ) -> dict[str, Any]:
-        envelope = _build_envelope(
+        envelope = build_outbound_envelope(
             status=status,
             trace_id=cmd.trace_id,
             message_id=message_id,
@@ -301,189 +306,17 @@ class SendMessageUseCase:
         )
         await self._settle(
             message_id=message_id,
-            channel=channel,
-            channel_user_id=normalized_user_id,
+            channel=prep.channel,
+            channel_user_id=prep.normalized_user_id,
             status=status,
             provider_message_id=provider_message_id,
             used_text_fallback=used_text_fallback,
             failure_reason=failure_reason,
             response_json=envelope,
         )
-        self._metrics.inc(_metric_key_for_status(status))
-        self._log_outcome(
-            cmd=cmd,
-            channel=channel,
-            message_id=message_id,
-            masked_user_id=masked_user_id,
-            status=status,
-            started=started,
-        )
+        self._metrics.inc(metric_key_for_outbound_status(status))
+        self._log_outcome(cmd, prep, message_id, status, started)
         return envelope
-
-    async def _safe_emit_alert(self, payload: AlertPayload) -> None:
-        try:
-            await self._alert_sink.emit(payload)
-        except Exception as exc:
-            logger.warning(
-                "alert_emit_failed",
-                category=payload.category,
-                error_type=type(exc).__name__,
-            )
-
-    async def _dispatch_to_provider(
-        self,
-        *,
-        adapter: ChannelAdapter,
-        cmd: SendMessageCommand,
-        domain_cmd: DomainSendMessageCommand,
-        normalized_user_id: str,
-    ) -> tuple[ProviderSendResult, bool]:
-        msg_type = cmd.message_type.strip().lower()
-        if msg_type == "text":
-            text = cmd.text or ""
-            res = await self._safe_call_provider(
-                lambda: adapter.send_text(normalized_user_id, text)
-            )
-            return res, False
-
-        if msg_type == "interactive":
-            assert domain_cmd.interactive is not None
-            interactive = domain_cmd.interactive
-            res = await self._safe_call_provider(
-                lambda: adapter.send_interactive(normalized_user_id, interactive)
-            )
-            return res, False
-
-        if msg_type == "voice":
-            return await self._fetch_and_send_media(
-                adapter=adapter,
-                cmd=cmd,
-                normalized_user_id=normalized_user_id,
-                default_mime_type="audio/ogg",
-                fallback_text=cmd.fallback_text,
-                sender=lambda data, mime: adapter.send_voice(
-                    normalized_user_id, data, mime
-                ),
-            )
-
-        return await self._fetch_and_send_media(
-            adapter=adapter,
-            cmd=cmd,
-            normalized_user_id=normalized_user_id,
-            default_mime_type="image/png",
-            fallback_text=None,
-            sender=lambda data, mime: adapter.send_image(
-                normalized_user_id, data, mime, cmd.caption
-            ),
-        )
-
-    async def _fetch_and_send_media(
-        self,
-        *,
-        adapter: ChannelAdapter,
-        cmd: SendMessageCommand,
-        normalized_user_id: str,
-        default_mime_type: str,
-        fallback_text: str | None,
-        sender: Callable[[bytes, str], Awaitable[ProviderSendResult]],
-    ) -> tuple[ProviderSendResult, bool]:
-        assert cmd.media_id is not None
-        temp = await self._media_storage_client.get_temp_link(
-            media_id=cmd.media_id, trace_id=cmd.trace_id
-        )
-        if temp.status != "Success" or not temp.download_url:
-            if temp.status in _ALERTING_MEDIA_STATUSES:
-                await self._safe_emit_alert(
-                    AlertPayload(
-                        service="messaging-gateway",
-                        severity="error",
-                        category="media_storage_outbound_error",
-                        message=f"media-storage temp-link failed: {temp.status}",
-                        context={
-                            "trace_id": cmd.trace_id,
-                            "media_id": cmd.media_id,
-                            "status": temp.status,
-                        },
-                    )
-                )
-            return await self._fallback_or_fail(
-                adapter=adapter,
-                normalized_user_id=normalized_user_id,
-                fallback_text=fallback_text,
-                failure_reason=temp.error_code or temp.status,
-            )
-
-        dl = await self._media_storage_client.download_temp_bytes(
-            download_url=temp.download_url, trace_id=cmd.trace_id
-        )
-        if not dl.ok or dl.data is None:
-            await self._safe_emit_alert(
-                AlertPayload(
-                    service="messaging-gateway",
-                    severity="error",
-                    category="media_storage_outbound_error",
-                    message="media-storage outbound download failed",
-                    context={
-                        "trace_id": cmd.trace_id,
-                        "media_id": cmd.media_id,
-                        "error": dl.error_message,
-                    },
-                )
-            )
-            return await self._fallback_or_fail(
-                adapter=adapter,
-                normalized_user_id=normalized_user_id,
-                fallback_text=fallback_text,
-                failure_reason=dl.error_code or "Storage Unavailable",
-            )
-
-        media_bytes = dl.data
-        mime_type = dl.content_type or default_mime_type
-        dl.data = None
-
-        def _send_op(data: bytes = media_bytes) -> Awaitable[ProviderSendResult]:
-            return sender(data, mime_type)
-
-        try:
-            res = await self._safe_call_provider(_send_op)
-        finally:
-            del media_bytes
-
-        if res.status == "Failed" and fallback_text:
-            fb_res = await self._safe_call_provider(
-                lambda: adapter.send_text(normalized_user_id, fallback_text)
-            )
-            return fb_res, fb_res.status == "Accepted"
-        return res, False
-
-    async def _fallback_or_fail(
-        self,
-        *,
-        adapter: ChannelAdapter,
-        normalized_user_id: str,
-        fallback_text: str | None,
-        failure_reason: str,
-    ) -> tuple[ProviderSendResult, bool]:
-        if fallback_text:
-            res = await self._safe_call_provider(
-                lambda: adapter.send_text(normalized_user_id, fallback_text)
-            )
-            return res, res.status == "Accepted"
-        return (
-            ProviderSendResult(status="Failed", failure_reason=failure_reason),
-            False,
-        )
-
-    async def _safe_call_provider(
-        self, op: Callable[[], Awaitable[ProviderSendResult]]
-    ) -> ProviderSendResult:
-        try:
-            return await op()
-        except Exception as exc:
-            return ProviderSendResult(
-                status="Uncertain",
-                failure_reason=f"transport_error:{type(exc).__name__}",
-            )
 
     async def _settle(
         self,
@@ -527,11 +360,9 @@ class SendMessageUseCase:
 
     def _log_outcome(
         self,
-        *,
         cmd: SendMessageCommand,
-        channel: str,
+        prep: _PreparedSend,
         message_id: str,
-        masked_user_id: str,
         status: str,
         started: float,
     ) -> None:
@@ -541,8 +372,8 @@ class SendMessageUseCase:
             trace_id=cmd.trace_id,
             turn_id=cmd.turn_id,
             message_id=message_id,
-            channel=channel,
-            channel_user_id=masked_user_id,
+            channel=prep.channel,
+            channel_user_id=prep.masked_user_id,
             message_type=cmd.message_type,
             status=status,
             latency_ms=latency_ms,

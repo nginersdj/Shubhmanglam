@@ -1,0 +1,102 @@
+{
+  "bad_sig": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "INVALID_SIGNATURE",
+        "details": null,
+        "message": "Invalid webhook signature"
+      },
+      "schema_version": "1.0",
+      "status": "Unauthorized",
+      "trace_id": "<TRC_3>"
+    },
+    "status": 401
+  },
+  "buffers": 0,
+  "dedup": 0,
+  "malformed_json": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "INVALID_INPUT",
+        "details": null,
+        "message": "Malformed JSON webhook payload"
+      },
+      "schema_version": "1.0",
+      "status": "Invalid Input",
+      "trace_id": "<TRC_4>"
+    },
+    "status": 400
+  },
+  "metrics": {
+    "bursts_flushed": 0,
+    "inbound_blocked": 0,
+    "inbound_deduped": 0,
+    "inbound_paused": 0,
+    "inbound_received": 0,
+    "outbound_accepted": 0,
+    "outbound_failed": 0,
+    "outbound_uncertain": 0,
+    "outbound_window_closed": 0,
+    "stt_failed": 0,
+    "stt_succeeded": 0
+  },
+  "missing_sig": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "INVALID_SIGNATURE",
+        "details": null,
+        "message": "Invalid webhook signature"
+      },
+      "schema_version": "1.0",
+      "status": "Unauthorized",
+      "trace_id": "<TRC_2>"
+    },
+    "status": 401
+  },
+  "non_dict_list": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "INVALID_INPUT",
+        "details": null,
+        "message": "Webhook payload must be a JSON object"
+      },
+      "schema_version": "1.0",
+      "status": "Invalid Input",
+      "trace_id": "<TRC_5>"
+    },
+    "status": 400
+  },
+  "non_dict_str": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "INVALID_INPUT",
+        "details": null,
+        "message": "Webhook payload must be a JSON object"
+      },
+      "schema_version": "1.0",
+      "status": "Invalid Input",
+      "trace_id": "<TRC_6>"
+    },
+    "status": 400
+  },
+  "sent_texts": [],
+  "unknown": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "UNKNOWN_CHANNEL",
+        "details": null,
+        "message": "Unknown channel: unknown"
+      },
+      "schema_version": "1.0",
+      "status": "Not Found",
+      "trace_id": "<TRC_1>"
+    },
+    "status": 404
+  }
+}

@@ -55,21 +55,20 @@ async def resolve_whatsapp_media_download(
             source=None,
         )
 
-    if resp.status_code >= 500:
-        return MediaResolveResult(
-            ok=False,
-            retryable=True,
-            error_code=f"http_{resp.status_code}",
-            source=None,
-        )
+    return _parse_media_resolve_response(resp, auth_header=auth_header)
+
+
+def _parse_media_resolve_response(
+    resp: httpx.Response, *, auth_header: str
+) -> MediaResolveResult:
+    """Parse a Graph API media-metadata response without raising."""
     if not (200 <= resp.status_code < 300):
         return MediaResolveResult(
             ok=False,
-            retryable=False,
+            retryable=resp.status_code >= 500,
             error_code=f"http_{resp.status_code}",
             source=None,
         )
-
     try:
         data = resp.json()
     except ValueError:
@@ -79,7 +78,6 @@ async def resolve_whatsapp_media_download(
             error_code="invalid_json",
             source=None,
         )
-
     raw_url = data.get("url") if isinstance(data, dict) else None
     if not raw_url or not str(raw_url).strip():
         return MediaResolveResult(
@@ -88,7 +86,6 @@ async def resolve_whatsapp_media_download(
             error_code="missing_media_url",
             source=None,
         )
-
     mime_type = str(data.get("mime_type") or "audio/ogg")
     return MediaResolveResult(
         ok=True,

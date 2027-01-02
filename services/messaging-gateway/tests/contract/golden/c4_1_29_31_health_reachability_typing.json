@@ -1,0 +1,170 @@
+{
+  "healthz": [
+    200,
+    {
+      "status": "ok"
+    }
+  ],
+  "reachability": {
+    "blocked": [
+      200,
+      {
+        "data": {
+          "reachable": false,
+          "reason": "Blocked",
+          "window_expires_at": "2027-01-03T09:59:00Z"
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Success",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "closed": [
+      200,
+      {
+        "data": {
+          "reachable": false,
+          "reason": "Window Closed",
+          "window_expires_at": "2027-01-02T09:00:00Z"
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Success",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "disallowed": [
+      200,
+      {
+        "data": {
+          "reachable": false,
+          "reason": "Disallowed",
+          "window_expires_at": null
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Success",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "open": [
+      200,
+      {
+        "data": {
+          "reachable": true,
+          "reason": "Window Open",
+          "window_expires_at": "2027-01-03T09:30:00Z"
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Success",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "sms_no_window": [
+      200,
+      {
+        "data": {
+          "reachable": true,
+          "reason": "Window Open",
+          "window_expires_at": null
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Success",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "unknown": [
+      404,
+      {
+        "data": null,
+        "error": {
+          "code": "UNKNOWN_CHANNEL",
+          "details": null,
+          "message": "Unknown channel: unknown"
+        },
+        "schema_version": "1.0",
+        "status": "Not Found",
+        "trace_id": "trc_golden_fixed"
+      }
+    ]
+  },
+  "readyz_exc": [
+    503,
+    {
+      "status": "not_ready"
+    }
+  ],
+  "readyz_false": [
+    503,
+    {
+      "status": "not_ready"
+    }
+  ],
+  "readyz_ok": [
+    200,
+    {
+      "status": "ready"
+    }
+  ],
+  "typing": {
+    "exc": [
+      200,
+      {
+        "data": {
+          "sent": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Success",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "no_msg": [
+      200,
+      {
+        "data": {
+          "sent": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Success",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "ok": [
+      200,
+      {
+        "data": {
+          "sent": true
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Success",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "unknown": [
+      404,
+      {
+        "data": null,
+        "error": {
+          "code": "UNKNOWN_CHANNEL",
+          "details": null,
+          "message": "Unknown channel: unknown"
+        },
+        "schema_version": "1.0",
+        "status": "Not Found",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "wa_typing_calls": [
+      [
+        "919000000004",
+        "wamid.tp.1"
+      ]
+    ]
+  }
+}

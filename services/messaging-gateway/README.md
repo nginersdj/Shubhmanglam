@@ -58,7 +58,7 @@ All internal and admin routes use `shared.auth.verify_internal_api_key` / `share
 | `GATEWAY_WHATSAPP__ACCESS_TOKEN` | `""` | Bearer token for Graph API (required when `GATEWAY_WHATSAPP__MODE=real`) |
 | `GATEWAY_WHATSAPP__APP_SECRET` | `""` | HMAC-SHA256 secret for `POST /v1/webhooks/whatsapp` (required when `real`) |
 | `GATEWAY_WHATSAPP__VERIFY_TOKEN` | `""` | Challenge verification token for `GET /v1/webhooks/whatsapp` (required when `real`) |
-| `GATEWAY_WHATSAPP__FAKE_MEDIA_BASE_URL` | `""` | Base URL for fake WhatsApp media fixture (used when `GATEWAY_WHATSAPP__MODE=fake`) |
+| `GATEWAY_WHATSAPP__FAKE_MEDIA_BASE_URL` | `None` | Base URL for fake WhatsApp media fixture (used when `GATEWAY_WHATSAPP__MODE=fake`) |
 | `MEDIA_STORAGE_URL` | `http://media-storage:8007` | Internal `media-storage` URL (inbound store + outbound temp-link relay) |
 | `VOICE_SPEECH_URL` | `http://voice-speech:8002` | Internal `voice-speech` URL (`POST /v1/stt` parallel transcription) |
 | `CONVERSATION_BRAIN_URL` | `http://conversation-brain:8004` | Internal `conversation-brain` URL (`POST /v1/turns` & delivery callbacks) |

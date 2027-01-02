@@ -1,0 +1,306 @@
+{
+  "alerts": [
+    {
+      "category": "stt_failed",
+      "context": {
+        "channel_user_id": "***0003",
+        "stt_status": "Provider Failed / Retry Exhausted",
+        "trace_id": "trc_brs_pfail",
+        "turn_id": "trn_brs_pfail"
+      },
+      "message": "provider_500",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "stt_failed",
+      "context": {
+        "channel_user_id": "***0004",
+        "stt_status": "Budget Exceeded",
+        "trace_id": "trc_brs_budget",
+        "turn_id": "trn_brs_budget"
+      },
+      "message": "cap_hit",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "stt_failed",
+      "context": {
+        "channel_user_id": "***0005",
+        "stt_status": "Service Disabled",
+        "trace_id": "trc_brs_disabled",
+        "turn_id": "trn_brs_disabled"
+      },
+      "message": "off",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "stt_failed",
+      "context": {
+        "channel_user_id": "***0006",
+        "stt_status": "Provider Failed / Retry Exhausted",
+        "trace_id": "trc_brs_exc",
+        "turn_id": "trn_brs_exc"
+      },
+      "message": "stt_exception:RuntimeError",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "stt_failed",
+      "context": {
+        "channel_user_id": "***0007",
+        "stt_status": "Provider Failed / Retry Exhausted",
+        "trace_id": "trc_brs_nomed",
+        "turn_id": "trn_brs_nomed"
+      },
+      "message": "missing_audio_media_id",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "stt_failed",
+      "context": {
+        "channel_user_id": "***nk_1",
+        "stt_status": "Provider Failed / Retry Exhausted",
+        "trace_id": "trc_brs_unkch",
+        "turn_id": "trn_brs_unkch"
+      },
+      "message": "provider_500",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "stuck_voice_timeout",
+      "context": {
+        "channel_user_id": "***0010",
+        "trace_id": "trc_stuck_old",
+        "turn_id": "trn_stuck_old"
+      },
+      "message": "Voice burst exceeded stuck_voice_timeout_sec",
+      "service": "messaging-gateway",
+      "severity": "warning"
+    },
+    {
+      "category": "stuck_voice_timeout",
+      "context": {
+        "channel_user_id": "***0010",
+        "trace_id": "trc_stuck_cool",
+        "turn_id": "trn_stuck_cool"
+      },
+      "message": "Voice burst exceeded stuck_voice_timeout_sec",
+      "service": "messaging-gateway",
+      "severity": "warning"
+    }
+  ],
+  "buffers": [
+    {
+      "burst_id": "brs_mfail",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000001",
+      "failure_reason": "voice_store_error",
+      "item_count": 2,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "failed",
+      "trace_id": "trc_brs_mfail",
+      "turn_id": "trn_brs_mfail",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_mfail2",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000001",
+      "failure_reason": "voice_store_error",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "failed",
+      "trace_id": "trc_brs_mfail2",
+      "turn_id": "trn_brs_mfail2",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_clarify",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000002",
+      "failure_reason": "Needs Clarification",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "failed",
+      "trace_id": "trc_brs_clarify",
+      "turn_id": "trn_brs_clarify",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_pfail",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000003",
+      "failure_reason": "Provider Failed / Retry Exhausted",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "failed",
+      "trace_id": "trc_brs_pfail",
+      "turn_id": "trn_brs_pfail",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_budget",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000004",
+      "failure_reason": "Budget Exceeded",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "failed",
+      "trace_id": "trc_brs_budget",
+      "turn_id": "trn_brs_budget",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_disabled",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000005",
+      "failure_reason": "Service Disabled",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "failed",
+      "trace_id": "trc_brs_disabled",
+      "turn_id": "trn_brs_disabled",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_exc",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000006",
+      "failure_reason": "Provider Failed / Retry Exhausted",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "failed",
+      "trace_id": "trc_brs_exc",
+      "turn_id": "trn_brs_exc",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_nomed",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000007",
+      "failure_reason": "Provider Failed / Retry Exhausted",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "failed",
+      "trace_id": "trc_brs_nomed",
+      "turn_id": "trn_brs_nomed",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_unkch",
+      "channel": "telegram",
+      "channel_user_id": "unk_1",
+      "failure_reason": "Provider Failed / Retry Exhausted",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "failed",
+      "trace_id": "trc_brs_unkch",
+      "turn_id": "trn_brs_unkch",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_stuck_old",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000010",
+      "failure_reason": "stuck_voice_timeout",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": -380.0,
+      "status": "failed",
+      "trace_id": "trc_stuck_old",
+      "turn_id": "trn_stuck_old",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_stuck_new",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000011",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": -80.0,
+      "status": "transcribing",
+      "trace_id": "trc_stuck_new",
+      "turn_id": "trn_stuck_new",
+      "voice_count": 1
+    },
+    {
+      "burst_id": "brs_stuck_cool",
+      "channel": "whatsapp",
+      "channel_user_id": "919500000010",
+      "failure_reason": "stuck_voice_timeout",
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": -380.0,
+      "status": "failed",
+      "trace_id": "trc_stuck_cool",
+      "turn_id": "trn_stuck_cool",
+      "voice_count": 1
+    }
+  ],
+  "flushed": 9,
+  "metrics": {
+    "bursts_flushed": 0,
+    "inbound_blocked": 0,
+    "inbound_deduped": 0,
+    "inbound_paused": 0,
+    "inbound_received": 0,
+    "outbound_accepted": 0,
+    "outbound_failed": 0,
+    "outbound_uncertain": 0,
+    "outbound_window_closed": 0,
+    "stt_failed": 7,
+    "stt_succeeded": 0
+  },
+  "outbox": [],
+  "sent_texts": [
+    [
+      "919500000001",
+      "I had trouble receiving your voice note. Please try sending it again or type your message."
+    ],
+    [
+      "919500000002",
+      "I couldn't hear that clearly. Please try sending your voice note again or type your message."
+    ],
+    [
+      "919500000003",
+      "I couldn't hear that clearly. Please try sending your voice note again or type your message."
+    ],
+    [
+      "919500000004",
+      "I couldn't hear that clearly. Please try sending your voice note again or type your message."
+    ],
+    [
+      "919500000005",
+      "I couldn't hear that clearly. Please try sending your voice note again or type your message."
+    ],
+    [
+      "919500000006",
+      "I couldn't hear that clearly. Please try sending your voice note again or type your message."
+    ],
+    [
+      "919500000007",
+      "I couldn't hear that clearly. Please try sending your voice note again or type your message."
+    ],
+    [
+      "919500000010",
+      "I couldn't hear that clearly. Please try sending your voice note again or type your message."
+    ]
+  ],
+  "swept": 2
+}

@@ -382,12 +382,6 @@ class _FakeConfigRepo:
     async def get_all(self) -> dict[str, Any]:
         return dict(self.data)
 
-    async def set_many(
-        self, updates: dict[str, Any], updated_by: str
-    ) -> dict[str, Any]:
-        self.data.update(updates)
-        return dict(self.data)
-
 
 class _FakeOutboundRepo:
     def __init__(self, records: dict[tuple[str, str], _FakeOutboundRecord]) -> None:

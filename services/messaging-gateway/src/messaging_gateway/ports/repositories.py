@@ -78,7 +78,6 @@ class WorkerBurstRepository(BurstRepository, Protocol):
     async def get_buffer_with_items(
         self, burst_id: str
     ) -> tuple[BurstBuffer | None, list[BurstItem]]: ...
-    async def has_pending_voice_items(self, burst_id: str) -> bool: ...
     async def claim_due_bursts(
         self,
         *,
@@ -189,9 +188,6 @@ class NoticeCooldownRepository(Protocol):
 
 class ConfigRepository(Protocol):
     async def get_all(self) -> dict[str, Any]: ...
-    async def set_many(
-        self, updates: dict[str, Any], updated_by: str
-    ) -> dict[str, Any]: ...
 
 
 class GatewayUnitOfWork(Protocol):
@@ -228,7 +224,5 @@ class GatewayUnitOfWork(Protocol):
 class WorkerGatewayUnitOfWork(GatewayUnitOfWork, Protocol):
     @property
     def bursts(self) -> WorkerBurstRepository: ...
-    @property
-    def outbox(self) -> OutboxRepository: ...
 
     async def __aenter__(self) -> WorkerGatewayUnitOfWork: ...

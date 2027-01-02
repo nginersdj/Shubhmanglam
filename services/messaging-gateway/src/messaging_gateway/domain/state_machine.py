@@ -28,30 +28,11 @@ class OutboxStatus(StrEnum):
     DEAD_LETTER = "dead_letter"
 
 
-_BURST_TRANSITIONS: dict[BurstStatus, frozenset[BurstStatus]] = {
-    BurstStatus.COLLECTING: frozenset(
-        {
-            BurstStatus.COLLECTING,
-            BurstStatus.TRANSCRIBING,
-            BurstStatus.COMPLETED,
-            BurstStatus.FAILED,
-        }
-    ),
-    BurstStatus.TRANSCRIBING: frozenset({BurstStatus.COMPLETED, BurstStatus.FAILED}),
-    BurstStatus.COMPLETED: frozenset(),
-    BurstStatus.FAILED: frozenset(),
-}
-
 _DELIVERY_RANK: dict[DeliveryStatus, int] = {
     DeliveryStatus.ACCEPTED: 1,
     DeliveryStatus.DELIVERED: 2,
     DeliveryStatus.READ: 3,
 }
-
-
-def can_transition_burst(current: BurstStatus, target: BurstStatus) -> bool:
-    """Return True if a BurstBuffer may transition from current to target."""
-    return target in _BURST_TRANSITIONS[current]
 
 
 def should_advance_delivery_status(

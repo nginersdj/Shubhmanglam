@@ -166,6 +166,64 @@ def compute_burst_run_at(
     return min(quiet_deadline, hard_cap_deadline)
 
 
+def _validate_access_mode(key: str, value: Any) -> str:
+    if not isinstance(value, str) or value not in _ALLOWED_ACCESS_MODES:
+        raise InvalidGatewayInputError(
+            "access_mode must be 'everyone' or 'approved_only'",
+            details={"key": key},
+        )
+    return value
+
+
+def _validate_bool_config(key: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise InvalidGatewayInputError(
+            f"{key} must be a boolean",
+            details={"key": key},
+        )
+    return value
+
+
+def _validate_int_config(
+    key: str, value: Any, *, minimum: int, strict: bool = False
+) -> int:
+    op = ">" if strict else ">="
+    msg = f"{key} must be an integer {op} {minimum}"
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidGatewayInputError(msg, details={"key": key})
+    out_of_range = value <= minimum if strict else value < minimum
+    if out_of_range:
+        raise InvalidGatewayInputError(msg, details={"key": key})
+    return value
+
+
+def _validate_str_config(key: str, value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidGatewayInputError(
+            f"{key} must be a non-empty string",
+            details={"key": key},
+        )
+    return value.strip()
+
+
+def _validate_config_entry(validated: dict[str, Any], key: str, value: Any) -> None:
+    if key not in DEFAULT_SERVICE_CONFIG:
+        raise InvalidGatewayInputError(
+            f"Unknown config key: {key!r}",
+            details={"key": key},
+        )
+    if key == "access_mode":
+        validated[key] = _validate_access_mode(key, value)
+    elif key == "stuck_voice_timeout_sec":
+        validated[key] = _validate_int_config(key, value, minimum=180, strict=True)
+    elif key in _BOOL_CONFIG_KEYS:
+        validated[key] = _validate_bool_config(key, value)
+    elif key in _INT_CONFIG_MIN:
+        validated[key] = _validate_int_config(key, value, minimum=_INT_CONFIG_MIN[key])
+    elif key in _STR_CONFIG_KEYS:
+        validated[key] = _validate_str_config(key, value)
+
+
 def validate_config_patch(updates: dict[str, Any]) -> dict[str, Any]:
     """Validate partial PATCH /v1/admin/config map against §12 schema & bounds."""
     if not updates:
@@ -173,47 +231,7 @@ def validate_config_patch(updates: dict[str, Any]) -> dict[str, Any]:
 
     validated: dict[str, Any] = {}
     for key, value in updates.items():
-        if key not in DEFAULT_SERVICE_CONFIG:
-            raise InvalidGatewayInputError(
-                f"Unknown config key: {key!r}",
-                details={"key": key},
-            )
-        if key == "access_mode":
-            if not isinstance(value, str) or value not in _ALLOWED_ACCESS_MODES:
-                raise InvalidGatewayInputError(
-                    "access_mode must be 'everyone' or 'approved_only'",
-                    details={"key": key},
-                )
-            validated[key] = value
-        elif key == "stuck_voice_timeout_sec":
-            if isinstance(value, bool) or not isinstance(value, int) or value <= 180:
-                raise InvalidGatewayInputError(
-                    "stuck_voice_timeout_sec must be an integer > 180",
-                    details={"key": key},
-                )
-            validated[key] = value
-        elif key in _BOOL_CONFIG_KEYS:
-            if not isinstance(value, bool):
-                raise InvalidGatewayInputError(
-                    f"{key} must be a boolean",
-                    details={"key": key},
-                )
-            validated[key] = value
-        elif key in _INT_CONFIG_MIN:
-            minimum = _INT_CONFIG_MIN[key]
-            if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-                raise InvalidGatewayInputError(
-                    f"{key} must be an integer >= {minimum}",
-                    details={"key": key},
-                )
-            validated[key] = value
-        elif key in _STR_CONFIG_KEYS:
-            if not isinstance(value, str) or not value.strip():
-                raise InvalidGatewayInputError(
-                    f"{key} must be a non-empty string",
-                    details={"key": key},
-                )
-            validated[key] = value.strip()
+        _validate_config_entry(validated, key, value)
     return validated
 
 
@@ -245,9 +263,6 @@ def format_utc_iso(dt: datetime) -> str:
     return dt.isoformat().replace("+00:00", "Z")
 
 
-_format_utc_iso = format_utc_iso
-
-
 def build_user_turn_received_envelope(
     *,
     event_id: str,
@@ -257,7 +272,7 @@ def build_user_turn_received_envelope(
 ) -> dict[str, Any]:
     """Build exact user.turn.received SignalEnvelope matching events.md §1."""
     ordered = sorted(items, key=lambda it: it.item_index)
-    occurred_iso = _format_utc_iso(occurred_at)
+    occurred_iso = format_utc_iso(occurred_at)
     signal_items = [
         {
             "item_index": item.item_index,
@@ -271,7 +286,7 @@ def build_user_turn_received_envelope(
                 if item.interactive_reply_json is not None
                 else None
             ),
-            "arrived_at": _format_utc_iso(item.arrived_at),
+            "arrived_at": format_utc_iso(item.arrived_at),
         }
         for item in ordered
     ]
@@ -335,7 +350,7 @@ def build_delivery_updated_envelope(
     updated_at: datetime,
 ) -> dict[str, Any]:
     """Build exact message.delivery.updated SignalEnvelope matching events.md §2."""
-    updated_iso = _format_utc_iso(updated_at)
+    updated_iso = format_utc_iso(updated_at)
     return {
         "schema_version": "1.0",
         "event_id": event_id,

@@ -1,0 +1,254 @@
+{
+  "alerts": [],
+  "buffers": [
+    {
+      "burst_id": "brs_txt",
+      "channel": "whatsapp",
+      "channel_user_id": "919400000001",
+      "failure_reason": null,
+      "item_count": 1,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "completed",
+      "trace_id": "trc_txt",
+      "turn_id": "trn_txt",
+      "voice_count": 0
+    },
+    {
+      "burst_id": "brs_mix",
+      "channel": "whatsapp",
+      "channel_user_id": "919400000002",
+      "failure_reason": null,
+      "item_count": 4,
+      "locked_until": null,
+      "run_at_delta_sec": 0.0,
+      "status": "completed",
+      "trace_id": "trc_mix",
+      "turn_id": "trn_mix",
+      "voice_count": 2
+    }
+  ],
+  "flushed": 2,
+  "items": [
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_txt",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_txt_0",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "text",
+      "provider_media_id": null,
+      "provider_message_id": "w.t.0",
+      "text": "Namaste pandit ji"
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_mix",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_m_0",
+      "interactive_reply_json": null,
+      "item_index": 0,
+      "media_fetch_status": "stored",
+      "original_modality": "text",
+      "provider_media_id": null,
+      "provider_message_id": "w.m.0",
+      "text": "Intro line"
+    },
+    {
+      "audio_duration_sec": 4.2,
+      "audio_media_id": "med_a1",
+      "burst_id": "brs_mix",
+      "detected_language": "hi",
+      "fetch_locked_until": null,
+      "id": "bit_m_1",
+      "interactive_reply_json": null,
+      "item_index": 1,
+      "media_fetch_status": "stored",
+      "original_modality": "voice",
+      "provider_media_id": null,
+      "provider_message_id": "w.m.1",
+      "text": "mera career kaisa rahega"
+    },
+    {
+      "audio_duration_sec": 3.1,
+      "audio_media_id": "med_a2",
+      "burst_id": "brs_mix",
+      "detected_language": "hi",
+      "fetch_locked_until": null,
+      "id": "bit_m_2",
+      "interactive_reply_json": null,
+      "item_index": 2,
+      "media_fetch_status": "stored",
+      "original_modality": "voice",
+      "provider_media_id": null,
+      "provider_message_id": "w.m.2",
+      "text": "shaadi kab hogi"
+    },
+    {
+      "audio_duration_sec": null,
+      "audio_media_id": null,
+      "burst_id": "brs_mix",
+      "detected_language": null,
+      "fetch_locked_until": null,
+      "id": "bit_m_3",
+      "interactive_reply_json": {
+        "id": "btn_career",
+        "reply_type": "button_reply",
+        "title": "Career"
+      },
+      "item_index": 3,
+      "media_fetch_status": "stored",
+      "original_modality": "interactive",
+      "provider_media_id": null,
+      "provider_message_id": "w.m.3",
+      "text": "Career"
+    }
+  ],
+  "metrics": {
+    "bursts_flushed": 2,
+    "inbound_blocked": 0,
+    "inbound_deduped": 0,
+    "inbound_paused": 0,
+    "inbound_received": 0,
+    "outbound_accepted": 0,
+    "outbound_failed": 0,
+    "outbound_uncertain": 0,
+    "outbound_window_closed": 0,
+    "stt_failed": 0,
+    "stt_succeeded": 2
+  },
+  "outbox": [
+    {
+      "attempts": 0,
+      "event_id": "<EVT_1>",
+      "event_type": "user.turn.received",
+      "last_error": null,
+      "payload_json": {
+        "event_id": "<EVT_1>",
+        "event_type": "user.turn.received",
+        "occurred_at": "2027-01-02T10:00:00Z",
+        "payload": {
+          "channel": "whatsapp",
+          "channel_user_id": "919400000001",
+          "is_burst_combined": false,
+          "items": [
+            {
+              "arrived_at": "2027-01-02T09:59:50Z",
+              "audio_duration_sec": null,
+              "audio_media_id": null,
+              "detected_language": null,
+              "interactive_reply": null,
+              "item_index": 0,
+              "original_modality": "text",
+              "text": "Namaste pandit ji"
+            }
+          ],
+          "received_at": "2027-01-02T10:00:00Z",
+          "turn_id": "trn_txt"
+        },
+        "schema_version": "1.0",
+        "trace_id": "trc_txt",
+        "turn_id": "trn_txt"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "pending",
+      "target_path": "/v1/turns",
+      "trace_id": "trc_txt",
+      "turn_id": "trn_txt"
+    },
+    {
+      "attempts": 0,
+      "event_id": "<EVT_2>",
+      "event_type": "user.turn.received",
+      "last_error": null,
+      "payload_json": {
+        "event_id": "<EVT_2>",
+        "event_type": "user.turn.received",
+        "occurred_at": "2027-01-02T10:00:00Z",
+        "payload": {
+          "channel": "whatsapp",
+          "channel_user_id": "919400000002",
+          "is_burst_combined": true,
+          "items": [
+            {
+              "arrived_at": "2027-01-02T09:59:20Z",
+              "audio_duration_sec": null,
+              "audio_media_id": null,
+              "detected_language": null,
+              "interactive_reply": null,
+              "item_index": 0,
+              "original_modality": "text",
+              "text": "Intro line"
+            },
+            {
+              "arrived_at": "2027-01-02T09:59:22Z",
+              "audio_duration_sec": 4.2,
+              "audio_media_id": "med_a1",
+              "detected_language": "hi",
+              "interactive_reply": null,
+              "item_index": 1,
+              "original_modality": "voice",
+              "text": "mera career kaisa rahega"
+            },
+            {
+              "arrived_at": "2027-01-02T09:59:24Z",
+              "audio_duration_sec": 3.1,
+              "audio_media_id": "med_a2",
+              "detected_language": "hi",
+              "interactive_reply": null,
+              "item_index": 2,
+              "original_modality": "voice",
+              "text": "shaadi kab hogi"
+            },
+            {
+              "arrived_at": "2027-01-02T09:59:26Z",
+              "audio_duration_sec": null,
+              "audio_media_id": null,
+              "detected_language": null,
+              "interactive_reply": {
+                "id": "btn_career",
+                "reply_type": "button_reply",
+                "title": "Career"
+              },
+              "item_index": 3,
+              "original_modality": "interactive",
+              "text": "Career"
+            }
+          ],
+          "received_at": "2027-01-02T10:00:00Z",
+          "turn_id": "trn_mix"
+        },
+        "schema_version": "1.0",
+        "trace_id": "trc_mix",
+        "turn_id": "trn_mix"
+      },
+      "run_at_delta_sec": 0.0,
+      "status": "pending",
+      "target_path": "/v1/turns",
+      "trace_id": "trc_mix",
+      "turn_id": "trn_mix"
+    }
+  ],
+  "voice_calls": [
+    {
+      "audio_media_id": "med_a1",
+      "language_hint": null,
+      "part_index": 1,
+      "trace_id": "trc_mix",
+      "turn_id": "trn_mix"
+    },
+    {
+      "audio_media_id": "med_a2",
+      "language_hint": null,
+      "part_index": 2,
+      "trace_id": "trc_mix",
+      "turn_id": "trn_mix"
+    }
+  ]
+}

@@ -6,15 +6,19 @@ from types import TracebackType
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from messaging_gateway.adapters.db.burst_repository import (
+    SqlAlchemyBurstRepository,
+)
+from messaging_gateway.adapters.db.outbound_repositories import (
+    SqlAlchemyOutboundMessageRepository,
+    SqlAlchemyOutboxRepository,
+)
 from messaging_gateway.adapters.db.repositories import (
     SqlAlchemyAllowlistRepository,
     SqlAlchemyBlocklistRepository,
-    SqlAlchemyBurstRepository,
     SqlAlchemyConfigRepository,
     SqlAlchemyInboundDedupRepository,
     SqlAlchemyNoticeCooldownRepository,
-    SqlAlchemyOutboundMessageRepository,
-    SqlAlchemyOutboxRepository,
     SqlAlchemySessionStateRepository,
 )
 from messaging_gateway.ports.repositories import (

@@ -1,0 +1,345 @@
+{
+  "alw_add_def": [
+    200,
+    {
+      "data": {
+        "action": "add",
+        "channel_user_id": "919876543211",
+        "id": "<ALW_1>",
+        "is_tester": true,
+        "note": "qa",
+        "updated_by": "ops_golden"
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Success",
+      "trace_id": "trc_golden_admin"
+    }
+  ],
+  "alw_rem_exp": [
+    200,
+    {
+      "data": {
+        "action": "remove",
+        "channel_user_id": "919876543211",
+        "removed": true
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Success",
+      "trace_id": "trc_golden_admin"
+    }
+  ],
+  "alw_unk": [
+    404,
+    {
+      "data": null,
+      "error": {
+        "code": "UNKNOWN_CHANNEL",
+        "details": null,
+        "message": "Unknown channel: unknown"
+      },
+      "schema_version": "1.0",
+      "status": "Not Found",
+      "trace_id": "trc_golden_admin"
+    }
+  ],
+  "auth_401": [
+    401,
+    {
+      "data": null,
+      "error": {
+        "code": "UNAUTHORIZED",
+        "details": null,
+        "message": "Invalid or missing admin API key"
+      },
+      "schema_version": "1.0",
+      "status": "Unauthorized",
+      "trace_id": "<TRC_1>"
+    }
+  ],
+  "auth_403": [
+    403,
+    {
+      "data": null,
+      "error": {
+        "code": "FORBIDDEN",
+        "details": null,
+        "message": "Missing X-Operator-Id header"
+      },
+      "schema_version": "1.0",
+      "status": "Forbidden",
+      "trace_id": "<TRC_2>"
+    }
+  ],
+  "bad_patches": {
+    "bad_access_mode": [
+      400,
+      {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": {
+            "key": "access_mode"
+          },
+          "message": "access_mode must be 'everyone' or 'approved_only'"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_admin"
+      }
+    ],
+    "bad_bool": [
+      400,
+      {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": {
+            "key": "burst_enabled"
+          },
+          "message": "burst_enabled must be a boolean"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_admin"
+      }
+    ],
+    "bad_int_bool": [
+      400,
+      {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": {
+            "key": "burst_max_items"
+          },
+          "message": "burst_max_items must be an integer >= 1"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_admin"
+      }
+    ],
+    "bad_int_min": [
+      400,
+      {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": {
+            "key": "burst_max_items"
+          },
+          "message": "burst_max_items must be an integer >= 1"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_admin"
+      }
+    ],
+    "bad_str_empty": [
+      400,
+      {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": {
+            "key": "notice_global_pause"
+          },
+          "message": "notice_global_pause must be a non-empty string"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_admin"
+      }
+    ],
+    "bad_stuck_bool": [
+      400,
+      {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": {
+            "key": "stuck_voice_timeout_sec"
+          },
+          "message": "stuck_voice_timeout_sec must be an integer > 180"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_admin"
+      }
+    ],
+    "bad_stuck_low": [
+      400,
+      {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": {
+            "key": "stuck_voice_timeout_sec"
+          },
+          "message": "stuck_voice_timeout_sec must be an integer > 180"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_admin"
+      }
+    ],
+    "empty": [
+      400,
+      {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": null,
+          "message": "Config patch payload must not be empty"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_admin"
+      }
+    ],
+    "unknown_key": [
+      400,
+      {
+        "data": null,
+        "error": {
+          "code": "INVALID_INPUT",
+          "details": {
+            "key": "nope"
+          },
+          "message": "Unknown config key: 'nope'"
+        },
+        "schema_version": "1.0",
+        "status": "Invalid Input",
+        "trace_id": "trc_golden_admin"
+      }
+    ]
+  },
+  "blk_add_def": [
+    200,
+    {
+      "data": {
+        "action": "add",
+        "channel_user_id": "919876543210",
+        "created_by": "ops_golden",
+        "id": "<BLK_1>",
+        "reason": "spam"
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Success",
+      "trace_id": "trc_golden_admin"
+    }
+  ],
+  "blk_rem_exp": [
+    200,
+    {
+      "data": {
+        "action": "remove",
+        "channel_user_id": "919876543210",
+        "removed": true
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Success",
+      "trace_id": "trc_golden_admin"
+    }
+  ],
+  "blk_unk": [
+    404,
+    {
+      "data": null,
+      "error": {
+        "code": "UNKNOWN_CHANNEL",
+        "details": null,
+        "message": "Unknown channel: unknown"
+      },
+      "schema_version": "1.0",
+      "status": "Not Found",
+      "trace_id": "trc_golden_admin"
+    }
+  ],
+  "get_cfg": [
+    200,
+    {
+      "data": {
+        "access_mode": "everyone",
+        "active_session_window_minutes": 15,
+        "burst_enabled": true,
+        "burst_max_items": 5,
+        "burst_max_wait_sec": 60,
+        "burst_wait_multi_voice_sec": 34,
+        "burst_wait_normal_text_sec": 6,
+        "burst_wait_short_text_sec": 12,
+        "burst_wait_single_voice_sec": 18,
+        "global_pause_enabled": false,
+        "max_inbound_text_chars": 3000,
+        "notice_cooldown_sec": 300,
+        "notice_global_pause": "We are briefly paused for maintenance. Please message again shortly.",
+        "notice_text_too_long": "Your message is a bit too long. Please shorten it to under 3,000 characters and send again.",
+        "notice_unsupported_media": "I can only read text and voice messages right now. Please type or send a voice note.",
+        "notice_voice_store_error": "I had trouble receiving your voice note. Please try sending it again or type your message.",
+        "notice_voice_stt_error": "I couldn't hear that clearly. Please try sending your voice note again or type your message.",
+        "stuck_voice_timeout_sec": 360
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Success",
+      "trace_id": "trc_golden_admin"
+    }
+  ],
+  "metrics_ok": [
+    200,
+    {
+      "data": {
+        "bursts_flushed": 0,
+        "inbound_blocked": 0,
+        "inbound_deduped": 0,
+        "inbound_paused": 0,
+        "inbound_received": 3,
+        "outbound_accepted": 0,
+        "outbound_failed": 0,
+        "outbound_uncertain": 0,
+        "outbound_window_closed": 0,
+        "outbox_dead_letter": 1,
+        "outbox_pending": 1,
+        "stt_failed": 0,
+        "stt_succeeded": 0
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Success",
+      "trace_id": "trc_golden_admin"
+    }
+  ],
+  "patch_ok": [
+    200,
+    {
+      "data": {
+        "access_mode": "approved_only",
+        "active_session_window_minutes": 15,
+        "burst_enabled": true,
+        "burst_max_items": 7,
+        "burst_max_wait_sec": 60,
+        "burst_wait_multi_voice_sec": 34,
+        "burst_wait_normal_text_sec": 6,
+        "burst_wait_short_text_sec": 12,
+        "burst_wait_single_voice_sec": 18,
+        "global_pause_enabled": true,
+        "max_inbound_text_chars": 3000,
+        "notice_cooldown_sec": 300,
+        "notice_global_pause": "Paused now.",
+        "notice_text_too_long": "Your message is a bit too long. Please shorten it to under 3,000 characters and send again.",
+        "notice_unsupported_media": "I can only read text and voice messages right now. Please type or send a voice note.",
+        "notice_voice_store_error": "I had trouble receiving your voice note. Please try sending it again or type your message.",
+        "notice_voice_stt_error": "I couldn't hear that clearly. Please try sending your voice note again or type your message.",
+        "stuck_voice_timeout_sec": 240
+      },
+      "error": null,
+      "schema_version": "1.0",
+      "status": "Success",
+      "trace_id": "trc_golden_admin"
+    }
+  ]
+}

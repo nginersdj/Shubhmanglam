@@ -1,0 +1,387 @@
+{
+  "before_session": {
+    "channel": "whatsapp",
+    "channel_user_id": "919900000001",
+    "last_activity_at": "2027-01-02T09:55:00Z",
+    "last_inbound_at": "2027-01-02T09:55:00Z",
+    "last_inbound_provider_msg_id": "wamid.seed.1",
+    "updated_at_delta_sec": -300.0
+  },
+  "provider_fail_and_uncertain": {
+    "alert_err_swallowed": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_14>",
+          "provider_message_id": null,
+          "used_text_fallback": false
+        },
+        "error": {
+          "code": "Uncertain",
+          "message": "transport_error:TimeoutError"
+        },
+        "schema_version": "1.0",
+        "status": "Uncertain",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "alerts": [
+      {
+        "category": "outbound_send_uncertain",
+        "context": {
+          "channel": "whatsapp",
+          "channel_user_id": "***0003",
+          "failure_reason": "transport_error:TimeoutError",
+          "message_id": "<MSG_13>",
+          "trace_id": "trc_golden_fixed",
+          "turn_id": "trn_golden_fixed"
+        },
+        "message": "Outbound message send outcome uncertain; no automatic retry performed",
+        "service": "messaging-gateway",
+        "severity": "critical"
+      }
+    ],
+    "metrics": {
+      "bursts_flushed": 0,
+      "inbound_blocked": 0,
+      "inbound_deduped": 0,
+      "inbound_paused": 0,
+      "inbound_received": 0,
+      "outbound_accepted": 1,
+      "outbound_failed": 2,
+      "outbound_uncertain": 1,
+      "outbound_window_closed": 0,
+      "stt_failed": 0,
+      "stt_succeeded": 0
+    },
+    "session_after_unc": {
+      "channel": "whatsapp",
+      "channel_user_id": "919900000003",
+      "last_activity_at": "2027-01-02T10:00:00Z",
+      "last_inbound_at": "2027-01-02T09:50:00Z",
+      "last_inbound_provider_msg_id": "wamid.seed.1",
+      "updated_at_delta_sec": 0.0
+    },
+    "session_before_unc": {
+      "channel": "whatsapp",
+      "channel_user_id": "919900000003",
+      "last_activity_at": "2027-01-02T10:00:00Z",
+      "last_inbound_at": "2027-01-02T09:50:00Z",
+      "last_inbound_provider_msg_id": "wamid.seed.1",
+      "updated_at_delta_sec": 0.0
+    },
+    "text_attempts": 3,
+    "tfail": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_12>",
+          "provider_message_id": null,
+          "used_text_fallback": false
+        },
+        "error": {
+          "code": "http_400",
+          "message": "http_400"
+        },
+        "schema_version": "1.0",
+        "status": "Failed",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "uncertain": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_13>",
+          "provider_message_id": null,
+          "used_text_fallback": false
+        },
+        "error": {
+          "code": "Uncertain",
+          "message": "transport_error:TimeoutError"
+        },
+        "schema_version": "1.0",
+        "status": "Uncertain",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "vfb": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_10>",
+          "provider_message_id": "wamid.fake.1",
+          "used_text_fallback": true
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "vnofb": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_11>",
+          "provider_message_id": null,
+          "used_text_fallback": false
+        },
+        "error": {
+          "code": "http_400",
+          "message": "http_400"
+        },
+        "schema_version": "1.0",
+        "status": "Failed",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "voice_attempts": 2
+  },
+  "real_media_retry": {
+    "alerts": [
+      {
+        "category": "media_storage_outbound_error",
+        "context": {
+          "media_id": "neterr",
+          "status": "Storage Unavailable",
+          "trace_id": "trc_golden_fixed"
+        },
+        "message": "media-storage temp-link failed: Storage Unavailable",
+        "service": "messaging-gateway",
+        "severity": "error"
+      },
+      {
+        "category": "media_storage_outbound_error",
+        "context": {
+          "error": "http_502",
+          "media_id": "retry_fail",
+          "trace_id": "trc_golden_fixed"
+        },
+        "message": "media-storage outbound download failed",
+        "service": "messaging-gateway",
+        "severity": "error"
+      }
+    ],
+    "dl_attempts": [
+      2,
+      2
+    ],
+    "neterr": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_7>",
+          "provider_message_id": null,
+          "used_text_fallback": false
+        },
+        "error": {
+          "code": "Storage Unavailable",
+          "message": "Storage Unavailable"
+        },
+        "schema_version": "1.0",
+        "status": "Failed",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "retry_fail": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_9>",
+          "provider_message_id": null,
+          "used_text_fallback": false
+        },
+        "error": {
+          "code": "Storage Unavailable",
+          "message": "Storage Unavailable"
+        },
+        "schema_version": "1.0",
+        "status": "Failed",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "retry_ok": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_8>",
+          "provider_message_id": "wamid.fake.1",
+          "used_text_fallback": false
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      }
+    ]
+  },
+  "temp_and_dl_alerts": [
+    {
+      "category": "media_storage_outbound_error",
+      "context": {
+        "media_id": "m1",
+        "status": "Service Disabled",
+        "trace_id": "trc_golden_fixed"
+      },
+      "message": "media-storage temp-link failed: Service Disabled",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_outbound_error",
+      "context": {
+        "media_id": "m2",
+        "status": "Storage Unavailable",
+        "trace_id": "trc_golden_fixed"
+      },
+      "message": "media-storage temp-link failed: Storage Unavailable",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_outbound_error",
+      "context": {
+        "error": "http_503",
+        "media_id": "m5",
+        "trace_id": "trc_golden_fixed"
+      },
+      "message": "media-storage outbound download failed",
+      "service": "messaging-gateway",
+      "severity": "error"
+    },
+    {
+      "category": "media_storage_outbound_error",
+      "context": {
+        "error": "http_503",
+        "media_id": "m6",
+        "trace_id": "trc_golden_fixed"
+      },
+      "message": "media-storage outbound download failed",
+      "service": "messaging-gateway",
+      "severity": "error"
+    }
+  ],
+  "temp_and_dl_metrics": {
+    "bursts_flushed": 0,
+    "inbound_blocked": 0,
+    "inbound_deduped": 0,
+    "inbound_paused": 0,
+    "inbound_received": 0,
+    "outbound_accepted": 3,
+    "outbound_failed": 3,
+    "outbound_uncertain": 0,
+    "outbound_window_closed": 0,
+    "stt_failed": 0,
+    "stt_succeeded": 0
+  },
+  "temp_and_dl_outcomes": {
+    "m_dis": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_1>",
+          "provider_message_id": "wamid.fake.1",
+          "used_text_fallback": true
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "m_dl_fb": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_5>",
+          "provider_message_id": "wamid.fake.3",
+          "used_text_fallback": true
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "m_dl_nofb": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_6>",
+          "provider_message_id": null,
+          "used_text_fallback": false
+        },
+        "error": {
+          "code": "Storage Unavailable",
+          "message": "Storage Unavailable"
+        },
+        "schema_version": "1.0",
+        "status": "Failed",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "m_expired": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_4>",
+          "provider_message_id": "wamid.fake.2",
+          "used_text_fallback": true
+        },
+        "error": null,
+        "schema_version": "1.0",
+        "status": "Accepted",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "m_notfound": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_3>",
+          "provider_message_id": null,
+          "used_text_fallback": false
+        },
+        "error": {
+          "code": "Not Found",
+          "message": "Not Found"
+        },
+        "schema_version": "1.0",
+        "status": "Failed",
+        "trace_id": "trc_golden_fixed"
+      }
+    ],
+    "m_unavail": [
+      200,
+      {
+        "data": {
+          "message_id": "<MSG_2>",
+          "provider_message_id": null,
+          "used_text_fallback": false
+        },
+        "error": {
+          "code": "Storage Unavailable",
+          "message": "Storage Unavailable"
+        },
+        "schema_version": "1.0",
+        "status": "Failed",
+        "trace_id": "trc_golden_fixed"
+      }
+    ]
+  },
+  "temp_and_dl_sent_texts": [
+    [
+      "919900000001",
+      "fb_dis"
+    ],
+    [
+      "919900000001",
+      "fb_exp"
+    ],
+    [
+      "919900000001",
+      "fb_dl"
+    ]
+  ]
+}

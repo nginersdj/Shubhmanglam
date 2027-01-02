@@ -1,0 +1,65 @@
+{
+  "bad_mode": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "INVALID_VERIFY_TOKEN",
+        "details": null,
+        "message": "Invalid webhook verify token"
+      },
+      "schema_version": "1.0",
+      "status": "Forbidden",
+      "trace_id": "<TRC_2>"
+    },
+    "status": 403
+  },
+  "bad_token": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "INVALID_VERIFY_TOKEN",
+        "details": null,
+        "message": "Invalid webhook verify token"
+      },
+      "schema_version": "1.0",
+      "status": "Forbidden",
+      "trace_id": "<TRC_1>"
+    },
+    "status": 403
+  },
+  "buffer_count": 0,
+  "dedup_count": 0,
+  "ok": {
+    "content_type": "text/plain; charset=utf-8",
+    "status": 200,
+    "text": "chal_123"
+  },
+  "unknown": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "UNKNOWN_CHANNEL",
+        "details": null,
+        "message": "Unknown channel: unknown"
+      },
+      "schema_version": "1.0",
+      "status": "Not Found",
+      "trace_id": "<TRC_3>"
+    },
+    "status": 404
+  },
+  "unsupported": {
+    "body": {
+      "data": null,
+      "error": {
+        "code": "CHALLENGE_NOT_SUPPORTED",
+        "details": null,
+        "message": "Webhook challenge not supported for channel: sms"
+      },
+      "schema_version": "1.0",
+      "status": "Method Not Allowed",
+      "trace_id": "<TRC_4>"
+    },
+    "status": 405
+  }
+}
